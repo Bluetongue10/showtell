@@ -202,3 +202,53 @@ fn a_pipe_in_the_bundle_does_not_keep_a_reader_waiting() {
         assert_eq!(ended.and_then(|e| e.code()), Some(3), "{file}");
     }
 }
+
+fn ffmpeg(args: &[&str]) {
+    assert!(std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).status().unwrap().success(), "{args:?}");
+}
+
+/// Files that are not media but tell ffmpeg to play `media`.
+fn playlists(media: &Path) -> [String; 2] {
+    [
+        format!("#EXTM3U\n#EXT-X-TARGETDURATION:21\n#EXTINF:21.0,\nfile://{}\n#EXT-X-ENDLIST\n", media.display()),
+        format!("ffconcat version 1.0\nfile '{}'\n", media.file_name().unwrap().to_str().unwrap()),
+    ]
+}
+
+#[test]
+fn a_playlist_in_place_of_a_picture_or_a_video_opens_nothing_else() {
+    let lib = Lib::new();
+    let dir = lib.0.join("walkthrough.showtell");
+    set(&lib, "/frames/1", json!({ "id": "f02", "t": 5900, "reason": "annotation", "annotations": ["a1"], "file": "frames/f02.png", "clean_file": "frames/f02.clean.png" }));
+    // The concat playlist can only name a file beside it, so a copy goes there.
+    let holiday = lib.0.join("holiday.ts");
+    ffmpeg(&["-f", "lavfi", "-i", "color=lime:s=1280x800:r=5:d=21", "-pix_fmt", "yuv420p", holiday.to_str().unwrap()]);
+    std::fs::copy(&holiday, dir.join("holiday.ts")).unwrap();
+    std::fs::copy(&holiday, dir.join("frames/holiday.ts")).unwrap();
+
+    for playlist in playlists(&holiday) {
+        std::fs::write(dir.join("video.mp4"), &playlist).unwrap();
+        std::fs::write(dir.join("frames/f02.clean.png"), &playlist).unwrap();
+        for args in [&["frames", "walkthrough", "--near", "0:12.5"][..], &["frames", "walkthrough@a1", "--crop"]] {
+            let o = lib.run(args);
+            assert!(o.code == 1 && o.out.is_empty() && o.err.contains("video.mp4: Invalid data"), "{args:?}: {}{}", o.out, o.err);
+        }
+        let frame = |arguments: Value| ("tools/call", json!({ "name": "get_frame", "arguments": arguments }));
+        let asked = [
+            frame(json!({ "id": "walkthrough", "t_ms": 12500 })),
+            frame(json!({ "id": "walkthrough@a1", "crop": true })),
+            frame(json!({ "id": "walkthrough@a1", "clean": true })),
+            frame(json!({ "id": "walkthrough@a1", "clean": true, "crop": true })),
+        ];
+        for (reply, asked) in mcp(&lib, &asked).iter().zip(&asked) {
+            assert!(reply.contains("\"isError\":true") && !reply.contains("\"image\""), "{asked:?}: {}", &reply[..reply.len().min(400)]);
+        }
+
+        let video = lib.0.join("talk.mp4");
+        std::fs::write(&video, &playlist).unwrap();
+        let srt = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/transcripts/demo.srt");
+        let o = lib.run(&["import", video.to_str().unwrap(), "--transcript", srt]);
+        assert!(o.code == 1 && o.err.contains("Format not on whitelist"), "import: {}{}", o.out, o.err);
+        assert_eq!(lib.run(&["list"]).out.lines().count(), 2, "nothing was imported");
+    }
+}

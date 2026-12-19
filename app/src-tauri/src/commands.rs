@@ -448,7 +448,8 @@ pub fn attach_file(path: &Path, file: &Path) -> anyhow::Result<align::Alignment>
     m.imports.push(Import { file: rel, format: imported.format.clone(), offset_ms: al.offset_ms, matched_words: al.matched_words, confidence: al.confidence });
     let video = path.join(&m.video.file);
     let plain = path.join("video.nosubs.mp4");
-    showtell_media::ffmpeg::run(&["-i", &video.to_string_lossy(), "-map", "0:v", "-map", "0:a?", "-c", "copy", &plain.to_string_lossy()])?;
+    let copy = ["-i", &video.to_string_lossy(), "-map", "0:v", "-map", "0:a?", "-c", "copy", &plain.to_string_lossy()];
+    showtell_media::ffmpeg::run(&[&showtell_media::ffmpeg::BUNDLE_VIDEO[..], &copy].concat())?;
     showtell_media::pipeline::write_captioned(path, &mut m, &t, &plain)?;
     std::fs::remove_file(plain)?;
     Ok(al)

@@ -41,10 +41,11 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
     attach::apply_import(&mut t, &imported, &al, &import_rel);
 
     let video_in = dir.join("source.mp4");
-    ffmpeg::run(&[
+    let encode = [
         "-i", &video.to_string_lossy(), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-c:a", ffmpeg::AAC, "-movflags", "+faststart", &video_in.to_string_lossy(),
-    ])?;
+    ];
+    ffmpeg::run(&[&ffmpeg::IMPORTED_VIDEO[..], &encode].concat())?;
     let grid = scenes::Grid::for_video(probe.width, probe.height);
     let (frames, screenshot_cadence) = pick_frames(&video_in, grid, vec![], cadence, &[], &t.words, probe.duration_ms)?;
     let mut m = Manifest {

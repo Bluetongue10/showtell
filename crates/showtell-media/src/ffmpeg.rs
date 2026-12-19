@@ -15,6 +15,18 @@ pub struct Probe {
 /// 9.1 native `aac` encoder spun at 100% CPU on a 16 kHz mono track in CI.
 pub const AAC: &str = if cfg!(target_os = "macos") { "aac_at" } else { "aac" };
 
+/// Goes before `-i` for the video of a bundle, which may come from someone else. Without it ffmpeg
+/// looks at what a file holds and not at its name, so a playlist called `video.mp4` makes it read any
+/// other media on the disk. An MP4 can refer to other files as well, which ffmpeg leaves alone by default.
+pub const BUNDLE_VIDEO: [&str; 4] = ["-protocol_whitelist", "file", "-f", "mov"];
+
+/// The same for a PNG of a bundle.
+pub const BUNDLE_PNG: [&str; 4] = ["-protocol_whitelist", "file", "-f", "png_pipe"];
+
+/// The same for a video the user imports, which may have come from anywhere and be in any of the
+/// common formats that hold their own media.
+pub const IMPORTED_VIDEO: [&str; 4] = ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf,gif"];
+
 pub fn run(args: &[&str]) -> Result<()> {
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y"])
@@ -40,12 +52,10 @@ fn ffprobe_json(args: &[&str]) -> Result<serde_json::Value> {
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
+/// Looks at a video before it is imported.
 pub fn probe(video: &Path) -> Result<Probe> {
-    let v = ffprobe_json(&[
-        "-show_entries",
-        "stream=codec_type,width,height,avg_frame_rate:format=duration",
-        &video.to_string_lossy(),
-    ])?;
+    let entries = ["-show_entries", "stream=codec_type,width,height,avg_frame_rate:format=duration", &video.to_string_lossy()];
+    let v = ffprobe_json(&[&IMPORTED_VIDEO[..], &entries].concat())?;
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
     let vs = streams
         .iter()
@@ -81,10 +91,12 @@ pub fn stream_span(file: &Path, stream: &str) -> Result<Option<(f64, f64)>> {
     Ok(first.is_finite().then_some((first, last)))
 }
 
+/// Writes the picture at a time in an MP4, which may be a bundle's.
 pub fn extract_frame(video: &Path, t_ms: u64, out_png: &Path) -> Result<()> {
     let t = format!("{:.3}", t_ms as f64 / 1000.0);
     // Frames are extracted several at a time, and every decoder thread holds its own pictures.
-    run(&["-threads", "2", "-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()])
+    let args = ["-threads", "2", "-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()];
+    run(&[&BUNDLE_VIDEO[..], &args].concat())
 }
 
 /// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every

@@ -67,13 +67,16 @@ pub fn crop_at(rec: &Recording, at: Option<&Moment>, t: &Transcript, clean: bool
     let row = if clean {
         let whole = clean_frame_at(rec, at, t)?;
         let path = rec.crop_path(whole.t_ms, area).with_extension("clean.png");
-        extract(rec, whole.t_ms, &path, |_, _, out| cut(&["-i", &whole.path.to_string_lossy()], out))?;
+        extract(rec, whole.t_ms, &path, |_, _, out| {
+            cut(&[&ffmpeg::BUNDLE_PNG[..], &["-i", &whole.path.to_string_lossy()]].concat(), out)
+        })?;
         FrameRow { path, ..whole }
     } else {
         let t_ms = rec.picture_ms(at);
         let path = rec.crop_path(t_ms, area);
         extract(rec, t_ms, &path, |video, t_ms, out| {
-            cut(&["-ss", &format!("{:.3}", t_ms as f64 / 1000.0), "-i", &video.to_string_lossy()], out)
+            let from = ["-ss", &format!("{:.3}", t_ms as f64 / 1000.0), "-i", &video.to_string_lossy()];
+            cut(&[&ffmpeg::BUNDLE_VIDEO[..], &from].concat(), out)
         })?;
         FrameRow { path, ..rec.exact_frame_row(t_ms, t) }
     };
