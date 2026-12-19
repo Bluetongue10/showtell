@@ -416,10 +416,11 @@ pub fn pick_frames(
     Ok((frames, ScreenshotCadence { name: cadence.name(), interval_ms, changes_found: changes.len() as u32 }))
 }
 
+/// Make the bundle of a kept capture in `library`. Doing it again replaces that bundle.
 pub fn process(
     engine: &dyn Fn() -> Result<Engine>,
     s: &RecordingSession,
-    bundle_dir: &Path,
+    library: &Path,
     mut report: impl FnMut(&Progress),
 ) -> std::result::Result<PathBuf, Failure> {
     let mut p = Progress::new(&s.title);
@@ -444,12 +445,11 @@ pub fn process(
             }
         }};
     }
-    let dir = bundle_dir.to_path_buf();
-    let tl = step!(0, (|| {
+    let (tl, dir) = step!(0, (|| {
         let tl = measure_timeline(s)?;
-        std::fs::create_dir_all(&dir)?;
+        let dir = bundle::claim_dir(library, &s.local_stamp, &s.title, &s.id)?;
         finalise_video(s, &tl, &dir)?;
-        Ok(tl)
+        Ok((tl, dir))
     })());
     p.duration_ms = tl.duration_ms();
     let size = std::fs::metadata(dir.join("video.nosubs.mp4")).map(|m| m.len()).unwrap_or(0);

@@ -623,9 +623,8 @@ fn spawn_processing(app: &AppHandle, c: &mut Core, session: RecordingSession) {
     c.processing = Some(progress);
     let app = app.clone();
     std::thread::spawn(move || {
-        let dir = library_dir().join(showtell_core::bundle::bundle_dir_name(&session.local_stamp, &session.title));
         let app2 = app.clone();
-        let res = pipeline::process(&engine, &session, &dir, move |p| {
+        let res = pipeline::process(&engine, &session, &library_dir(), move |p| {
             core(&app2).lock().unwrap().processing = Some(p.clone());
             emit_state(&app2);
         });

@@ -30,7 +30,8 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
     let title = title
         .map(str::to_string)
         .unwrap_or_else(|| video.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_else(|| "Imported video".into()));
-    let dir = out_dir.join(bundle::bundle_dir_name(&stamp, &title));
+    let id = new_id();
+    let dir = bundle::claim_dir(out_dir, &stamp, &title, &id)?;
     std::fs::create_dir_all(dir.join("imports"))?;
     let import_rel = format!("imports/{fname}");
     std::fs::copy(transcript_file, dir.join(&import_rel))?;
@@ -48,7 +49,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
     let (frames, screenshot_cadence) = pick_frames(&video_in, grid, cadence, &[], &t.words, probe.duration_ms)?;
     let mut m = Manifest {
         schema: BUNDLE_SCHEMA.into(),
-        id: crate::importer::new_id(),
+        id,
         title,
         created_at,
         duration_ms: probe.duration_ms,

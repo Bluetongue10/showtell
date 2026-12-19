@@ -210,9 +210,8 @@ fn cmd_process(work_dir: &Path, cadence: Option<Cadence>) -> anyhow::Result<Exit
     use showtell_media::{pipeline, session::RecordingSession, transcribe::Engine};
     let mut session = RecordingSession::load(work_dir)?;
     session.screenshot_cadence = cadence.unwrap_or(session.screenshot_cadence);
-    let dir = pipeline::library_dir().join(bundle::bundle_dir_name(&session.local_stamp, &session.title));
     let mut last = String::new();
-    let result = pipeline::process(&Engine::load, &session, &dir, |p| {
+    let result = pipeline::process(&Engine::load, &session, &pipeline::library_dir(), |p| {
         let running = p.steps.iter().find(|s| s.status == pipeline::StepStatus::Running).map(|s| s.name.clone()).unwrap_or_default();
         if running != last {
             eprintln!("{:>3.0}%  {running}", p.progress * 100.0);
