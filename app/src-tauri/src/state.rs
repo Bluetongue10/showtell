@@ -6,6 +6,7 @@ use showtell_media::recorder::Phase;
 use showtell_media::session::RecordingSession;
 use showtell_media::sources::SourceSelection;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -44,7 +45,26 @@ fn settings_path() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read(settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(settings_path()).map(|b| Self::read(&b)).unwrap_or_default()
+    }
+
+    /// The saved settings over the defaults. A value that this version cannot read, as from a newer
+    /// one, leaves its setting at the default and the others as saved.
+    fn read(json: &[u8]) -> Self {
+        let saved: Map<String, Value> = serde_json::from_slice(json).unwrap_or_else(|e| {
+            eprintln!("showtell: warning: settings.json cannot be read, so the defaults apply: {e}");
+            Map::new()
+        });
+        let mut settings = Settings::default();
+        for (name, value) in saved {
+            let mut next = serde_json::to_value(&settings).expect("settings are plain JSON");
+            next[&name] = value;
+            match serde_json::from_value(next) {
+                Ok(s) => settings = s,
+                Err(e) => eprintln!("showtell: warning: settings.json: {name} keeps its default: {e}"),
+            }
+        }
+        settings
     }
     pub fn save(&self) {
         let p = settings_path();
@@ -189,6 +209,31 @@ mod tests {
         let json = serde_json::to_string(&next).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.source, next.source);
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_costs_only_its_own_setting() {
+        let saved = |cadence: &str, resolution: &str| {
+            let json = format!(
+                r#"{{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"caption","resolution":{resolution},
+                "source":{{"kind":"window","id":"4123","app":"Zoom"}},"screenshot_cadence":{cadence},"from_a_newer_version":1}}"#
+            );
+            Settings::read(json.as_bytes())
+        };
+        let cadence = |text: &str| text.parse::<Cadence>().unwrap();
+        for (written, used) in [(r#""ultra""#, "balanced"), (r#""0.1""#, "balanced"), ("60", "balanced"), ("null", "balanced"), ("1.5", "1.5"), ("2", "2"), (r#""lite""#, "lite")] {
+            let s = saved(written, r#""720p""#);
+            assert_eq!(s.screenshot_cadence, cadence(used), "{written}");
+            assert_eq!((s.mode, s.system_audio, s.live, s.overlay_layout.as_str(), s.resolution), (Mode::Meeting, true, true, "caption", Resolution::P720), "{written}");
+            assert_eq!(s.source, SourceSelection::window("4123", Some("Zoom".into()), None), "{written}");
+        }
+        let s = saved(r#""heavy""#, r#""8k""#);
+        assert_eq!((s.resolution, s.screenshot_cadence, s.mode), (Resolution::P1080, Cadence::Heavy, Mode::Meeting));
+        let partly = Settings::read(br#"{"mode":"meeting","overlay_layout":7}"#);
+        assert_eq!((partly.mode, partly.overlay_layout.as_str()), (Mode::Meeting, "side"));
+        for nothing in ["", "[]", "{"] {
+            assert_eq!(Settings::read(nothing.as_bytes()).mode, Mode::Walkthrough);
+        }
     }
 
     #[test]

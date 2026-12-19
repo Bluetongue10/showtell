@@ -3,6 +3,7 @@
 
 use crate::model::{CadenceName, Ms};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
 use std::str::FromStr;
 
@@ -10,9 +11,10 @@ use std::str::FromStr;
 /// twice the interval is always caught and one shorter than the interval never is.
 ///
 /// Written as a string everywhere, in settings as on the command line: `lite`,
-/// `balanced`, `heavy`, or a number of seconds such as `1.5`.
+/// `balanced`, `heavy`, or a number of seconds such as `1.5`. In JSON the seconds can be a
+/// plain number too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "Value", into = "String")]
 pub enum Cadence {
     /// Skips screens the user only passes through.
     Lite,
@@ -108,10 +110,10 @@ impl FromStr for Cadence {
     }
 }
 
-impl TryFrom<String> for Cadence {
+impl TryFrom<Value> for Cadence {
     type Error = String;
-    fn try_from(s: String) -> Result<Self, String> {
-        s.parse()
+    fn try_from(v: Value) -> Result<Self, String> {
+        v.as_str().map_or_else(|| v.to_string(), str::to_owned).parse()
     }
 }
 
@@ -148,7 +150,11 @@ mod tests {
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("{text:?}"));
             assert_eq!(serde_json::from_str::<Cadence>(&format!("{text:?}")).unwrap(), c);
         }
-        assert!(serde_json::from_str::<Cadence>("\"60\"").is_err());
+        assert_eq!(serde_json::from_str::<Cadence>("1.5").unwrap(), "1.5".parse().unwrap(), "a number in hand-written settings");
+        assert_eq!(serde_json::from_str::<Cadence>("2").unwrap(), "2".parse().unwrap());
+        for bad in ["\"60\"", "60", "0.1", "null", "[]"] {
+            assert!(serde_json::from_str::<Cadence>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

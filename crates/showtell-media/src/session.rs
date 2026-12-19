@@ -5,7 +5,7 @@
 use crate::capture::{wall_us, Capture, CaptureConfig, SegmentFiles};
 use showtell_core::{Annotation, Cadence, Mode};
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ pub struct RecordingSession {
     pub created_at: String,
     pub local_stamp: String,
     pub cfg: CaptureConfig,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "cadence_or_default")]
     pub screenshot_cadence: Cadence,
     pub work_dir: PathBuf,
     pub segments: Vec<SegmentRecord>,
@@ -53,6 +53,15 @@ pub struct RecordingSession {
     /// Empty when the capture leaves showtell's windows out of the video.
     #[serde(default)]
     pub own_windows: Vec<OwnWindow>,
+}
+
+/// A cadence this version does not know, as from a newer one, must not block a kept capture.
+fn cadence_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Cadence, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_else(|e| {
+        let default = Cadence::default();
+        eprintln!("showtell: warning: the cadence of this capture counts as {default}: {e}");
+        default
+    }))
 }
 
 impl RecordingSession {
@@ -196,6 +205,18 @@ mod tests {
         let s: RecordingSession = serde_json::from_str(old).unwrap();
         assert_eq!(s.screenshot_cadence, Cadence::Balanced);
         assert!(s.own_windows.is_empty());
+    }
+
+    #[test]
+    fn a_kept_capture_loads_whatever_its_cadence_says() {
+        let load = |cadence: &str| {
+            let json = format!(
+                r#"{{"id":"1","title":"t","mode":"walkthrough","created_at":"","local_stamp":"","work_dir":"/w","segments":[],"annotations":[],
+                "cfg":{{"display":":1","width":1280,"height":720,"fps":30,"mic":"","mic_label":"","system":null}},"screenshot_cadence":{cadence}}}"#
+            );
+            serde_json::from_str::<RecordingSession>(&json).unwrap().screenshot_cadence.to_string()
+        };
+        assert_eq!([r#""ultra""#, r#""0.1""#, "null", "1.5", r#""1.5""#, r#""heavy""#].map(load), ["balanced", "balanced", "balanced", "1.5", "1.5", "heavy"]);
     }
 
     #[test]

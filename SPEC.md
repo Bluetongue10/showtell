@@ -195,7 +195,7 @@ Agents look at the key frames, not the video. A user who clicks through screens 
 | Heavy | 0.25 s | 0.5 s | 40 |
 | Custom | 0.2 to 10 s | twice the interval | 40 below 0.5 s, otherwise 20 |
 
-The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `record`, `process` and `import`. Both take `lite`, `balanced`, `heavy` or a number of seconds such as `1.5`. A recording keeps the cadence it was made with, so Retry uses the same one.
+The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `record`, `process` and `import`. Both take `lite`, `balanced`, `heavy` or a number of seconds such as `1.5`, which can be a string or a plain number in JSON. A recording keeps the cadence it was made with, so Retry uses the same one. A setting whose value this version cannot read keeps its default, the others stay as saved, and the panel shows what is in force. A kept capture with such a cadence is processed as Balanced.
 
 **What counts as a change.** After the video is final, one ffmpeg pass shrinks it to a small greyscale picture at each interval, with cells 12 UI pixels wide. Each picture is compared with the last key frame. A new key frame with the reason `scene_change` is taken when all of these hold:
 
