@@ -2899,11 +2899,14 @@ name = "showtell-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
  "showtell-core",
  "showtell-media",
+ "tiny-skia",
 ]
 
 [[package]]

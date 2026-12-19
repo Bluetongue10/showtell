@@ -1,5 +1,6 @@
 mod exact_frame;
 mod integrate;
+mod mcp;
 mod query;
 
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ enum Command {
     Query(query::Query),
     /// Write the skill file that tells a coding agent these commands exist.
     Integrate(integrate::IntegrateArgs),
+    /// Serve the recordings to a coding agent as MCP tools, on stdin and stdout.
+    Mcp,
     /// Check a bundle against the schema and its own references.
     Validate { bundle: PathBuf },
     /// Print the JSON Schema generated from the bundle types.
@@ -100,6 +103,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Query(q) => query::run(q),
         Command::Integrate(a) => integrate::run(a),
+        Command::Mcp => mcp::run(),
         Command::Validate { bundle } => cmd_validate(&bundle),
         Command::Schema { kind } => cmd_schema(kind),
         Command::Attach { bundle, file } => cmd_attach(&bundle, &file),

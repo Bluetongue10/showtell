@@ -279,18 +279,22 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 
 ### MCP server
 
-`showtell mcp` speaks MCP over stdio. Each client starts its own copy, which reads the library and exits with the client. It uses the official Rust SDK (`rmcp`). It never opens a socket, never writes to a bundle, and only lists complete bundles, meaning those with a `manifest.json`. Recording ids are the manifest `id`. Every tool also accepts a folder name, a path, or `latest`.
+`showtell mcp` speaks MCP over stdio. Each client starts its own copy, which reads the library and exits with the client. It never opens a socket, only lists complete bundles, meaning those with a `manifest.json`, and writes nothing to a bundle but the frames and crops it extracts into `.cache/`. Recording ids are the manifest `id`. Every tool also accepts `latest`, the start of an id, a folder name or a path, and `<id>@<moment>` as the [CLI](#cli) does.
+
+**Protocol.** The JSON-RPC loop is written by hand on `serde_json`, because a read-only server with eight tools needs no async runtime, which the official Rust SDK (`rmcp`) would bring. It implements [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), in which every request names its version and there is no handshake. It also answers `initialize` for clients of 2025-11-25 and 2025-06-18, and offers 2025-11-25 to a client that asks for anything older. Codex 0.177.4 and Claude Code 2.1.353 both try 2026-07-28 first.
 
 | Tool | Input | Returns |
 |---|---|---|
-| `list_recordings` | `limit` (20), `mode`, `since`, `query` | Summaries: `id`, `title`, `mode`, `created_at`, `duration_ms`, `speakers`, `marks`, `path` |
+| `list_recordings` | `limit` (20), `mode`, `since` (an age such as `7d`), `query` (words in the title) | Summaries: `id`, `title`, `mode`, `created_at`, `duration_ms`, `speakers`, `marks`, `path` |
 | `latest_recording` | `mode` | The same as `get_recording` for the newest bundle |
-| `get_recording` | `id` | `manifest.json` and the `README.md` text |
+| `get_recording` | `id` | `manifest.json` with absolute paths, and the `README.md` text. For `<id>@<moment>`, the same as `showtell show --json` |
 | `get_transcript` | `id`, `start_ms`, `end_ms`, `speakers[]`, `tracks[]`, `format` (`segments`, `words` or `text`) | The matching slice of `transcript.json` |
-| `get_annotations` | `id`, `kinds[]`, `start_ms`, `end_ms` | Annotations, marks included |
-| `get_frame` | `id`, then `frame_id` or `t_ms`, `clean` (false), `max_edge` (1920) | One PNG as MCP image content, plus its time, annotations and words |
-| `get_frames_near` | `id`, `t_ms`, `window_ms` (5000), `limit` (4) | Up to `limit` frames as image content |
+| `get_annotations` | `id`, `kinds[]`, `start_ms`, `end_ms` | Annotations, marks included, each with the words around it and the key frame that shows it |
+| `get_frame` | `id`, then `frame_id` or `t_ms`, `clean` (false), `crop` (false), `max_edge` (1920) | One PNG as MCP image content, plus its path, time, annotations and words. `frame_id` also takes the id of a drawing or mark. `crop` needs one, and returns [the area a crop covers](#cli). `clean` returns the copy without drawings, or says that the bundle has none |
+| `get_frames_near` | `id`, `t_ms`, `window_ms` (5000), `limit` (4), `max_edge` (1920) | Up to `limit` frames as image content, each after its path, time, annotations and words |
 | `search_transcripts` | `query`, `speakers[]`, `since`, `limit` (20) | Hits: `id`, `title`, `t_ms`, `speaker`, `text` |
+
+**Results.** A tool answers with the JSON its command prints for `--json`, as text, and then with remarks such as "showing 20 of 45". It sends no `structuredContent`, because a client that finds it may give the model only that and drop the pictures. A wrong argument, an unknown recording or a missing frame is a result with `isError`, which the model can read and correct. Only an unknown tool or a malformed request is a protocol error.
 
 A `t_ms` that falls between key frames returns the nearest key frame. When no key frame is within 2 s, the tool extracts the exact frame from `video.mp4` into the bundle's `.cache/`. Search scans the transcripts in order. If a library grows big enough for a scan to take over a second, the next step is an index in `~/.cache/showtell/`.
 

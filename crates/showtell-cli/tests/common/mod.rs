@@ -1,0 +1,54 @@
+//! What the tests of the commands and of the MCP server share.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use showtell_core::bundle::{read_bundle, write_bundle_files};
+use showtell_core::Manifest;
+
+pub const WALK: &str = "01JFBFIXTUREWALKTHROUGH000";
+pub const MEET: &str = "01JFBFIXTUREMEETING0000000";
+
+/// A library of its own, holding copies of both fixtures, so that no test writes into the repo.
+pub struct Lib(pub PathBuf);
+
+impl Lib {
+    pub fn new() -> Lib {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!("showtell-query-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        for name in ["walkthrough.showtell", "meeting.showtell"] {
+            copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles").join(name), &root.join(name));
+        }
+        Lib(root.canonicalize().unwrap())
+    }
+
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_showtell"));
+        c.args(args).env("SHOWTELL_LIBRARY", &self.0).env("HOME", self.0.join("no-home"));
+        c
+    }
+
+    pub fn add(&self, name: &str, edit: impl FnOnce(&mut Manifest)) {
+        let (mut m, t) = read_bundle(&self.0.join("walkthrough.showtell")).unwrap();
+        edit(&mut m);
+        write_bundle_files(&self.0.join(name), &m, &t).unwrap();
+    }
+}
+
+impl Drop for Lib {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        match e.file_name().to_str().unwrap() {
+            ".cache" => {}
+            name if e.path().is_dir() => copy(&e.path(), &to.join(name)),
+            name => drop(std::fs::copy(e.path(), to.join(name)).unwrap()),
+        }
+    }
+}

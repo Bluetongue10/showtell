@@ -9,6 +9,7 @@ pub mod integrations;
 pub mod keyframes;
 pub mod library;
 pub mod model;
+pub mod picture;
 pub mod readme;
 pub mod schema;
 pub mod segment;

@@ -7,8 +7,10 @@ use anyhow::{bail, Context, Result};
 use showtell_core::crop::crop_area;
 use showtell_core::library::{FramePick, FrameRow, Moment, QueryError, Recording};
 use showtell_core::timecode::format_time;
-use showtell_core::{Annotation, Transcript};
+use showtell_core::{Frame, Overlay, Transcript};
 use showtell_media::ffmpeg;
+
+use crate::query::usage;
 
 /// How far to step back when the video has no frame at or after the time, as in its last instant.
 /// Each step is at most twice the one before, so the frame found is close to the last.
@@ -20,7 +22,7 @@ pub fn frame_at(rec: &Recording, at: &Moment, t: &Transcript, exact: bool) -> Re
     Ok(match pick {
         FramePick::Key(f) => rec.key_frame_row(f, t),
         FramePick::Exact(t_ms) => {
-            from_video(rec, t_ms, &rec.exact_frame_path(t_ms), ffmpeg::extract_frame)?;
+            extract(rec, t_ms, &rec.exact_frame_path(t_ms), ffmpeg::extract_frame)?;
             rec.exact_frame_row(t_ms, t)
         }
     })
@@ -36,25 +38,50 @@ pub fn frames_near(rec: &Recording, at: &Moment, window: u64, t: &Transcript, ex
     Ok(rows)
 }
 
-/// The area around a drawing or mark, at the moment it was finished and the video's full size.
-pub fn crop_at(rec: &Recording, a: &Annotation, t: &Transcript) -> Result<FrameRow> {
+/// The frame for a moment without the drawings on it.
+pub fn clean_frame_at(rec: &Recording, at: &Moment, t: &Transcript) -> Result<FrameRow> {
+    if let FramePick::Key(f @ Frame { clean_file: Some(file), .. }) = rec.frame_at(at) {
+        return Ok(FrameRow { path: rec.dir.join(file), clean_path: None, ..rec.key_frame_row(f, t) });
+    }
+    if rec.manifest.video.overlay == Overlay::Excluded {
+        return frame_at(rec, at, t, true);
+    }
+    let kept: Vec<&str> = rec.manifest.frames.iter().filter(|f| f.clean_file.is_some()).map(|f| f.id.as_str()).collect();
+    let kept = if kept.is_empty() { "this recording kept no copy without them".into() } else { format!("only {} have a copy without them", kept.join(", ")) };
+    Err(QueryError::NotFound(format!("the drawings are part of the picture at {}, and {kept}", format_time(at.t_ms))).into())
+}
+
+/// The area around the drawing or mark that names the moment, at the video's full size. It is the
+/// picture when the drawing was finished, or the key frame's copy without drawings for `clean`.
+pub fn crop_at(rec: &Recording, at: Option<&Moment>, t: &Transcript, clean: bool) -> Result<FrameRow> {
+    let Some((at, a)) = at.and_then(|at| Some((at, rec.annotation(at)?))) else {
+        return Err(usage("a crop needs the id of a drawing or mark, such as latest@a1"));
+    };
     let Some(area) = crop_area(a, &rec.manifest.video) else {
         return Err(QueryError::NotFound(format!("{} {} has no place on the screen, so there is nothing to crop; look at the whole frame", a.kind(), a.id())).into());
     };
-    let path = rec.crop_path(a.t(), area);
     let [x, y, w, h] = area;
     // Cropping a yuv420p picture moves odd edges by a pixel, so the colours are converted first.
     let filter = format!("format=rgb24,crop={w}:{h}:{x}:{y}");
-    from_video(rec, a.t(), &path, |video, t_ms, out| {
-        let at = format!("{:.3}", t_ms as f64 / 1000.0);
-        ffmpeg::run(&["-ss", &at, "-i", &video.to_string_lossy(), "-frames:v", "1", "-vf", &filter, "-update", "1", &out.to_string_lossy()])
-    })?;
-    Ok(FrameRow { path, crop: Some(area), annotations: vec![a.id().to_owned()], ..rec.exact_frame_row(a.t(), t) })
+    let cut = |input: &[&str], out: &Path| ffmpeg::run(&[input, &["-frames:v", "1", "-vf", &filter, "-update", "1", &out.to_string_lossy()]].concat());
+    let row = if clean {
+        let whole = clean_frame_at(rec, at, t)?;
+        let path = rec.crop_path(whole.t_ms, area).with_extension("clean.png");
+        extract(rec, whole.t_ms, &path, |_, _, out| cut(&["-i", &whole.path.to_string_lossy()], out))?;
+        FrameRow { path, ..whole }
+    } else {
+        let path = rec.crop_path(a.t(), area);
+        extract(rec, a.t(), &path, |video, t_ms, out| {
+            cut(&["-ss", &format!("{:.3}", t_ms as f64 / 1000.0), "-i", &video.to_string_lossy()], out)
+        })?;
+        FrameRow { path, ..rec.exact_frame_row(a.t(), t) }
+    };
+    Ok(FrameRow { id: None, reason: None, crop: Some(area), annotations: vec![a.id().to_owned()], ..row })
 }
 
 /// Has `take(video, time, file)` write the picture to `out` in the bundle's `.cache/`, unless it is
 /// already there.
-fn from_video(rec: &Recording, t_ms: u64, out: &Path, take: impl Fn(&Path, u64, &Path) -> Result<()>) -> Result<()> {
+fn extract(rec: &Recording, t_ms: u64, out: &Path, take: impl Fn(&Path, u64, &Path) -> Result<()>) -> Result<()> {
     if out.is_file() {
         return Ok(());
     }

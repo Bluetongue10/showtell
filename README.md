@@ -52,6 +52,24 @@ showtell integrate claude-code           # or codex; add --dry-run to see the fi
 
 This writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
 
+### Agents without a shell
+
+`showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, opens no network port, and needs no setup beyond the command. Register it with the full path of the binary:
+
+```
+claude mcp add -s user showtell -- /full/path/to/showtell mcp
+codex mcp add showtell -- /full/path/to/showtell mcp
+```
+
+| Tool | Returns |
+|---|---|
+| `list_recordings`, `latest_recording`, `get_recording` | What recordings there are, and one recording's manifest and README |
+| `get_transcript`, `search_transcripts` | What was said, by speaker, source or time, and where a phrase was said |
+| `get_annotations` | Each drawing and mark, with its words and its frame |
+| `get_frame`, `get_frames_near` | The picture itself and its path. `crop` returns only what a drawing or mark points at, and `max_edge` (1920) scales a large picture down |
+
+`id` takes everything the commands take, such as `latest` and `latest@a1`. Codex starts servers without your shell's variables, so to read another library there, add `--env SHOWTELL_LIBRARY=/that/folder` before the `--`.
+
 ## Run on Linux X11
 
 See [the build notes](BUILD-NOTES.md) for dependencies, fixture audio, and test results. Start the app with `./scripts/run-linux.sh`. Playing recordings in Review needs two GStreamer packages that Ubuntu and Debian ship separately: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad` (the H.264 and AAC decoders, and the WebVTT encoder WebKitGTK needs for the subtitle track in `video.mp4`). Without it, Review steps through key frames instead. On first use, the app downloads the transcription model. Recordings stay in `~/Recordings/showtell`. Monitor discovery uses `xrandr --listmonitors` and window discovery uses `xprop` and `xwininfo`. Capture uses `ffmpeg -f x11grab` on an area of the screen. The live preview uses the same grab for one small JPEG still of the chosen monitor or window about once a second, and for the other monitors' thumbnails every 15 s, only while the panel shows the setup screen; it stops while recording and while the panel is hidden or minimised.

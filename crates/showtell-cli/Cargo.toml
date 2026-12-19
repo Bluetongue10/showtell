@@ -14,5 +14,10 @@ showtell-core = { path = "../showtell-core" }
 showtell-media = { path = "../showtell-media" }
 serde.workspace = true
 serde_json.workspace = true
+schemars.workspace = true
 anyhow.workspace = true
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tiny-skia = "0.12"

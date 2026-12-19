@@ -436,10 +436,7 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
     };
     let t = rec.transcript()?;
     let rows: Vec<FrameRow> = match &at {
-        at if a.crop => {
-            let drawn = at.as_ref().and_then(|at| rec.annotation(at));
-            vec![crop_at(&rec, drawn.ok_or_else(|| usage("--crop needs a drawing or mark after the @, such as latest@a1"))?, &t)?]
-        }
+        at if a.crop => vec![crop_at(&rec, at.as_ref(), &t, false)?],
         None if a.window.is_some() || a.exact => return Err(usage("--window and --exact need a time: use --near, or name a moment after the @")),
         None => rec.manifest.frames.iter().map(|f| rec.key_frame_row(f, &t)).collect(),
         Some(at) => match a.window {
