@@ -194,7 +194,7 @@ Full transcript: transcript.json. Machine-readable record: manifest.json.
 ## Key frames
 
 Pick a frame for each of these reasons:
-- `annotation`, at `t_end` of each mark. Marks on the same screen within a few seconds share one frame.
+- `annotation`, when each mark is finished in the video (SPEC.md sets the time). Marks on the same screen within a few seconds share one frame.
 - `speech_cue`, for words such as "here", "this", or "look" when the picture changed.
 - `scene_change`, for a large pixel diff.
 - `start` and `end`.

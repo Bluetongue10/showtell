@@ -250,7 +250,7 @@ fn a_time_far_from_every_key_frame_is_extracted_from_the_video() {
 fn a_crop_is_the_drawn_area_of_the_video_at_full_size() {
     let lib = Lib::new();
     let dir = lib.0.join("crop.showtell");
-    // Black, with a 40x20 lime box at (500, 300) that only appears at 5 s.
+    // Black, with a 40x20 lime box at (500, 300) that is only finished 0.1 s after `t_end`.
     lib.add("crop.showtell", |m| {
         (m.id, m.video.width, m.video.height) = ("CROP".into(), 640, 400);
         let drawn = |kind: &str, rest: Value| {
@@ -261,12 +261,12 @@ fn a_crop_is_the_drawn_area_of_the_video_at_full_size() {
         m.annotations = vec![
             drawn("box", serde_json::json!({})),
             drawn("ink", serde_json::json!({ "style": "pen", "width": 4, "points": [[500, 300, 0], [540, 320, 90]] })),
-            drawn("mark", serde_json::json!({ "t": 5500, "at": [520, 310] })),
+            drawn("mark", serde_json::json!({ "t": 6000, "at": [520, 310] })),
         ];
     });
     let made = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x400:r=10:d=8"])
-        .args(["-vf", "drawbox=500:300:40:20:lime:fill:enable='gte(t,5)'", "-pix_fmt", "yuv420p"])
+        .args(["-vf", "drawbox=500:300:40:20:lime:fill:enable='gte(t,5.6)'", "-pix_fmt", "yuv420p"])
         .arg(dir.join("video.mp4"))
         .status()
         .unwrap();
@@ -293,7 +293,11 @@ fn a_crop_is_the_drawn_area_of_the_video_at_full_size() {
     assert!(green(80, 80) > 200 && green(50, 80) < 50);
     assert_eq!(
         lib.ok(&["frames", "CROP@box", "--crop"]),
-        "0:05.5 LIB/crop.showtell/.cache/t0005500-104x84+468+268.png box, 104x84 at (468, 268)\n"
+        "0:05.75 LIB/crop.showtell/.cache/t0005750-104x84+468+268.png box, 104x84 at (468, 268)\n"
+    );
+    assert_eq!(
+        lib.ok(&["frames", "CROP@box", "--exact"]),
+        "0:05.75 LIB/crop.showtell/.cache/t0005750.png extracted from the video (0.25 s later)\n"
     );
 }
 

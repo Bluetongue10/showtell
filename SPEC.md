@@ -172,6 +172,16 @@ Paused turns the capsule amber and freezes the timer. Processing runs these step
 
 `showtell process <work_dir>` makes a bundle from either one. `session.json` names each segment from the moment it starts, and ffmpeg writes its file out every second, so only the last second or so is missing after a sudden death. A segment that nobody stopped has no stop time and ends where its files do. The app does not yet look for unfinished captures when it starts.
 
+### The picture of a drawing
+
+A drawing's `t_end` is the moment the pointer is released. The last part of the stroke reaches the video later, once the draw surface has painted it and the screen was grabbed again. On a 3840x2160 display without graphics acceleration that took 45 to 110 ms. So its key frame, its crop and its exact frame are taken 250 ms after `t_end`, or earlier where the picture would change:
+
+- Before the drawing is cleared: 67 ms, two video frames, before `t_cleared`.
+- When the next drawing starts, unless both share the frame.
+- Before the end of the video, by the same 67 ms.
+
+It is never earlier than `t_end`, unless the video ends there. Drawings do not fade, so nothing else limits it. Drawings at most 3 s apart share one frame, taken once the last one is finished. A mark's frame is at its `t`. `t_start`, `t_end` and `t_cleared` are still the moments of the user's actions, and bundles from before this keep their frames at `t_end`.
+
 ### Screenshot cadence
 
 Agents look at the key frames, not the video. A user who clicks through screens without drawing still needs pictures of them, so processing also takes a key frame when the screen changes. The **Screenshot cadence** setting says how often it looks:
@@ -362,7 +372,7 @@ Every path a command prints is absolute. For a whole recording, `show` and `late
 | `showtell integrate <app> [--dry-run] [--remove] [--project <dir>]`, or `showtell integrate --list` | Runs one app's installer, or shows the status of every app |
 | `showtell mcp` | Runs the MCP server on stdio |
 
-**The area a crop covers.** A box, spotlight or pen stroke gives its `bbox` and a margin of a twentieth of the video's longer side, 64 px of 1280. An arrow gives the same joined with a square around its tip, because what it points at is past the tip. A mark gives the square around its `at`, an eighth of the longer side in each direction. The area is cut off at the edge of the picture. A mark without `at` has nothing to crop, and says so. The frame is the one at `t_end`, or at a mark's `t`, so later drawings are not in it.
+**The area a crop covers.** A box, spotlight or pen stroke gives its `bbox` and a margin of a twentieth of the video's longer side, 64 px of 1280. An arrow gives the same joined with a square around its tip, because what it points at is past the tip. A mark gives the square around its `at`, an eighth of the longer side in each direction. The area is cut off at the edge of the picture. A mark without `at` has nothing to crop, and says so. The frame is the one where [the drawing is finished](#the-picture-of-a-drawing), or the one at a mark's `t`, so later drawings are not in it.
 
 These commands sit beside the existing `record`, `import`, `attach`, `validate`, and the control commands `toggle`, `draw`, `pause`, `mark`, `overlay` and `panel`. Here is a `watch --json` line:
 

@@ -42,7 +42,7 @@ showtell latest --wait                   # block until the next recording is rea
 **Name a recording** with `latest`, its id or the start of the id, its folder name, or a path. **Name a moment** by adding `@` and a time, or the id of a drawing, mark or key frame: `latest@1:20`, `latest@a1`, `latest@f03`. `search` and `marks` print moments in this form, so you can paste one straight into `show`, `transcript`, `marks` or `frames`. Times are `m:ss`, `h:mm:ss` or milliseconds.
 
 - Every command takes `--json`. `transcript` also takes `--format vtt` and `--format srt`.
-- `frames --exact` takes the frame at that very time from the video, even when a key frame is near. Extracting needs `ffmpeg`, and the PNG is kept in the recording's `.cache/` folder. Nothing else in a recording is changed.
+- `frames --exact` takes the frame at that very time from the video, even when a key frame is near. For a drawing, that is the moment the finished drawing is in the video, up to 0.25 s after the pen was lifted. Extracting needs `ffmpeg`, and the PNG is kept in the recording's `.cache/` folder. Nothing else in a recording is changed.
 - `frames --crop` cuts the area around one drawing or mark out of the video, at the moment it was finished. A box, spotlight or pen stroke gives its bounding box and a margin. An arrow also gives a square around its tip, and a mark gives a square around its point, a quarter as wide as the video. A mark set from the keyboard has no point, so there is nothing to crop.
 - `latest --wait` gives up after 10 minutes, or after `--timeout 30m`. It then prints the command that resumes the wait without missing a recording.
 - The exit code is 0 for an answer, 1 when nothing was found, 2 for a mistake in the command and 3 for a broken recording.

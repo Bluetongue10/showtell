@@ -18,7 +18,7 @@ const STEPS_BACK_MS: [u64; 7] = [0, 50, 100, 200, 400, 800, 1600];
 
 /// The key frame for a moment, or the exact frame when none is near or `exact` asks for it.
 pub fn frame_at(rec: &Recording, at: &Moment, t: &Transcript, exact: bool) -> Result<FrameRow> {
-    let pick = if exact { FramePick::Exact(at.t_ms) } else { rec.frame_at(at) };
+    let pick = if exact { FramePick::Exact(rec.picture_ms(at)) } else { rec.frame_at(at) };
     Ok(match pick {
         FramePick::Key(f) => rec.key_frame_row(f, t),
         FramePick::Exact(t_ms) => {
@@ -70,11 +70,12 @@ pub fn crop_at(rec: &Recording, at: Option<&Moment>, t: &Transcript, clean: bool
         extract(rec, whole.t_ms, &path, |_, _, out| cut(&["-i", &whole.path.to_string_lossy()], out))?;
         FrameRow { path, ..whole }
     } else {
-        let path = rec.crop_path(a.t(), area);
-        extract(rec, a.t(), &path, |video, t_ms, out| {
+        let t_ms = rec.picture_ms(at);
+        let path = rec.crop_path(t_ms, area);
+        extract(rec, t_ms, &path, |video, t_ms, out| {
             cut(&["-ss", &format!("{:.3}", t_ms as f64 / 1000.0), "-i", &video.to_string_lossy()], out)
         })?;
-        FrameRow { path, ..rec.exact_frame_row(a.t(), t) }
+        FrameRow { path, ..rec.exact_frame_row(t_ms, t) }
     };
     Ok(FrameRow { id: None, reason: None, crop: Some(area), annotations: vec![a.id().to_owned()], ..row })
 }

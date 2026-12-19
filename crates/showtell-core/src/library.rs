@@ -11,7 +11,7 @@ use serde::Serialize;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use crate::keyframes::WORDS_AROUND_MS;
+use crate::keyframes::{picture_time, WORDS_AROUND_MS};
 use crate::model::{Annotation, BBox, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
 use crate::slice::{words_only, Line};
 use crate::timecode::{format_time, parse_time};
@@ -392,6 +392,11 @@ impl Recording {
         self.manifest.annotations.iter().find(|a| a.id() == id)
     }
 
+    /// When the video shows a moment: at its time, or once the drawing that names it is finished.
+    pub fn picture_ms(&self, at: &Moment) -> Ms {
+        self.annotation(at).map_or(at.t_ms, |a| picture_time(&[a], &self.manifest.annotations, self.manifest.duration_ms))
+    }
+
     pub fn time(&self, t_ms: Ms) -> Result<Moment> {
         let end = self.manifest.duration_ms;
         if t_ms > end + TIME_SLACK_MS {
@@ -407,7 +412,7 @@ impl Recording {
         let near = || frames.iter().min_by_key(|f| f.t.abs_diff(at.t_ms)).filter(|f| f.t.abs_diff(at.t_ms) <= NEAR_MS);
         match at.frame.map(|i| &frames[i]).or_else(near) {
             Some(f) => FramePick::Key(f),
-            None => FramePick::Exact(at.t_ms),
+            None => FramePick::Exact(self.picture_ms(at)),
         }
     }
 

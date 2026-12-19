@@ -347,7 +347,7 @@ fn show_moment(rec: &Recording, at: &Moment, json: bool) -> Result<String> {
         return Ok(serde_json::to_string(&view)? + "\n");
     }
     let head = format!("{}@{} in \"{}\"\n", view.id, format_time(at.t_ms), view.title);
-    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), |f| frame_text(f, Some(at.t_ms), None), &view.said, &t))
+    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), |f| frame_text(f, Some(at), None), &view.said, &t))
 }
 
 /// Speech, drawings and frames, one a line, in time order.
@@ -452,8 +452,7 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
     if a.json {
         return json_rows(&rows);
     }
-    let asked = at.map(|at| at.t_ms);
-    let text = |r: &FrameRow| if a.path { r.path.display().to_string() } else { format!("{} {}", format_time(r.t_ms), frame_text(r, asked, None)) };
+    let text = |r: &FrameRow| if a.path { r.path.display().to_string() } else { format!("{} {}", format_time(r.t_ms), frame_text(r, at.as_ref(), None)) };
     Ok(rows.iter().map(|r| text(r) + "\n").collect())
 }
 
@@ -486,16 +485,18 @@ pub fn nobody_says(lib: &Library, query: &str, searched: usize) -> String {
     format!("nobody says {query:?} in the {searched} recordings searched in {}", lib.root().display())
 }
 
-/// `/abs/frames/f02.png a1`, with the distance when another time was asked for. A file in
-/// `known_dir`, which the reader has already seen, is only named: `f02.png a1`.
-fn frame_text(r: &FrameRow, asked: Option<u64>, known_dir: Option<&Path>) -> String {
+/// `/abs/frames/f02.png a1`, with the distance when another time was asked for, unless it shows the
+/// drawing that was asked for. A file in `known_dir`, which the reader has already seen, is only
+/// named: `f02.png a1`.
+fn frame_text(r: &FrameRow, asked: Option<&Moment>, known_dir: Option<&Path>) -> String {
     let why = match (r.reason, r.crop) {
         (_, Some([x, y, w, h])) => format!("{}, {w}x{h} at ({x}, {y})", r.annotations.join(" ")),
         (None, _) => "extracted from the video".to_owned(),
         (Some(_), _) if !r.annotations.is_empty() => r.annotations.join(" "),
         (Some(reason), _) => name(&reason),
     };
-    let off = match asked {
+    let other_time = asked.filter(|at| !at.annotation.as_ref().is_some_and(|id| r.annotations.contains(id)));
+    let off = match other_time.map(|at| at.t_ms) {
         Some(t) if t < r.t_ms => format!(" ({} s later)", (r.t_ms - t) as f64 / 1000.0),
         Some(t) if t > r.t_ms => format!(" ({} s earlier)", (t - r.t_ms) as f64 / 1000.0),
         _ => String::new(),

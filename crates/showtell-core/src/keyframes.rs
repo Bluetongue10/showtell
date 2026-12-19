@@ -2,8 +2,13 @@ use crate::model::{Annotation, Frame, FrameReason, Ms, Word};
 
 pub const GROUP_MS: Ms = 3000;
 pub const EDGE_MS: Ms = 500;
-/// A video holds no frame in its very last moment. Two frames at 30 fps are more than enough.
-const LAST_FRAME_MS: Ms = 67;
+/// The last part of a stroke reaches the video after the pointer is released, when the draw surface
+/// has painted it and the screen was grabbed again. Up to 110 ms was measured, on a 3840x2160
+/// display without graphics acceleration.
+pub const SETTLE_MS: Ms = 250;
+/// Two frames at 30 fps. The picture for a time is the first frame at or after it, so a picture that
+/// must come before the end of the video, or before a drawing goes away, is taken this much earlier.
+const TWO_FRAMES_MS: Ms = 67;
 pub const WORDS_AROUND_MS: Ms = 4000;
 
 /// Inclusive index range of words overlapping `t ± WORDS_AROUND_MS`.
@@ -13,6 +18,17 @@ pub fn words_around(words: &[Word], t: Ms) -> Option<[u32; 2]> {
     let first = idx.next()?;
     let last = idx.last().unwrap_or(first);
     Some([first, last])
+}
+
+/// When the video shows all of `group` finished, before any of it is cleared and before the next
+/// drawing starts. `anns` is everything in the recording.
+pub fn picture_time(group: &[&Annotation], anns: &[Annotation], duration_ms: Ms) -> Ms {
+    let last = group.iter().map(|a| a.t()).max().unwrap_or(0);
+    let settled = group.iter().map(|a| a.t() + if a.stroke().is_some() { SETTLE_MS } else { 0 }).max().unwrap_or(0);
+    let cleared = group.iter().filter_map(|a| a.stroke()?.t_cleared).map(|t| t.saturating_sub(TWO_FRAMES_MS));
+    let next = anns.iter().filter_map(|a| a.stroke()).map(|s| s.t_start).filter(|&t| t > last);
+    let limit = cleared.chain(next).min().unwrap_or(Ms::MAX).max(last);
+    settled.min(limit).min(duration_ms.saturating_sub(TWO_FRAMES_MS))
 }
 
 struct Pick {
@@ -33,16 +49,15 @@ fn fixed_picks(anns: &[Annotation], duration_ms: Ms) -> Vec<Pick> {
             _ => groups.push(vec![a]),
         }
     }
-    let last_frame = duration_ms.saturating_sub(LAST_FRAME_MS);
     let mut picks: Vec<Pick> = groups
         .into_iter()
         .map(|g| Pick {
-            t: g[g.len() - 1].t().min(last_frame),
+            t: picture_time(&g, anns, duration_ms),
             reason: if matches!(g.last(), Some(Annotation::Mark { .. })) { FrameReason::Mark } else { FrameReason::Annotation },
             annotations: g.iter().map(|a| a.id().to_owned()).collect(),
         })
         .collect();
-    let start = EDGE_MS.min(last_frame);
+    let start = EDGE_MS.min(duration_ms.saturating_sub(TWO_FRAMES_MS));
     let end = duration_ms.saturating_sub(EDGE_MS);
     for (t, reason) in [(start, FrameReason::Start), (end, FrameReason::End)] {
         if !picks.iter().any(|p| p.t == t) {
@@ -107,7 +122,7 @@ mod tests {
         if let Annotation::Box { stroke } = &mut drawing { stroke.t_cleared = Some(1000); }
         let mark = |id: &str, t| Annotation::Mark { id: id.into(), t, label: None, at: None };
         let frames = select_frames(&[drawing, mark("m1", 1200), mark("m2", 1300)], &[], 3000, &[], 20);
-        assert_eq!(frames.iter().filter(|f| !f.annotations.is_empty()).map(|f| f.t).collect::<Vec<_>>(), [800, 1200, 1300]);
+        assert_eq!(frames.iter().filter(|f| !f.annotations.is_empty()).map(|f| f.t).collect::<Vec<_>>(), [933, 1200, 1300]);
     }
 
     #[test]
@@ -119,12 +134,25 @@ mod tests {
             got,
             vec![
                 ("f01", 500, FrameReason::Start, vec![]),
-                ("f02", 6000, FrameReason::Annotation, vec!["a1".to_string(), "a2".to_string()]),
+                ("f02", 6250, FrameReason::Annotation, vec!["a1".to_string(), "a2".to_string()]),
                 ("f03", 20000, FrameReason::Mark, vec!["m1".to_string()]),
                 ("f04", 29500, FrameReason::End, vec![]),
             ]
         );
         assert_eq!(f[1].file, "frames/f02.png");
+    }
+
+    #[test]
+    fn a_drawing_is_pictured_once_it_is_finished_in_the_video() {
+        let mark = |t| Annotation::Mark { id: "m".into(), t, label: None, at: None };
+        let stroke = |id: &str, t_start, t_end, t_cleared| Annotation::Box { stroke: Stroke { id: id.into(), t_start, t_end, t_cleared, color: None, bbox: [0, 0, 10, 10] } };
+        let t = |anns: &[Annotation]| fixed_times(anns, 60_000)[0];
+        assert_eq!(t(&[bx("a1", 5000)]), 5250);
+        assert_eq!(t(&[stroke("a1", 4700, 5000, Some(5100))]), 5033, "while it is still there");
+        assert_eq!(t(&[stroke("a1", 4700, 5000, Some(5020))]), 5000, "never before it was drawn");
+        assert_eq!(t(&[stroke("a1", 4700, 5000, None), stroke("a2", 5120, 9000, None)]), 5120, "before the next one starts");
+        assert_eq!(t(&[bx("a1", 5000), mark(5040)]), 5250, "a mark right after it waits for it");
+        assert_eq!(t(&[bx("a1", 5000), mark(6000)]), 6000, "a mark itself is pictured at once");
     }
 
     #[test]
@@ -144,7 +172,7 @@ mod tests {
     fn scene_changes_take_the_seats_the_fixed_frames_leave() {
         use FrameReason as R;
         let anns = [bx("a1", 5000), Annotation::Mark { id: "m1".into(), t: 20_000, label: None, at: None }];
-        let all = [(500, R::Start), (5000, R::Annotation), (9000, R::SceneChange), (15_000, R::SceneChange), (20_000, R::Mark), (29_500, R::End)];
+        let all = [(500, R::Start), (5250, R::Annotation), (9000, R::SceneChange), (15_000, R::SceneChange), (20_000, R::Mark), (29_500, R::End)];
         assert_eq!(reasons(&select_frames(&anns, &[], 30_000, &[9000, 15_000], 20)), all);
         let one_seat = select_frames(&anns, &[], 30_000, &[9000, 15_000], 5);
         assert_eq!(reasons(&one_seat), [all[0], all[1], all[3], all[4], all[5]]);
