@@ -335,7 +335,8 @@ fn a_crop_is_the_drawn_area_of_the_video_at_full_size() {
 #[test]
 fn exit_codes_tell_not_found_from_bad_usage_from_a_broken_bundle() {
     let lib = Lib::new();
-    std::fs::write(lib.0.join("meeting.showtell/transcript.json"), "{").unwrap();
+    let broken = lib.0.join("meeting.showtell");
+    std::fs::write(broken.join("transcript.json"), "{").unwrap();
     for (code, args) in [
         (1, &["show", "nothing"][..]),
         (1, &["show", "walkthrough@a9"]),
@@ -354,6 +355,8 @@ fn exit_codes_tell_not_found_from_bad_usage_from_a_broken_bundle() {
         (2, &["search", "..."]),
         (3, &["show", MEET]),
         (3, &["transcript", "meeting"]),
+        (3, &["validate", broken.to_str().unwrap()]),
+        (1, &["validate", "/nowhere"]),
     ] {
         let o = lib.run(args);
         assert_eq!((o.code, o.out.as_str()), (code, ""), "{args:?}: {}", o.err);

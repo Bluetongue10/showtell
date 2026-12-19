@@ -135,7 +135,8 @@ fn cmd_validate(dir: &Path) -> anyhow::Result<ExitCode> {
     }
     if !report.errors.is_empty() {
         eprintln!("invalid: {} ({} errors)", dir.display(), report.errors.len());
-        return Ok(ExitCode::FAILURE);
+        // As in the read commands: 3 for a broken bundle, 1 when there is nothing at the path.
+        return Ok(ExitCode::from(if dir.exists() { 3 } else { 1 }));
     }
     let (m, t) = bundle::read_bundle(dir)?;
     println!("ok: {} ({} annotations, {} frames, {} words)", dir.display(), m.annotations.len(), m.frames.len(), t.words.len());
