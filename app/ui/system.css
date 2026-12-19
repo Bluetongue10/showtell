@@ -2,7 +2,7 @@
 @font-face { font-family: "Geist Pixel"; src: url(fonts/GeistPixel-Square.woff2) format("woff2"); font-weight: 500; }
 @font-face { font-family: "Geist"; src: url(fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; }
 @font-face { font-family: "Geist Mono"; src: url(fonts/GeistMono-Variable.woff2) format("woff2"); font-weight: 100 900; }
-@font-face { font-family: "Instrument Serif"; src: url(fonts/InstrumentSerif-Regular.woff2) format("woff2"); font-weight: 400; }
+@font-face { font-family: "Newsreader"; src: url(fonts/Newsreader-Variable.woff2) format("woff2"); font-weight: 200 800; }
 
 :root {
 	--paper: #F8F5EB;
@@ -44,7 +44,7 @@
 	--f-pixel: "Geist Pixel", "Geist Mono", ui-monospace, monospace;
 	--f-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
 	--f-mono: "Geist Mono", ui-monospace, monospace;
-	--f-serif: "Instrument Serif", Georgia, serif;
+	--f-serif: "Newsreader", Georgia, serif;
 
 	--r-card: 12px;
 	--r-panel: 16px;
