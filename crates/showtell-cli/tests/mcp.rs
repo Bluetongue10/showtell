@@ -233,6 +233,17 @@ fn recordings_are_listed_shown_and_searched() {
 }
 
 #[test]
+fn a_search_for_several_speakers_takes_recordings_that_have_only_one() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let alone = c.ok("search_transcripts", json!({ "query": "top right corner", "speakers": ["you"] }));
+    assert!(!parsed(&alone[0]).as_array().unwrap().is_empty());
+    assert_eq!(c.ok("search_transcripts", json!({ "query": "top right corner", "speakers": ["you", "call"] })), alone);
+    let slip = c.ok("search_transcripts", json!({ "query": "top right corner", "speakers": ["you", "priya"] }));
+    assert_eq!((&slip[0], text(&slip[1])), (&alone[0], "no recording has a speaker \"priya\""));
+}
+
+#[test]
 fn a_broken_recording_is_named_and_does_not_hide_the_others() {
     let lib = Lib::new();
     std::fs::write(lib.0.join("meeting.showtell/transcript.json"), "{").unwrap();

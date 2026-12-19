@@ -110,6 +110,8 @@ pub struct Found {
     pub hits: Vec<Hit>,
     /// How many recordings were searched.
     pub searched: usize,
+    /// The speakers asked for that no recording has.
+    pub unknown_speakers: Vec<String>,
     pub skipped: Vec<QueryError>,
 }
 
@@ -275,20 +277,22 @@ impl Library {
         Summaries { rows: rows.collect(), total: recordings.len(), skipped }
     }
 
-    /// Every place a word or phrase is said.
+    /// Every place a word or phrase is said, by any of `speakers` if there are some.
     pub fn search(&self, query: &str, speakers: &[String], filter: &Filter) -> Result<Found> {
         if words_only(query).is_empty() {
             return Err(QueryError::Usage("the query has no words in it".into()));
         }
         let Listing { recordings, skipped } = self.matching(filter);
-        let mut out = Found { hits: vec![], searched: 0, skipped: reasons(skipped) };
+        let mut out = Found { hits: vec![], searched: 0, unknown_speakers: speakers.to_vec(), skipped: reasons(skipped) };
         for rec in &recordings {
             match rec.transcript() {
                 Ok(t) => {
                     out.searched += 1;
+                    out.unknown_speakers.retain(|name| t.speaker_id(name).is_none());
                     // A speaker in one recording may be missing from the next.
-                    if let Ok(speakers) = t.speaker_ids(speakers) {
-                        out.hits.extend(rec.search(&t, query, &speakers));
+                    let here: Vec<String> = speakers.iter().filter_map(|name| t.speaker_id(name)).collect();
+                    if speakers.is_empty() || !here.is_empty() {
+                        out.hits.extend(rec.search(&t, query, &here));
                     }
                 }
                 Err(e) => out.skipped.push(e),

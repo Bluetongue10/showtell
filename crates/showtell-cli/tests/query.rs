@@ -498,3 +498,24 @@ fn a_wait_ends_when_the_next_recording_cannot_be_read() {
     assert_eq!(run_path(&lib, &again), "good.showtell");
     assert_eq!(waited(meeting), ("good.showtell".into(), String::new()), "a walkthrough does not end a wait for a meeting");
 }
+
+#[test]
+fn a_search_for_several_speakers_takes_recordings_that_have_only_one() {
+    let lib = Lib::new();
+    let found = |speakers: &[&str]| {
+        let named: Vec<&str> = speakers.iter().flat_map(|s| ["--speaker", s]).collect();
+        let o = lib.run(&[&["search", "the", "--json"], &named[..]].concat());
+        let hits: Vec<serde_json::Value> = serde_json::from_str(&o.out).unwrap_or_default();
+        let from = |id: &str, who: &str| hits.iter().filter(|h| h["id"] == id && h["speaker"] == who).count();
+        ((from(WALK, "you"), from(MEET, "you"), from(MEET, "call"), hits.len()), o.err)
+    };
+    // Only the meeting has the speaker `call`.
+    let (((walk, you, _, _), _), ((_, _, call, _), _)) = (found(&["you"]), found(&["call"]));
+    assert!(walk > 0 && you > 0 && call > 0);
+    let all = (walk, you, call, walk + you + call);
+    assert_eq!(found(&["you", "Call"]), (all, String::new()));
+    // A name that is nowhere may be a slip, so it is not left out in silence.
+    assert_eq!(found(&["you", "priya", "call"]), (all, "no recording has a speaker \"priya\"\n".into()));
+    let (hits, err) = found(&["priya"]);
+    assert!(hits.3 == 0 && err.starts_with("no recording has a speaker \"priya\"\n") && err.contains("nobody says"), "{err}");
+}

@@ -17,7 +17,7 @@ use showtell_core::timecode::parse_span;
 use showtell_core::{Mode, Ms, Speaker, Word};
 
 use crate::exact_frame::{clean_frame_at, crop_at, frame_at, frames_near};
-use crate::query::{json_rows, moment_view, name, nobody_says, said, span, transcript_slice, transcript_text, usage};
+use crate::query::{json_rows, moment_view, name, no_speaker, nobody_says, said, span, transcript_slice, transcript_text, usage};
 
 pub const INSTRUCTIONS: &str = "\
 showtell records the user's screen, their voice and what they draw on it. These tools read the recordings on this computer and change nothing. \
@@ -380,6 +380,7 @@ fn search_transcripts(lib: &Library, a: SearchTranscripts) -> Result<Content> {
     let (limit, all) = (a.limit.unwrap_or(ROWS), found.hits.len());
     found.hits.truncate(limit);
     let mut out = vec![text(json_rows(&found.hits)?)];
+    out.extend(found.unknown_speakers.iter().map(|name| text(no_speaker(name))));
     if all == 0 {
         out.push(text(nobody_says(lib, &a.query, found.searched)));
     }

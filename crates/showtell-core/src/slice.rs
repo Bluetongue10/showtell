@@ -81,15 +81,15 @@ impl Transcript {
             .collect()
     }
 
-    /// Speaker ids for names given as an id or a label, in any case. `Err` is the unknown name.
+    /// The id of a speaker named by id or by label, in any case.
+    pub fn speaker_id(&self, name: &str) -> Option<String> {
+        let found = self.speakers.iter().find(|s| s.id.eq_ignore_ascii_case(name) || s.label.to_lowercase() == name.to_lowercase());
+        found.map(|s| s.id.clone())
+    }
+
+    /// The ids of speakers. `Err` is the first name that nobody here has.
     pub fn speaker_ids<'a>(&self, names: &'a [String]) -> Result<Vec<String>, &'a str> {
-        names
-            .iter()
-            .map(|n| {
-                let found = self.speakers.iter().find(|s| s.id.eq_ignore_ascii_case(n) || s.label.to_lowercase() == n.to_lowercase());
-                found.map(|s| s.id.clone()).ok_or(n.as_str())
-            })
-            .collect()
+        names.iter().map(|n| self.speaker_id(n).ok_or(n.as_str())).collect()
     }
 
     /// Every place a speaker says `query`, ignoring case and punctuation. The phrase may cross

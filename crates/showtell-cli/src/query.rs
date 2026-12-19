@@ -501,6 +501,9 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
 fn search(lib: &Library, a: SearchArgs) -> Result<String> {
     let mut found = lib.search(&a.query, &a.speaker, &Filter::default())?;
     warn_skipped(&found.skipped);
+    for name in &found.unknown_speakers {
+        eprintln!("{}", no_speaker(name));
+    }
     if found.hits.is_empty() {
         return Err(QueryError::NotFound(nobody_says(lib, &a.query, found.searched)).into());
     }
@@ -525,6 +528,10 @@ fn search(lib: &Library, a: SearchArgs) -> Result<String> {
 
 pub fn nobody_says(lib: &Library, query: &str, searched: usize) -> String {
     format!("nobody says {query:?} in the {searched} recordings searched in {}", lib.root().display())
+}
+
+pub fn no_speaker(name: &str) -> String {
+    format!("no recording has a speaker {name:?}")
 }
 
 /// `/abs/frames/f02.png a1`, with the distance when another time was asked for, unless it shows the
