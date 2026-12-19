@@ -2,6 +2,8 @@ use crate::model::{Annotation, Frame, FrameReason, Ms, Word};
 
 pub const GROUP_MS: Ms = 3000;
 pub const EDGE_MS: Ms = 500;
+/// A video holds no frame in its very last moment. Two frames at 30 fps are more than enough.
+const LAST_FRAME_MS: Ms = 67;
 pub const WORDS_AROUND_MS: Ms = 4000;
 
 /// Inclusive index range of words overlapping `t ± WORDS_AROUND_MS`.
@@ -31,15 +33,16 @@ fn fixed_picks(anns: &[Annotation], duration_ms: Ms) -> Vec<Pick> {
             _ => groups.push(vec![a]),
         }
     }
+    let last_frame = duration_ms.saturating_sub(LAST_FRAME_MS);
     let mut picks: Vec<Pick> = groups
         .into_iter()
         .map(|g| Pick {
-            t: g[g.len() - 1].t().min(duration_ms),
+            t: g[g.len() - 1].t().min(last_frame),
             reason: if matches!(g.last(), Some(Annotation::Mark { .. })) { FrameReason::Mark } else { FrameReason::Annotation },
             annotations: g.iter().map(|a| a.id().to_owned()).collect(),
         })
         .collect();
-    let start = EDGE_MS.min(duration_ms);
+    let start = EDGE_MS.min(last_frame);
     let end = duration_ms.saturating_sub(EDGE_MS);
     for (t, reason) in [(start, FrameReason::Start), (end, FrameReason::End)] {
         if !picks.iter().any(|p| p.t == t) {
@@ -122,6 +125,15 @@ mod tests {
             ]
         );
         assert_eq!(f[1].file, "frames/f02.png");
+    }
+
+    #[test]
+    fn no_frame_is_taken_where_the_video_has_none() {
+        let mark = Annotation::Mark { id: "m1".into(), t: 5000, label: None, at: None };
+        let t = |anns: &[Annotation], duration| select_frames(anns, &[], duration, &[], 20).iter().map(|f| f.t).max().unwrap();
+        assert_eq!(t(&[mark], 5000), 4933);
+        assert_eq!(t(&[bx("a1", 5000)], 5000), 4933);
+        assert_eq!(t(&[], 400), 333, "a recording shorter than its start frame");
     }
 
     fn reasons(frames: &[Frame]) -> Vec<(Ms, FrameReason)> {
