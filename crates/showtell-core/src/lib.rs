@@ -12,6 +12,7 @@ pub mod library;
 pub mod model;
 pub mod picture;
 pub mod readme;
+pub mod scenes;
 pub mod schema;
 pub mod segment;
 pub mod slice;
