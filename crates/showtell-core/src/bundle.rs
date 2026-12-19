@@ -8,6 +8,7 @@ use crate::captions::render_vtt;
 use crate::library::Recording;
 use crate::model::{Manifest, Transcript};
 use crate::readme::render_readme;
+use crate::validate::contained;
 
 const MAX_SLUG: usize = 48;
 
@@ -49,6 +50,8 @@ pub fn claim_dir(library: &Path, local_stamp: &str, title: &str, id: &str) -> an
     };
     let entries = std::fs::read_dir(library).with_context(|| format!("reading {}", library.display()))?;
     if let Some(mine) = entries.flatten().map(|e| e.path()).find(|d| numbered(d).is_some() && owner(d).as_deref() == Some(id)) {
+        // It may be a copy that came back from someone else.
+        contained(&mine.canonicalize()?)?;
         return Ok(mine);
     }
     for n in 1.. {
@@ -86,8 +89,8 @@ pub fn write_bundle_files(dir: &Path, m: &Manifest, t: &Transcript) -> anyhow::R
     Ok(())
 }
 
-/// Reads a bundle to change it and write it back. A manifest that names a file outside the bundle is
-/// refused, because `write_bundle_files` writes to the files it names.
+/// Reads a bundle to change it and write it back. A bundle with a path or a link that leads out of it
+/// is refused, because `write_bundle_files` would write there.
 pub fn read_bundle(dir: &Path) -> anyhow::Result<(Manifest, Transcript)> {
     let rec = Recording::load(dir)?;
     let t = rec.transcript()?;
@@ -131,6 +134,18 @@ mod tests {
 
         std::fs::create_dir(lib.join("2026-12-16_2231_old.showtell")).unwrap();
         assert_eq!(claim("Old", "E"), "2026-12-16_2231_old-2.showtell", "a folder that names no recording is not touched");
+        std::fs::remove_dir_all(&lib).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn processing_again_does_not_write_through_a_link() {
+        let lib = std::env::temp_dir().join(format!("showtell-claim-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lib);
+        let dir = claim_dir(&lib, "2026-12-16_2231", "Sync", "A").unwrap();
+        std::os::unix::fs::symlink(lib.join("mine.mp4"), dir.join("video.nosubs.mp4")).unwrap();
+        let e = claim_dir(&lib, "2026-12-16_2231", "Sync", "A").unwrap_err().to_string();
+        assert!(e.contains("video.nosubs.mp4: this link leads out of the recording"), "{e}");
         std::fs::remove_dir_all(&lib).unwrap();
     }
 

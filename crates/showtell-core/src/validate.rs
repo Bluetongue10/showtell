@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs::FileType;
+use std::io;
 use std::path::{Component, Path};
 
 use crate::model::{Manifest, Transcript, BUNDLE_SCHEMA, TRANSCRIPT_SCHEMA};
@@ -20,9 +22,14 @@ const MAX_FRAMES: usize = 20;
 
 pub fn validate_bundle(dir: &Path) -> Report {
     let mut r = Report::default();
+    let dir = &dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let Some(m) = parse::<Manifest>(dir, "manifest.json", &mut r) else {
         return r;
     };
+    if let Err(e) = contained(dir) {
+        r.errors.push(e.to_string());
+        return r;
+    }
     if m.schema != BUNDLE_SCHEMA {
         r.errors.push(format!("manifest.json: schema is {:?}, expected {BUNDLE_SCHEMA:?}", m.schema));
     }
@@ -150,7 +157,8 @@ fn parse<T: serde::de::DeserializeOwned>(dir: &Path, rel: &str, r: &mut Report) 
         r.errors.push(format!("{rel}: path must be relative and stay inside the bundle"));
         return None;
     }
-    let bytes = match std::fs::read(dir.join(rel)) {
+    let path = dir.join(rel);
+    let bytes = match kind_inside(dir, &path).and_then(|_| std::fs::read(&path)) {
         Ok(b) => b,
         Err(e) => {
             r.errors.push(format!("{rel}: {e}"));
@@ -177,6 +185,45 @@ fn check_file(dir: &Path, field: &str, rel: &str, r: &mut Report) {
 pub(crate) fn safe_rel(rel: &str) -> bool {
     let p = Path::new(rel);
     !rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// What is at `path` in the bundle at `dir`, which must be canonical. A link that leads out of the
+/// bundle is an error, because reading it shows a file that is not the recording's and writing to it
+/// changes one. So is a link to nothing, which a write would create, and a pipe, which can keep a
+/// reader waiting for ever.
+pub(crate) fn kind_inside(dir: &Path, path: &Path) -> io::Result<FileType> {
+    let kind = path.symlink_metadata()?.file_type();
+    if kind.is_symlink() && !path.canonicalize().is_ok_and(|to| to.starts_with(dir)) {
+        return Err(io::Error::other("this link leads out of the recording or to nothing"));
+    }
+    if !(kind.is_symlink() || kind.is_file() || kind.is_dir()) {
+        return Err(io::Error::other("this is not a file, a folder or a link"));
+    }
+    Ok(kind)
+}
+
+/// Refuses a bundle with anything in it that `kind_inside` refuses. After this, every path that
+/// passes `safe_rel` stays inside the bundle, whether the manifest names it or not.
+pub(crate) fn contained(dir: &Path) -> io::Result<()> {
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let named = |path: &Path, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+        let entries = match std::fs::read_dir(&folder) {
+            // Gone since it was listed, as when another process has just finished with a file.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            // Files in a folder that cannot be listed may still open, so this is an error.
+            entries => entries.map_err(|e| named(&folder, e))?,
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| named(&folder, e))?.path();
+            match kind_inside(dir, &path) {
+                Ok(kind) if kind.is_dir() => folders.push(path),
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(named(&path, e)),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

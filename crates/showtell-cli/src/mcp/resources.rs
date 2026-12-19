@@ -47,11 +47,7 @@ pub fn read(lib: &Library, uri: &str) -> Result<Value> {
     let Some(mime) = mime(file).filter(|_| readable.contains(&file)) else {
         bail!("{id} has no file {file:?} that can be read here. It has {}", readable.join(", "));
     };
-    let path = rec.dir.join(file).canonicalize().with_context(|| format!("reading {file}"))?;
-    if !path.starts_with(rec.dir.canonicalize()?) {
-        bail!("{file} is a link to outside the recording");
-    }
-    let bytes = std::fs::read(&path).with_context(|| format!("reading {file}"))?;
+    let bytes = std::fs::read(rec.dir.join(file)).with_context(|| format!("reading {file}"))?;
     let mut contents = json!({ "uri": uri, "mimeType": mime });
     if mime.starts_with("image/") {
         contents["blob"] = STANDARD.encode(bytes).into();

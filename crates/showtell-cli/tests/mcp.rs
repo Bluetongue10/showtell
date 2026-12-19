@@ -379,12 +379,7 @@ fn files_of_a_recording_are_resources_but_video_and_audio_are_not() {
 
     std::fs::write(dir.join("notes.md"), "not in the manifest").unwrap();
     std::fs::write(lib.0.join("secret.vtt"), "outside").unwrap();
-    #[cfg(unix)]
-    {
-        std::fs::remove_file(dir.join("captions.vtt")).unwrap();
-        std::os::unix::fs::symlink(lib.0.join("secret.vtt"), dir.join("captions.vtt")).unwrap();
-    }
-    for file in ["video.mp4", "audio/mic.wav", "notes.md", "../secret.vtt", "captions.vtt", "frames/../manifest.json", ""] {
+    for file in ["video.mp4", "audio/mic.wav", "notes.md", "../secret.vtt", "frames/../manifest.json", ""] {
         let uri = format!("showtell://recordings/{WALK}/{file}");
         let error = c.request("resources/read", json!({ "uri": uri }))["error"].clone();
         assert_eq!((&error["code"], &error["data"]["uri"]), (&(-32602).into(), &uri.into()), "{file}: {error}");

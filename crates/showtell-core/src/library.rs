@@ -15,7 +15,7 @@ use crate::keyframes::{picture_time, WORDS_AROUND_MS};
 use crate::model::{Annotation, BBox, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
 use crate::slice::{words_only, Line};
 use crate::timecode::{format_time, parse_time};
-use crate::validate::{safe_rel, TIME_SLACK_MS};
+use crate::validate::{contained, kind_inside, safe_rel, TIME_SLACK_MS};
 
 /// A key frame this close to the asked time stands in for the exact frame.
 pub const NEAR_MS: Ms = 2000;
@@ -81,7 +81,8 @@ pub struct Found {
 /// Each finished recording's folder, and when its manifest was last written.
 pub type Finished = BTreeMap<PathBuf, Option<SystemTime>>;
 
-/// A finished recording: a folder with a `manifest.json`.
+/// A finished recording: a folder with a `manifest.json`. Every file the manifest names is inside the
+/// folder, and no link in the folder leads out of it.
 #[derive(Debug, Clone)]
 pub struct Recording {
     /// Absolute.
@@ -317,7 +318,7 @@ impl Recording {
     pub fn load(dir: &Path) -> Result<Recording> {
         let dir = absolute(dir);
         let path = dir.join("manifest.json");
-        let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
+        let bytes = kind_inside(&dir, &path).and_then(|_| std::fs::read(&path)).map_err(|e| match e.kind() {
             ErrorKind::NotFound => QueryError::NotFound(format!("{} has no manifest.json, so it is not a finished recording", dir.display())),
             _ => QueryError::Invalid(format!("{}: {e}", path.display())),
         })?;
@@ -325,6 +326,7 @@ impl Recording {
         if let Some(file) = files(&mut manifest).into_iter().find(|f| !safe_rel(f)) {
             return Err(QueryError::Invalid(format!("{}: {file:?} points outside the bundle", path.display())));
         }
+        contained(&dir).map_err(|e| QueryError::Invalid(e.to_string()))?;
         Ok(Recording { dir, manifest })
     }
 
