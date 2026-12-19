@@ -58,10 +58,20 @@ fn a_faster_cadence_finds_the_cuts_sooner_and_pictures_the_new_screens() {
 #[test]
 fn a_marked_screen_gets_no_second_frame() {
     let (dir, video) = video("scene-marked");
-    let mark = Annotation::Mark { id: "m1".into(), t: 2_800, label: None, at: None };
-    let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], Cadence::Balanced, &[mark], &[], DURATION_MS);
-    let got: Vec<_> = frames.iter().map(|f| (f.t, f.reason)).collect();
-    assert_eq!(got, [(500, FrameReason::Start), (2_800, FrameReason::Mark), (5_000, FrameReason::SceneChange), (7_500, FrameReason::End)]);
+    let marked = |cadence: &str, t| -> Vec<(u64, FrameReason)> {
+        let mark = Annotation::Mark { id: "m1".into(), t, label: None, at: None };
+        let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], cadence.parse().unwrap(), &[mark], &[], DURATION_MS);
+        frames.iter().map(|f| (f.t, f.reason)).collect()
+    };
+    use FrameReason as R;
+    let (start, end) = ((500, R::Start), (7_500, R::End));
+    // The screen changes at 2.3 s and 4.6 s.
+    assert_eq!(marked("balanced", 2_800), [start, (2_800, R::Mark), (5_000, R::SceneChange), end]);
+    assert_eq!(marked("balanced", 2_400), [start, (2_400, R::Mark), (5_000, R::SceneChange), end], "before a probe has seen the new screen");
+    assert_eq!(marked("balanced", 2_150), [start, (2_150, R::Mark), (2_500, R::SceneChange), (5_000, R::SceneChange), end], "the mark shows the old screen");
+    assert_eq!(marked("lite", 2_400), [start, (2_400, R::Mark), end]);
+    assert_eq!(marked("lite", 5_500), [start, (5_500, R::Mark), end]);
+    assert_eq!(marked("5", 4_700), [start, (4_700, R::Mark), end]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

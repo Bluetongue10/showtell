@@ -275,15 +275,20 @@ pub fn merge_and_dedupe(tracks: Vec<TrackWords>, language: &str) -> (Transcript,
 }
 
 /// Run `f` on every item, four at a time. Each call here starts its own ffmpeg.
-fn in_parallel<T: Send>(items: impl Iterator<Item = T> + Send, f: impl Fn(T) -> Result<()> + Sync) -> Result<()> {
+/// The results are in no particular order.
+fn in_parallel<T: Send, R: Send>(items: impl Iterator<Item = T> + Send, f: impl Fn(T) -> Result<R> + Sync) -> Result<Vec<R>> {
     let items = Mutex::new(items);
-    let work = || loop {
-        let Some(item) = items.lock().unwrap().next() else { return Ok(()) };
-        f(item)?;
+    let work = || {
+        let mut done = vec![];
+        loop {
+            let Some(item) = items.lock().unwrap().next() else { return Ok(done) };
+            done.push(f(item)?);
+        }
     };
     std::thread::scope(|s| {
         let workers: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
-        workers.into_iter().map(|w| w.join().expect("a worker panicked")).collect()
+        let done: Result<Vec<_>> = workers.into_iter().map(|w| w.join().expect("a worker panicked")).collect();
+        Ok(done?.into_iter().flatten().collect())
     })
 }
 
@@ -457,10 +462,16 @@ pub fn pick_frames(
     duration_ms: u64,
 ) -> (Vec<Frame>, Option<ScreenshotCadence>) {
     let interval_ms = cadence.interval_ms();
-    let mut scenes = scenes::SceneDetector::new(grid, interval_ms, keyframes::fixed_times(annotations, duration_ms), covers);
-    let (changes, used) = match ffmpeg::probe_screen(video, (grid.cols, grid.rows), interval_ms, |probe| scenes.push(probe)) {
-        Ok(()) => {
-            let changes = scenes.finish();
+    let size = (grid.cols, grid.rows);
+    let look = || {
+        let fixed = keyframes::fixed_times(annotations, duration_ms);
+        let pictured = in_parallel(fixed.into_iter(), |t| Ok((t, ffmpeg::probe_frame(video, size, t)?)))?;
+        let mut scenes = scenes::SceneDetector::new(grid, interval_ms, pictured, covers);
+        ffmpeg::probe_screen(video, size, interval_ms, |probe| scenes.push(probe))?;
+        anyhow::Ok(scenes.finish())
+    };
+    let (changes, used) = match look() {
+        Ok(changes) => {
             let used = ScreenshotCadence { name: cadence.name(), interval_ms, changes_found: changes.len() as u32 };
             (changes, Some(used))
         }

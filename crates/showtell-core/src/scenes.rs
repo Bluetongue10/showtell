@@ -103,9 +103,9 @@ pub struct SceneDetector {
     grid: Grid,
     interval_ms: Ms,
     covers: Vec<Cover>,
-    /// Times of the key frames already picked for other reasons, in order.
-    pictured: Vec<Ms>,
-    /// The probe closest to the last picture. A covered cell keeps what it showed before.
+    /// The key frames already picked for other reasons, in order: when each is taken, and its cells.
+    pictured: Vec<(Ms, Vec<u8>)>,
+    /// The last picture. A covered cell keeps what it showed before.
     last_picture: Vec<u8>,
     /// Which cells have shown the user's screen so far.
     seen: Vec<bool>,
@@ -121,8 +121,11 @@ pub struct SceneDetector {
 }
 
 impl SceneDetector {
-    pub fn new(grid: Grid, interval_ms: Ms, mut pictured: Vec<Ms>, covers: Vec<Cover>) -> Self {
-        pictured.sort_unstable();
+    /// `pictured` holds the key frames already picked for other reasons: when each is taken, and its
+    /// picture in cells.
+    pub fn new(grid: Grid, interval_ms: Ms, mut pictured: Vec<(Ms, Vec<u8>)>, covers: Vec<Cover>) -> Self {
+        assert!(pictured.iter().all(|(_, cells)| cells.len() == grid.cells()), "a picture matches its grid");
+        pictured.sort_unstable_by_key(|(t, _)| *t);
         SceneDetector {
             grid,
             interval_ms,
@@ -161,10 +164,10 @@ impl SceneDetector {
         self.changes
     }
 
-    /// The cells that are covered at `t` or at the next probe.
-    fn covered(&self, t: Ms) -> Vec<bool> {
+    /// The cells that are covered at any time from `from` to `to`.
+    fn covered(&self, from: Ms, to: Ms) -> Vec<bool> {
         let mut covered = vec![false; self.grid.cells()];
-        for c in self.covers.iter().filter(|c| c.from <= t + self.interval_ms && t <= c.to) {
+        for c in self.covers.iter().filter(|c| c.from <= to && from <= c.to) {
             for row in c.rows.clone() {
                 covered[row * self.grid.cols..][c.cols.clone()].fill(true);
             }
@@ -173,7 +176,7 @@ impl SceneDetector {
     }
 
     fn judge(&mut self, t: Ms, now: &[u8], next: &[u8]) {
-        let covered = self.covered(t);
+        let covered = self.covered(t, t + self.interval_ms);
         for i in (0..now.len()).filter(|&i| !covered[i]) {
             if !std::mem::replace(&mut self.seen[i], true) {
                 (self.last_picture[i], self.level[i]) = (now[i], now[i]);
@@ -189,9 +192,11 @@ impl SceneDetector {
         // Clicking through pages is not motion, however fast it goes.
         self.remember((0..now.len()).map(|i| moved[i] && !(page_change && holds(i))).collect());
 
-        // A picture taken while this probe holds shows the same screen.
-        if self.pictured.iter().any(|&p| (t..=t + self.interval_ms).contains(&p)) {
-            self.keep_picture(now, &covered);
+        // A key frame taken before the next probe. The screen may have changed since this one, so what
+        // counts is what the frame shows.
+        let until_next = |p: &&(Ms, Vec<u8>)| (t..=t + self.interval_ms).contains(&p.0);
+        if let Some((p, cells)) = self.pictured.iter().rfind(until_next).cloned() {
+            self.keep_picture(&cells, &self.covered(p, p));
             self.restless = 0;
             return;
         }
@@ -203,8 +208,8 @@ impl SceneDetector {
         if new_screen || self.restless == RESTLESS_PROBES {
             self.keep_picture(now, &covered);
             self.restless = 0;
-            let after_first = self.pictured.first().is_none_or(|&p| p < t);
-            let before_last = self.pictured.last().is_none_or(|&p| t < p);
+            let after_first = self.pictured.first().is_none_or(|p| p.0 < t);
+            let before_last = self.pictured.last().is_none_or(|p| t < p.0);
             if after_first && before_last {
                 self.changes.push(t);
             }
@@ -270,8 +275,14 @@ mod tests {
         changes_under(probes, pictured, &[])
     }
 
+    /// The frame at each of `pictured` shows what the probe before it shows.
     fn changes_under(probes: &[Vec<u8>], pictured: &[Ms], covers: &[Cover]) -> Vec<Ms> {
-        let mut d = SceneDetector::new(HD, 500, pictured.to_vec(), covers.to_vec());
+        let shown = |t: Ms| probes[(t as usize / 500).min(probes.len() - 1)].clone();
+        changes_beside(probes, pictured.iter().map(|&t| (t, shown(t))).collect(), covers)
+    }
+
+    fn changes_beside(probes: &[Vec<u8>], pictured: Vec<(Ms, Vec<u8>)>, covers: &[Cover]) -> Vec<Ms> {
+        let mut d = SceneDetector::new(HD, 500, pictured, covers.to_vec());
         probes.iter().for_each(|p| d.push(p));
         d.finish()
     }
@@ -344,6 +355,17 @@ mod tests {
         assert_eq!(changes_around(&probes, &[500, 10_500]), [3000, 8000]);
         assert_eq!(changes_around(&probes, &[500, 3200, 10_500]), [8000], "a mark at 3.2 s shows page 2");
         assert_eq!(changes_around(&probes, &[500, 2800, 10_500]), [3000, 8000], "a mark at 2.8 s shows page 1");
+    }
+
+    #[test]
+    fn a_frame_between_two_probes_counts_for_the_screen_it_shows() {
+        let probes = [held(page(1), 6), held(page(2), 10)].concat();
+        let with_mark = |t, shows: Vec<u8>| changes_beside(&probes, vec![(500, page(1)), (t, shows), (7_500, page(2))], &[]);
+        assert_eq!(with_mark(2_900, page(2)), [] as [Ms; 0], "the screen changed at 2.8 s");
+        assert_eq!(with_mark(2_900, page(1)), [3000], "the screen changed at 2.95 s");
+        assert_eq!(with_mark(2_900, page(3)), [3000], "page 3 came and went around the mark");
+        let half_gone = page(1).iter().zip(page(2)).map(|(a, b)| a / 2 + b / 2).collect();
+        assert_eq!(with_mark(2_900, half_gone), [3000], "a fade was under way");
     }
 
     /// The side panel: 360 px at the right edge of a 1920x1080 screen, from 96 px down.

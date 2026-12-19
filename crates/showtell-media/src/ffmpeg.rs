@@ -28,6 +28,11 @@ pub const BUNDLE_PNG: [&str; 4] = ["-protocol_whitelist", "file", "-f", "png_pip
 pub const IMPORTED_VIDEO: [&str; 4] = ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf,gif"];
 
 pub fn run(args: &[&str]) -> Result<()> {
+    output(args).map(drop)
+}
+
+/// What ffmpeg writes to stdout.
+fn output(args: &[&str]) -> Result<Vec<u8>> {
     let out = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y"])
         .args(args)
@@ -37,7 +42,7 @@ pub fn run(args: &[&str]) -> Result<()> {
     if !out.status.success() {
         bail!("ffmpeg {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(())
+    Ok(out.stdout)
 }
 
 fn ffprobe_json(args: &[&str]) -> Result<serde_json::Value> {
@@ -102,6 +107,35 @@ pub fn extract_frame(video: &Path, t_ms: u64, out_png: &Path) -> Result<()> {
 
 /// `extract_frame`, with the picture put through an ffmpeg filter.
 pub fn extract_filtered(video: &Path, t_ms: u64, filter: &str, out_png: &Path) -> Result<()> {
+    // ffmpeg succeeds without writing a file when it finds no picture, and an old file must not pass
+    // for a new one.
+    let _ = std::fs::remove_file(out_png);
+    take_picture(video, t_ms, filter, &["-update", "1", &out_png.to_string_lossy()])?;
+    if !out_png.is_file() {
+        bail!("{}", no_picture(video, t_ms));
+    }
+    Ok(())
+}
+
+/// The picture that `extract_frame` writes for a time, as [`probe_screen`] hands out pictures.
+pub fn probe_frame(video: &Path, (cols, rows): (usize, usize), t_ms: u64) -> Result<Vec<u8>> {
+    let picture = take_picture(video, t_ms, &to_cells((cols, rows)), &["-f", "rawvideo", "-"])?;
+    if picture.len() != cols * rows {
+        bail!("{}", no_picture(video, t_ms));
+    }
+    Ok(picture)
+}
+
+fn no_picture(video: &Path, t_ms: u64) -> String {
+    format!("{} has no picture at {:.3} s", video.display(), t_ms as f64 / 1000.0)
+}
+
+fn to_cells((cols, rows): (usize, usize)) -> String {
+    format!("scale={cols}:{rows}:flags=area,format=gray")
+}
+
+/// Sends the picture on screen at a time through `filter` to `out`.
+fn take_picture(video: &Path, t_ms: u64, filter: &str, out: &[&str]) -> Result<Vec<u8>> {
     let t = format!("{:.3}", t_ms.saturating_add(NEXT_PICTURE_MS) as f64 / 1000.0);
     // `-ss` alone gives the first picture after the time. In a video that has one only when the
     // screen changed, that is a later screen. So this decodes from the key frame before the time,
@@ -111,29 +145,22 @@ pub fn extract_filtered(video: &Path, t_ms: u64, filter: &str, out_png: &Path) -
     let filters = format!("tpad=stop_mode=clone:stop=1080000,fps=1/3600:round=up:start_time=0,{filter}");
     // Frames are extracted several at a time, and every decoder thread holds its own pictures.
     let input = ["-threads", "2", "-noaccurate_seek", "-ss", &t, "-i", &video.to_string_lossy()];
-    // ffmpeg succeeds without writing a file when it finds no picture, and an old file must not pass
-    // for a new one.
-    let _ = std::fs::remove_file(out_png);
-    run(&[&BUNDLE_VIDEO[..], &input, &["-vf", &filters, "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()]].concat())?;
-    if !out_png.is_file() {
-        bail!("{} has no picture at {:.3} s", video.display(), t_ms as f64 / 1000.0);
-    }
-    Ok(())
+    output(&[&BUNDLE_VIDEO[..], &input, &["-vf", &filters, "-frames:v", "1"], out].concat())
 }
 
-/// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every
-/// multiple of `interval_ms`, row by row.
+/// Decode `video` once and hand `each` a greyscale picture of it, `size` cells wide and high, at
+/// every multiple of `interval_ms`, row by row.
 ///
 /// Frames that no other frame depends on are skipped, which takes less than half the CPU time
 /// of a full decode and leaves a probe at most a few frames old. The deblocking filter stays
 /// on: without it, the error after a fade grows to look like a changed screen.
-pub fn probe_screen(video: &Path, (cols, rows): (usize, usize), interval_ms: u64, mut each: impl FnMut(&[u8])) -> Result<()> {
+pub fn probe_screen(video: &Path, size: (usize, usize), interval_ms: u64, mut each: impl FnMut(&[u8])) -> Result<()> {
     let mut child = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-skip_frame", "noref", "-i"])
         .arg(video)
         // `round=up` makes the picture at t the last one shown by t, never a later one.
         .args(["-map", "0:v:0", "-vf"])
-        .arg(format!("fps=1000/{interval_ms}:round=up:start_time=0,scale={cols}:{rows}:flags=area,format=gray"))
+        .arg(format!("fps=1000/{interval_ms}:round=up:start_time=0,{}", to_cells(size)))
         .args(["-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -147,7 +174,7 @@ pub fn probe_screen(video: &Path, (cols, rows): (usize, usize), interval_ms: u64
         let _ = stderr.read_to_string(&mut s);
         s
     });
-    let mut picture = vec![0u8; cols * rows];
+    let mut picture = vec![0u8; size.0 * size.1];
     let read = loop {
         match stdout.read_exact(&mut picture) {
             Ok(()) => each(&picture),
