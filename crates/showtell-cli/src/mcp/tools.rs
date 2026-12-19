@@ -242,15 +242,21 @@ fn get_transcript(rec: &Recording, at: Option<Moment>, a: GetTranscript) -> Resu
     let tracks: Vec<String> = a.tracks.iter().flatten().map(name).collect();
     whole.segments.retain(|s| tracks.is_empty() || tracks.contains(&name(&s.track)));
     let t = said(rec, &whole, from, to, &a.speakers.unwrap_or_default())?;
-    let nothing = t.segments.is_empty();
-    let mut out = vec![text(match a.format.unwrap_or(Format::Segments) {
+    let format = a.format.unwrap_or(Format::Segments);
+    let note = match (t.segments.len(), t.segments.iter().filter(|s| t.segment_words(s).is_none()).count()) {
+        (0, _) => Some("nothing was said there".to_owned()),
+        // An imported transcript may have only the time of each line.
+        (all, untimed @ 1..) if matches!(format, Format::Words) => {
+            Some(format!("{untimed} of the {all} lines there have no word times, so their words are left out. The segments format has them"))
+        }
+        _ => None,
+    };
+    let mut out = vec![text(match format {
         Format::Segments => serde_json::to_string(&transcript_slice(rec, t))?,
         Format::Words => serde_json::to_string(&Words { id: rec.manifest.id.clone(), speakers: t.speakers, words: t.words })?,
         Format::Text => transcript_text(&t),
     })];
-    if nothing {
-        out.push(text("nothing was said there"));
-    }
+    out.extend(note.map(text));
     Ok(out)
 }
 

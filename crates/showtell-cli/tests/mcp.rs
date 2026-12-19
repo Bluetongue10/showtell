@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use common::{Lib, MEET, WALK};
 use serde_json::{json, Value};
+use showtell_core::bundle::{read_bundle, write_bundle_files};
 use tiny_skia::Pixmap;
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -304,6 +305,34 @@ fn words_and_drawings_come_in_parts() {
     assert_eq!(ids(json!({ "id": "latest", "start_ms": 9600, "end_ms": 14700 })), ["m1", "a2"]);
     assert_eq!(ids(json!({ "id": "latest@a3" })), ["a3"]);
     assert!(ids(json!({ "id": "latest", "end_ms": 1 })).is_empty());
+}
+
+#[test]
+fn words_without_times_are_said_to_be_missing() {
+    let lib = Lib::new();
+    let dir = lib.0.join("meeting.showtell");
+    let (m, mut t) = read_bundle(&dir).unwrap();
+    let all = t.segments.len();
+    let mut c = Client::current(&lib);
+    let mut words = |id: &str| c.ok("get_transcript", json!({ "id": id, "format": "words" }));
+    assert_eq!(words("meeting").len(), 1, "every word has its time");
+
+    // The way an imported VTT is kept: what was said in each cue, and no words.
+    let untimed = |t: &mut showtell_core::Transcript, n: usize| t.segments.iter_mut().rev().take(n).for_each(|s| s.words = None);
+    untimed(&mut t, 1);
+    write_bundle_files(&dir, &m, &t).unwrap();
+    let some = words("meeting");
+    assert!(!parsed(&some[0])["words"].as_array().unwrap().is_empty());
+    assert!(text(&some[1]).starts_with(&format!("1 of the {all} lines there have no word times")), "{some:?}");
+
+    untimed(&mut t, all);
+    t.words.clear();
+    write_bundle_files(&dir, &m, &t).unwrap();
+    let none = words("meeting");
+    assert_eq!(parsed(&none[0])["words"], json!([]));
+    assert!(text(&none[1]).starts_with(&format!("{all} of the {all} lines there have no word times")), "{none:?}");
+    let segments = c.ok("get_transcript", json!({ "id": "meeting" }));
+    assert_eq!((segments.len(), parsed(&segments[0])["segments"].as_array().unwrap().len()), (1, all));
 }
 
 #[test]

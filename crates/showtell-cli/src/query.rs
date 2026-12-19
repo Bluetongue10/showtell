@@ -191,7 +191,7 @@ enum Format {
 #[derive(Serialize)]
 pub struct TranscriptSlice {
     id: String,
-    /// `transcript.json`, which has the word times.
+    /// `transcript.json`, which has the word times if there are any.
     path: std::path::PathBuf,
     speakers: Vec<Speaker>,
     segments: Vec<Line>,
