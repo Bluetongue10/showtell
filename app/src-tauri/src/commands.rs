@@ -1,5 +1,6 @@
 use crate::actions::{self, core, dispatch, emit_state};
 use crate::state::{AppState, Settings};
+use showtell_core::library::{QueryError, Recording};
 use showtell_core::{align, attach, bundle, import, Annotation, Import, SourceKind};
 use showtell_media::capture::{CaptureConfig, Probe, Resolution};
 use showtell_media::pipeline::library_dir;
@@ -212,20 +213,34 @@ pub fn set_settings(app: AppHandle, settings: Settings) {
     emit_state(&app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_library() -> Vec<Value> {
-    let mut items: Vec<Value> = std::fs::read_dir(library_dir())
+    library_rows(&library_dir())
+}
+
+/// The finished recordings, newest first. One that reaches outside its folder is left out, as the
+/// CLI does.
+fn library_rows(library: &Path) -> Vec<Value> {
+    let mut items: Vec<Value> = std::fs::read_dir(library)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|d| d.path().extension().is_some_and(|x| x == "showtell"))
         .filter_map(|d| {
             let path = d.path();
-            let m: Value = serde_json::from_slice(&std::fs::read(path.join("manifest.json")).ok()?).ok()?;
-            let thumb = m["frames"].get(0).and_then(|f| f["file"].as_str()).map(|f| path.join(f));
+            let m = match Recording::load(&path) {
+                Ok(rec) => rec.manifest,
+                // Still being made.
+                Err(QueryError::NotFound(_)) => return None,
+                Err(why) => {
+                    eprintln!("showtell: left out of the library: {why}");
+                    return None;
+                }
+            };
+            let thumb = m.frames.first().map(|f| path.join(&f.file));
             Some(json!({
-                "path": path, "title": m["title"], "mode": m["mode"], "duration_ms": m["duration_ms"],
-                "created_at": m["created_at"], "thumb": thumb,
+                "path": path, "title": m.title, "mode": m.mode, "duration_ms": m.duration_ms,
+                "created_at": m.created_at, "thumb": thumb,
             }))
         })
         .collect();
@@ -239,11 +254,9 @@ pub fn open_bundle(app: AppHandle, path: String) -> R<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_bundle(path: String) -> R<Value> {
-    let p = PathBuf::from(&path);
-    let m: Value = serde_json::from_slice(&std::fs::read(p.join("manifest.json")).map_err(e)?).map_err(e)?;
-    let t: Value = serde_json::from_slice(&std::fs::read(p.join("transcript.json")).map_err(e)?).map_err(e)?;
+    let (m, t) = bundle::read_bundle(Path::new(&path)).map_err(e)?;
     Ok(json!({ "path": path, "manifest": m, "transcript": t }))
 }
 
@@ -392,14 +405,16 @@ pub fn reveal(path: String) -> R<()> {
 }
 
 #[tauri::command]
-pub fn export_captions(app: AppHandle, path: String) -> R<String> {
-    let p = PathBuf::from(&path);
-    let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "captions".into());
-    let dest_dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads");
-    std::fs::create_dir_all(&dest_dir).map_err(e)?;
-    let dest = dest_dir.join(format!("{name}.vtt"));
-    std::fs::copy(p.join("captions.vtt"), &dest).map_err(e)?;
-    let _ = app;
+pub fn export_captions(path: String) -> R<String> {
+    captions_to(&PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads"), Path::new(&path))
+}
+
+fn captions_to(folder: &Path, bundle: &Path) -> R<String> {
+    Recording::load(bundle).map_err(e)?;
+    let name = bundle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "captions".into());
+    std::fs::create_dir_all(folder).map_err(e)?;
+    let dest = folder.join(format!("{name}.vtt"));
+    std::fs::copy(bundle.join("captions.vtt"), &dest).map_err(e)?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -473,4 +488,86 @@ pub fn import_media(app: AppHandle, video: String, transcript: String) -> R<Stri
 #[tauri::command]
 pub fn media_base() -> String {
     crate::media::base()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// A library with the fixture bundle `meeting`, next to a private file.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let root = std::env::temp_dir().join(format!("showtell-commands-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/meeting.showtell"), &root.join("library/meeting.showtell"));
+            std::fs::write(root.join("private"), "secret").unwrap();
+            Scratch(root)
+        }
+
+        fn bundle(&self) -> PathBuf {
+            self.0.join("library/meeting.showtell")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let at = to.join(entry.file_name());
+            if entry.path().is_dir() { copy(&entry.path(), &at) } else { std::fs::copy(entry.path(), at).map(drop).unwrap() }
+        }
+    }
+
+    #[test]
+    fn a_recording_opens_lists_and_exports() {
+        let s = Scratch::new("good");
+        let path = s.bundle().to_string_lossy().into_owned();
+        let on_disk = |file: &str| serde_json::from_slice::<Value>(&std::fs::read(s.bundle().join(file)).unwrap()).unwrap();
+        let opened = load_bundle(path.clone()).unwrap();
+        assert_eq!((&opened["path"], &opened["manifest"], &opened["transcript"]), (&json!(path), &on_disk("manifest.json"), &on_disk("transcript.json")));
+        let rows = library_rows(&s.0.join("library"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!((&rows[0]["title"], &rows[0]["mode"]), (&opened["manifest"]["title"], &json!("meeting")));
+        assert!(Path::new(rows[0]["thumb"].as_str().unwrap()).is_file());
+        let vtt = captions_to(&s.0.join("out"), &s.bundle()).unwrap();
+        assert_eq!(std::fs::read(vtt).unwrap(), std::fs::read(s.bundle().join("captions.vtt")).unwrap());
+    }
+
+    #[test]
+    fn a_bundle_that_reaches_outside_its_folder_is_refused() {
+        let frame = |s: &Scratch, file: &str| {
+            let at = s.bundle().join("manifest.json");
+            let mut m: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+            m["frames"][0]["file"] = json!(file);
+            std::fs::write(at, m.to_string()).unwrap();
+        };
+        let link = |s: &Scratch, file: &str| {
+            let at = s.bundle().join(file);
+            let _ = std::fs::remove_file(&at);
+            symlink(s.0.join("private"), at).unwrap();
+        };
+        let check = |name: &str, break_it: &dyn Fn(&Scratch), why: &str| {
+            let s = Scratch::new("bad");
+            break_it(&s);
+            let opened = load_bundle(s.bundle().to_string_lossy().into_owned());
+            assert!(opened.as_ref().is_err_and(|e| e.contains(why)), "{name}: opened {:?}", opened.map(|o| o["path"].clone()));
+            assert_eq!(library_rows(&s.0.join("library")), [] as [Value; 0], "{name}: listed");
+            let vtt = captions_to(&s.0.join("out"), &s.bundle());
+            assert!(vtt.as_ref().is_err_and(|e| e.contains(why)), "{name}: exported {vtt:?}");
+        };
+        for file in ["README.md", "frames/f01.png", "captions.vtt", "extra"] {
+            check(file, &|s| link(s, file), "leads out of the recording");
+        }
+        for file in ["../../private", "/etc/hostname"] {
+            check(file, &|s| frame(s, file), "points outside the bundle");
+        }
+    }
 }

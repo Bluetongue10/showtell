@@ -1,12 +1,12 @@
 //! Serves bundle media to the review player over http://127.0.0.1 with Range
 //! support. WebKitGTK cannot play <video> through Tauri's custom asset scheme
 //! on this Linux desktop, while GStreamer decodes the same files fine.
-//! Only files inside the library folder are served, under a per-launch token.
+//! Only files of the recordings in the library folder are served, under a per-launch token.
 
 use showtell_media::pipeline::library_dir;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static BASE: OnceLock<String> = OnceLock::new();
@@ -48,7 +48,7 @@ fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
-fn content_type(p: &std::path::Path) -> &'static str {
+fn content_type(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()) {
         Some("mp4") => "video/mp4",
         Some("vtt") => "text/vtt; charset=utf-8",
@@ -56,6 +56,15 @@ fn content_type(p: &std::path::Path) -> &'static str {
         Some("wav") => "audio/wav",
         _ => "application/octet-stream",
     }
+}
+
+/// The file a request names, if it is in the library and in the same folder there as its path says.
+/// A link in one recording must not show a file of another.
+fn servable(library: &Path, path: &Path) -> Option<PathBuf> {
+    let (file, library) = (path.canonicalize().ok()?, library.canonicalize().ok()?);
+    let in_library = |dir: &&Path| dir.parent().and_then(|up| up.canonicalize().ok()).as_deref() == Some(&library);
+    let recording = path.ancestors().find(in_library)?.canonicalize().ok()?;
+    (recording.starts_with(&library) && file.starts_with(&recording) && file.is_file()).then_some(file)
 }
 
 fn respond(stream: &mut TcpStream, status: &str) -> std::io::Result<()> {
@@ -84,10 +93,7 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let Some(rel) = target.strip_prefix(&format!("/{token}")) else { return respond(&mut stream, "404 Not Found") };
     let path = PathBuf::from(String::from_utf8_lossy(&percent_decode(rel.split('?').next().unwrap_or(""))).into_owned());
-    let (Ok(path), Ok(root)) = (path.canonicalize(), library_dir().canonicalize()) else { return respond(&mut stream, "404 Not Found") };
-    if !path.starts_with(&root) || !path.is_file() {
-        return respond(&mut stream, "403 Forbidden");
-    }
+    let Some(path) = servable(&library_dir(), &path) else { return respond(&mut stream, "403 Forbidden") };
     let mut file = std::fs::File::open(&path)?;
     let size = file.metadata()?.len();
     let (start, end) = match range {
@@ -110,4 +116,39 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
         std::io::copy(&mut file.take(len), &mut stream)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_request_gets_only_files_of_the_recording_it_names() {
+        let root = std::env::temp_dir().join(format!("showtell-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let library = root.join("library");
+        for folder in ["a.showtell/frames", "b.showtell", ".work/1"] {
+            std::fs::create_dir_all(library.join(folder)).unwrap();
+        }
+        for file in ["private", "library/a.showtell/video.mp4", "library/b.showtell/video.mp4", "library/.work/1/freeze-01.png"] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        let a = library.join("a.showtell");
+        symlink(root.join("private"), a.join("frames/out.png")).unwrap();
+        symlink(library.join("b.showtell/video.mp4"), a.join("frames/other.png")).unwrap();
+        symlink(library.join(".work"), a.join("captures")).unwrap();
+        symlink(a.join("video.mp4"), a.join("frames/own.mp4")).unwrap();
+        symlink(&library, root.join("linked")).unwrap();
+
+        let video = a.canonicalize().unwrap().join("video.mp4");
+        for named in [a.join("video.mp4"), a.join("frames/own.mp4"), root.join("linked/a.showtell/video.mp4")] {
+            assert_eq!(servable(&library, &named).as_ref(), Some(&video), "{}", named.display());
+        }
+        assert!(servable(&library, &library.join(".work/1/freeze-01.png")).is_some());
+        for named in ["private", "library/../private", "library/a.showtell", "library/none.showtell/video.mp4", "library/a.showtell/frames/out.png", "library/a.showtell/frames/other.png", "library/a.showtell/captures/1/freeze-01.png"] {
+            assert_eq!(servable(&library, &root.join(named)), None, "{named}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
