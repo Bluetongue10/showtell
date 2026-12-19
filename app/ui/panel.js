@@ -73,6 +73,16 @@ const asTarget = (kind, s) => ({
 const stillKey = (t) => `${t.kind}:${t.id}`;
 
 /**
+ * The open window a saved choice means, by the backend's rule (`resolve_source`): the same id, in decimal or hex, and
+ * the same app. Ids are reused after an app or the machine restarts, so another app under the id is another window.
+ */
+function savedWindow(windows, { id, app }) {
+	const name = (x) => (x ?? "").trim().toLowerCase();
+	const hit = id ? windows.find((w) => w.id === id) ?? windows.find((w) => Number(w.id) === Number(id)) : null;
+	return hit && (!name(app) || name(app) === name(hit.app)) ? hit : null;
+}
+
+/**
  * The saved choice and what records right now. `name` is the saved choice, even when it is gone, so the user
  * knows what comes back. `target` is what would record: the saved source, or the main display in its place.
  */
@@ -84,7 +94,7 @@ function resolveUiSource() {
 	const mainDisp = displays.find((d) => d.main) || displays[0]
 		|| { id: base?.id || "", name: base?.name || "No display", main: true, pixel_width: base?.source?.width || 0, pixel_height: base?.source?.height || 0 };
 	if (sel.kind === "window") {
-		const hit = sel.id ? windows.find((w) => w.id === sel.id) : null;
+		const hit = savedWindow(windows, sel);
 		if (hit) return { kind: "window", id: hit.id, name: windowLabel(hit), missing: false, target: asTarget("window", hit) };
 		const name = sel.app || sel.title ? windowLabel(sel) : "Closed window";
 		return { kind: "window", id: sel.id || "", name, missing: true, target: asTarget("display", mainDisp) };

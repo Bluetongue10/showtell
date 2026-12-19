@@ -158,18 +158,21 @@ export function setSources(next) {
 	rearranged++;
 }
 
+/** The open window the saved source means: the same id, still of the same app. */
+const savedWindow = ({ id, app }) => sources.windows.find((w) => Number(w.id) === Number(id) && (!app || app.toLowerCase() === w.app.toLowerCase()));
+
 /** The backend's fallback sentence for a saved source that cannot be found, or null. */
 function sourceFallback() {
 	const sel = settings.source;
 	const main = sources.displays.find((d) => d.main) || sources.displays[0];
-	if (sel.kind === "window" && !sources.windows.some((w) => w.id === sel.id)) return `Window "${sel.title || sel.app || sel.id}" is no longer open; recording ${main.name} instead.`;
+	if (sel.kind === "window" && !savedWindow(sel)) return `Window "${sel.title || sel.app || sel.id}" is no longer open; recording ${main.name} instead.`;
 	if (sel.kind === "display" && sel.id && !sources.displays.some((d) => d.id === sel.id)) return `Display "${sel.name || sel.id}" is no longer connected; recording ${main.name} instead.`;
 	return null;
 }
 function sourceName() {
 	const sel = settings.source;
 	if (sourceFallback()) return (sources.displays.find((d) => d.main) || sources.displays[0]).name;
-	if (sel.kind === "window") { const w = sources.windows.find((x) => x.id === sel.id); return w.title ? `${w.app} — ${w.title}` : w.app; }
+	if (sel.kind === "window") { const w = savedWindow(sel); return w.title ? `${w.app} — ${w.title}` : w.app; }
 	return (sources.displays.find((d) => d.id === sel.id) || sources.displays.find((d) => d.main)).name;
 }
 

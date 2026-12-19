@@ -146,6 +146,29 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	v = await seen();
 	check(v.warn === null && v.pressed.join() === "2", `gone window: picking a display clears the warning (${v.pressed})`);
 
+	// Window ids are reused, so the saved window is the one with the same id and the same app, as the backend decides it.
+	const meant = [];
+	for (const [source, win] of [
+		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4201", app: "Firefox", title: "Bank" }],
+		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4201", app: "terminal ", title: "vim" }],
+		[{ id: "4201" }, { id: "4201", app: "Firefox", title: "Bank" }],
+		[{ id: "0x1069", app: "Terminal" }, { id: "4201", app: "Terminal", title: "vim" }],
+		[{ id: "4201", app: "Terminal" }, { id: "4202", app: "Terminal", title: "vim" }],
+	]) {
+		await open("index.html?phase=idle&keep", SETUP);
+		await evaluate(`import("./api.js").then(async (api) => { const { settings } = await api.invoke("get_setup"); await api.invoke("set_settings", { settings: { ...settings, source: ${JSON.stringify({ kind: "window", ...source })} } }); return true; })`);
+		await open("index.html?phase=idle&keep&again", SETUP);
+		await mock(`m.setSources({ windows: [{ x: 0, y: 0, width: 900, height: 700, pixel_width: 900, pixel_height: 700, ...${JSON.stringify(win)} }] })`);
+		await evaluate(`window.dispatchEvent(new Event("focus")), true`);
+		await settle();
+		v = await seen();
+		await click("#win-card");
+		const on = await evaluate(`!!document.querySelector('.source-opt[aria-selected="true"]')`);
+		meant.push(v.warn && !on && v.dims === "Closed" && v.summary.startsWith(MAIN) ? "gone" : !v.warn && on && v.summary.startsWith(win.app.trim()) ? "found" : `${v.title} / ${v.warn} / ${on}`);
+	}
+	check(meant.join() === "gone,found,found,found,gone", `saved window: another app under the same id is not it; the same app in any case, a choice saved without an app and an id in hex are (${meant})`);
+	await evaluate("sessionStorage.clear(), true");
+
 	// 2. The saved source changes only when the user picks a card or a row.
 	await open("index.html?phase=idle", SETUP);
 	await click("#win-card");
