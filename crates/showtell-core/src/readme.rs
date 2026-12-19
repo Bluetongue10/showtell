@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use crate::cadence::seconds;
+use crate::crop::crop_area;
 use crate::model::{Annotation, Frame, FrameReason, Manifest, Transcript};
 
 /// `m:ss`, or `h:mm:ss` from one hour.
@@ -182,6 +183,13 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         let _ = write!(out, ". Captions: {c}");
     }
     out.push_str(". Machine-readable record: manifest.json.\n");
+    if let Some(a) = m.annotations.iter().find(|a| crop_area(a, &m.video).is_some()) {
+        let (rec, id) = (&m.id, a.id());
+        let _ = writeln!(
+            out,
+            "\nIf `showtell` is installed, `showtell marks {rec}` prints each drawing and mark with the words around it, and `showtell frames {rec}@{id} --crop` a picture of only what {id} points at, at full size."
+        );
+    }
     out
 }
 
@@ -205,5 +213,16 @@ mod tests {
         let readme = render_readme(&m, &t, &dir);
         assert!(readme.contains("frames/f03.png (scene change at 0:12, 12500 ms)"), "{readme}");
         assert!(readme.contains("Screenshot cadence: balanced, checked every 0.5 s. 1 of 7 scene changes has a frame."), "{readme}");
+    }
+
+    #[test]
+    fn the_readme_names_the_commands_when_something_has_a_place_on_screen() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/meeting.showtell");
+        let (mut m, t) = crate::bundle::read_bundle(&dir).unwrap();
+        let readme = render_readme(&m, &t, &dir);
+        assert!(readme.contains(&format!("`showtell marks {0}`", m.id)) && readme.contains(&format!("`showtell frames {0}@a1 --crop`", m.id)), "{readme}");
+        m.annotations.retain(|a| a.id() == "m1");
+        assert_eq!(m.annotations.len(), 1, "a mark set from the keyboard, with no place");
+        assert!(!render_readme(&m, &t, &dir).contains("--crop"), "nothing to crop");
     }
 }
