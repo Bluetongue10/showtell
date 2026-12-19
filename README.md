@@ -31,6 +31,7 @@ showtell show latest@a1                  # one moment: its frame, the drawings a
 showtell marks latest                    # each drawing and mark, with its words and its frame
 showtell transcript latest --from 1:20 --to 2:00
 showtell frames latest --near 1:20       # the nearest key frame, or the exact frame if none is within 2 s
+showtell frames latest@a1 --crop         # only what a drawing or mark points at, at full size
 showtell latest --wait                   # block until the next recording is ready
 ```
 
@@ -38,6 +39,7 @@ showtell latest --wait                   # block until the next recording is rea
 
 - Every command takes `--json`. `transcript` also takes `--format vtt` and `--format srt`.
 - `frames --exact` takes the frame at that very time from the video, even when a key frame is near. Extracting needs `ffmpeg`, and the PNG is kept in the recording's `.cache/` folder. Nothing else in a recording is changed.
+- `frames --crop` cuts the area around one drawing or mark out of the video, at the moment it was finished. A box, spotlight or pen stroke gives its bounding box and a margin. An arrow also gives a square around its tip, and a mark gives a square around its point, a quarter as wide as the video. A mark set from the keyboard has no point, so there is nothing to crop.
 - `latest --wait` gives up after 10 minutes, or after `--timeout 30m`. It then prints the command that resumes the wait without missing a recording.
 - The exit code is 0 for an answer, 1 when nothing was found, 2 for a mistake in the command and 3 for a broken recording.
 - Set `SHOWTELL_LIBRARY` to read recordings from another folder than `~/Recordings/showtell`.

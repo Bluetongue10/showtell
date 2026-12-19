@@ -11,13 +11,13 @@ use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
-use showtell_core::library::{library_dir, said_around, FramePick, FrameRow, Library, MarkRow, Moment, QueryError, Recording, Summary};
+use showtell_core::library::{library_dir, said_around, FrameRow, Library, MarkRow, Moment, QueryError, Recording, Summary};
 use showtell_core::readme::{clock, describe_annotation};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
 use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Speaker, Transcript};
 
-use crate::exact_frame;
+use crate::exact_frame::{crop_at, frame_at};
 
 const POLL: Duration = Duration::from_secs(1);
 /// About ten minutes of talk. Past this, `show` leaves out speech with no drawing, mark or frame.
@@ -134,6 +134,9 @@ pub struct FramesArgs {
     /// Extract the exact frame even when a key frame is near.
     #[arg(long)]
     exact: bool,
+    /// Only the area around the drawing or mark named after the @, cut from the video at full size.
+    #[arg(long, conflicts_with_all = ["near", "window"])]
+    crop: bool,
     /// Print only the paths.
     #[arg(long, conflicts_with = "json")]
     path: bool,
@@ -433,6 +436,10 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
     let t = rec.transcript()?;
     let key_rows = || rec.manifest.frames.iter().map(|f| rec.key_frame_row(f, &t));
     let rows: Vec<FrameRow> = match &at {
+        at if a.crop => {
+            let drawn = at.as_ref().and_then(|at| rec.annotation(at));
+            vec![crop_at(&rec, drawn.ok_or_else(|| usage("--crop needs a drawing or mark after the @, such as latest@a1"))?, &t)?]
+        }
         None if a.window.is_some() || a.exact => return Err(usage("--window and --exact need a time: use --near, or name a moment after the @")),
         None => key_rows().collect(),
         Some(at) => {
@@ -494,23 +501,13 @@ fn search(lib: &Library, a: SearchArgs) -> Result<String> {
     Ok(out)
 }
 
-fn frame_at(rec: &Recording, at: &Moment, t: &Transcript, exact: bool) -> Result<FrameRow> {
-    let pick = if exact { FramePick::Exact(at.t_ms) } else { rec.frame_at(at) };
-    Ok(match pick {
-        FramePick::Key(f) => rec.key_frame_row(f, t),
-        FramePick::Exact(t_ms) => {
-            exact_frame::extract(rec, t_ms)?;
-            rec.exact_frame_row(t_ms, t)
-        }
-    })
-}
-
 /// `/abs/frames/f02.png a1`, with the distance when another time was asked for.
 fn frame_text(r: &FrameRow, asked: Option<u64>) -> String {
-    let why = match r.reason {
-        None => "extracted from the video".to_owned(),
-        Some(_) if !r.annotations.is_empty() => r.annotations.join(" "),
-        Some(reason) => name(&reason),
+    let why = match (r.reason, r.crop) {
+        (_, Some([x, y, w, h])) => format!("{}, {w}x{h} at ({x}, {y})", r.annotations.join(" ")),
+        (None, _) => "extracted from the video".to_owned(),
+        (Some(_), _) if !r.annotations.is_empty() => r.annotations.join(" "),
+        (Some(reason), _) => name(&reason),
     };
     let off = match asked {
         Some(t) if t < r.t_ms => format!(" ({} s later)", (r.t_ms - t) as f64 / 1000.0),

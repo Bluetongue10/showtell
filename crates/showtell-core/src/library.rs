@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use crate::keyframes::WORDS_AROUND_MS;
-use crate::model::{Annotation, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
+use crate::model::{Annotation, BBox, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
 use crate::slice::Line;
 use crate::timecode::{format_time, parse_time};
 use crate::validate::{safe_rel, TIME_SLACK_MS};
@@ -109,6 +109,9 @@ pub struct FrameRow {
     /// Absent for a frame extracted on request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<FrameReason>,
+    /// The part of the video's picture this shows, when it is not all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<BBox>,
     pub annotations: Vec<String>,
     pub said: Vec<Line>,
 }
@@ -290,6 +293,12 @@ impl Recording {
         }
     }
 
+    /// The drawing or mark that named a moment.
+    pub fn annotation(&self, at: &Moment) -> Option<&Annotation> {
+        let id = at.annotation.as_deref()?;
+        self.manifest.annotations.iter().find(|a| a.id() == id)
+    }
+
     pub fn time(&self, t_ms: Ms) -> Result<Moment> {
         let end = self.manifest.duration_ms;
         if t_ms > end + TIME_SLACK_MS {
@@ -321,6 +330,7 @@ impl Recording {
             path: self.dir.join(&f.file),
             clean_path: f.clean_file.as_ref().map(|c| self.dir.join(c)),
             reason: Some(f.reason),
+            crop: None,
             annotations: f.annotations.clone(),
             said: said_around(t, f.t),
         }
@@ -333,9 +343,16 @@ impl Recording {
             path: self.exact_frame_path(t_ms),
             clean_path: None,
             reason: None,
+            crop: None,
             annotations: vec![],
             said: said_around(t, t_ms),
         }
+    }
+
+    /// Where an area cut out of the video is kept. The name has only numbers in it, because an
+    /// annotation id comes from the manifest and could name another folder.
+    pub fn crop_path(&self, t_ms: Ms, [x, y, w, h]: BBox) -> PathBuf {
+        self.dir.join(".cache").join(format!("t{t_ms:07}-{w}x{h}+{x}+{y}.png"))
     }
 
     /// Drawings and marks in time order. A moment keeps the annotation it names, or those within

@@ -2,6 +2,7 @@ pub mod align;
 pub mod attach;
 pub mod bundle;
 pub mod captions;
+pub mod crop;
 pub mod import;
 pub mod ink;
 pub mod integrations;

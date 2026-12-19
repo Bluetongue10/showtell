@@ -311,12 +311,14 @@ Every path a command prints is absolute. Text output is for an agent's context, 
 | `showtell show <id>[@<moment>] [--json]` | Prints speech, drawings and key frames as one timeline, or the manifest with absolute paths and the folder as `path` with `--json`. Over 1,500 words, only speech with a drawing, mark or frame is shown. With a moment, prints its frame, the drawings and the words within 4 s. It does not print README.md, because that file's paths are relative, and its table puts everything drawn during one long sentence in a single row |
 | `showtell transcript <id>[@<moment>] [--from T] [--to T] [--speaker S] [--format text\|json\|vtt\|srt] [--json]` | Prints a transcript slice, cut at words. JSON has segments, and the path of `transcript.json` for word times |
 | `showtell marks <id>[@<moment>] [--kind K] [--json]` | Lists annotations and marks, each with the words around it and the key frame that shows it |
-| `showtell frames <id>[@<moment>] [--near T] [--window 5s] [--exact] [--path \| --json]` | Prints frame paths with their times and annotations, or only paths with `--path`. `--near` gives the nearest key frame, or the exact frame when none is within 2 s. `--exact` always extracts. `--window` adds the key frames around the time |
+| `showtell frames <id>[@<moment>] [--near T] [--window 5s] [--exact] [--crop] [--path \| --json]` | Prints frame paths with their times and annotations, or only paths with `--path`. `--near` gives the nearest key frame, or the exact frame when none is within 2 s. `--exact` always extracts. `--window` adds the key frames around the time. `--crop` needs the id of a drawing or mark, and cuts the area around it from `video.mp4` at full resolution into `.cache/` |
 | `showtell search <query> [--speaker S] [--limit N] [--json]` | Searches every transcript for a word or phrase, ignoring case and punctuation |
 | `showtell export <id> --to <dir> [--zip] [--no-video] [--no-audio]` | Copies a bundle into a folder or a zip for the user to share by hand. It never uploads |
 | `showtell watch [--json]` | Streams one line per event (`bundle_ready`, `processing_failed`, `bundle_removed`) until interrupted |
 | `showtell integrate <app> [--dry-run] [--remove] [--project <dir>]`, or `showtell integrate --list` | Runs one app's installer, or shows the status of every app |
 | `showtell mcp` | Runs the MCP server on stdio |
+
+**The area a crop covers.** A box, spotlight or pen stroke gives its `bbox` and a margin of a twentieth of the video's longer side, 64 px of 1280. An arrow gives the same joined with a square around its tip, because what it points at is past the tip. A mark gives the square around its `at`, an eighth of the longer side in each direction. The area is cut off at the edge of the picture. A mark without `at` has nothing to crop, and says so. The frame is the one at `t_end`, or at a mark's `t`, so later drawings are not in it.
 
 These commands sit beside the existing `record`, `import`, `attach`, `validate`, and the control commands `toggle`, `draw`, `pause`, `mark`, `overlay` and `panel`. Here is a `watch --json` line:
 

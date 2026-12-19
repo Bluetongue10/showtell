@@ -282,6 +282,57 @@ fn a_time_far_from_every_key_frame_is_extracted_from_the_video() {
 }
 
 #[test]
+fn a_crop_is_the_drawn_area_of_the_video_at_full_size() {
+    let lib = Lib::new();
+    let dir = lib.0.join("crop.showtell");
+    // Black, with a 40x20 lime box at (500, 300) that only appears at 5 s.
+    lib.add("crop.showtell", |m| {
+        (m.id, m.video.width, m.video.height) = ("CROP".into(), 640, 400);
+        let drawn = |kind: &str, rest: Value| {
+            let mut a = serde_json::json!({ "kind": kind, "id": kind, "t_start": 5000, "t_end": 5500, "t_cleared": null, "bbox": [500, 300, 40, 20] });
+            a.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+            serde_json::from_value(a).unwrap()
+        };
+        m.annotations = vec![
+            drawn("box", serde_json::json!({})),
+            drawn("ink", serde_json::json!({ "style": "pen", "width": 4, "points": [[500, 300, 0], [540, 320, 90]] })),
+            drawn("mark", serde_json::json!({ "t": 5500, "at": [520, 310] })),
+        ];
+    });
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=640x400:r=10:d=8"])
+        .args(["-vf", "drawbox=500:300:40:20:lime:fill:enable='gte(t,5)'", "-pix_fmt", "yuv420p"])
+        .arg(dir.join("video.mp4"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let cut = |at: &str, w: usize, h: usize| {
+        let rows = lib.json(&["frames", &format!("CROP@{at}"), "--crop", "--json"]);
+        let png = rows[0]["path"].as_str().unwrap().to_owned();
+        assert!(Path::new(&png).starts_with(dir.join(".cache")), "{png}");
+        let o = Command::new("ffmpeg").args(["-v", "error", "-i", &png, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
+        assert_eq!(o.stdout.len(), w * h * 3, "{at} is {w}x{h}");
+        let green = move |x: usize, y: usize| o.stdout[(y * w + x) * 3 + 1];
+        (rows[0]["crop"].clone(), green)
+    };
+    // The margin is 640 / 20 = 32 px, so the box starts 32 px in.
+    for kind in ["box", "ink"] {
+        let (area, green) = cut(kind, 104, 84);
+        assert_eq!(area, serde_json::json!([468, 268, 104, 84]));
+        assert!(green(34, 34) > 200 && green(69, 49) > 200 && green(28, 42) < 50 && green(76, 42) < 50 && green(50, 56) < 50);
+    }
+    // The square around a point is 640 / 8 = 80 px each way, cut off at the bottom right.
+    let (area, green) = cut("mark", 160, 160);
+    assert_eq!(area, serde_json::json!([440, 230, 160, 160]));
+    assert!(green(80, 80) > 200 && green(50, 80) < 50);
+    assert_eq!(
+        lib.ok(&["frames", "CROP@box", "--crop"]),
+        "0:05.5 LIB/crop.showtell/.cache/t0005500-104x84+468+268.png box, 104x84 at (468, 268)\n"
+    );
+}
+
+#[test]
 fn exit_codes_tell_not_found_from_bad_usage_from_a_broken_bundle() {
     let lib = Lib::new();
     std::fs::write(lib.0.join("meeting.showtell/transcript.json"), "{").unwrap();
@@ -297,6 +348,9 @@ fn exit_codes_tell_not_found_from_bad_usage_from_a_broken_bundle() {
         (2, &["transcript", "walkthrough@a1", "--from", "0:10"]),
         (2, &["frames", WALK, "--near", "5:00"]),
         (2, &["frames", WALK, "--window", "5s"]),
+        (2, &["frames", WALK, "--crop"]),
+        (2, &["frames", "walkthrough@0:05.9", "--crop"]),
+        (2, &["frames", "walkthrough@a1", "--crop", "--window", "5s"]),
         (2, &["search", "..."]),
         (3, &["show", MEET]),
         (3, &["transcript", "meeting"]),
