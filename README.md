@@ -19,6 +19,10 @@ The CLI does not fall back: an unknown `--display` or `--window` is an error.
 
 The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, plus `app` and `title` for windows).
 
+## Choose how often screenshots are taken
+
+After you stop, showtell looks through the video and adds a key frame each time the screen changed, so your agent sees the pages and dialogs you clicked through even when you drew nothing. **Screenshot cadence** sets how often it looks: **Lite** every 2 s, **Balanced** (default) every 0.5 s, **Heavy** every 0.25 s, or a custom 0.2 to 10 seconds. On the command line, pass `--cadence lite|balanced|heavy|<seconds>` to `showtell record`, `process` or `import`. A bundle holds up to 20 key frames, or 40 when the cadence is faster than Balanced. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
+
 ## Use recordings from a coding agent
 
 The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths.

@@ -162,7 +162,32 @@ The capsule in Meeting mode shows separate YOU and CALL meters and an overlay to
 
 ![Capsule and overlay states](design/mockups/png/e-states.png)
 
-Paused turns the capsule amber and freezes the timer. Processing runs these steps in order: finalise the video, transcribe, merge and dedupe, align imports, pick key frames, render frames and the contact sheet, then write `captions.vtt`, `README.md` and, last, `manifest.json`. The panel shows each step with progress and an estimate. An error dialog names the step that failed and keeps the raw capture, so Retry resumes from that step.
+Paused turns the capsule amber and freezes the timer. Processing runs these steps in order: finalise the video, transcribe, merge and dedupe, align imports, pick key frames (which also [looks through the video for scene changes](#screenshot-cadence)), render frames and the contact sheet, then write `captions.vtt`, `README.md` and, last, `manifest.json`. The panel shows each step with progress and an estimate. An error dialog names the step that failed and keeps the raw capture, so Retry resumes from that step.
+
+### Screenshot cadence
+
+Agents look at the key frames, not the video. A user who clicks through screens without drawing still needs pictures of them, so processing also takes a key frame when the screen changes. The **Screenshot cadence** setting says how often it looks:
+
+| Cadence | Looks every | Always catches a screen that stays up for | Key frames, at most |
+|---|---|---|---|
+| Lite | 2 s | 4 s | 20 |
+| Balanced (default) | 0.5 s | 1 s | 20 |
+| Heavy | 0.25 s | 0.5 s | 40 |
+| Custom | 0.2 to 10 s | twice the interval | 40 below 0.5 s, otherwise 20 |
+
+The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `record`, `process` and `import`. Both take `lite`, `balanced`, `heavy` or a number of seconds such as `1.5`. A recording keeps the cadence it was made with, so Retry uses the same one.
+
+**What counts as a change.** After the video is final, one ffmpeg pass shrinks it to a small greyscale picture at each interval, with cells 12 UI pixels wide. Each picture is compared with the last key frame. A new key frame with the reason `scene_change` is taken when all of these hold:
+
+- At least 144 cells changed, which is about 20,000 square UI pixels, or 2.5% of a small window. A dialog or an open menu passes. A cursor, a clock or a spinner does not.
+- The change holds still until the next picture. A fade, a scroll or a window animation is pictured once, when it ends.
+- The change is not in a spot that changed five times in the last 30 s. A video in a corner or a running transcript drops out after a few seconds. A change across at least a third of the screen always counts, so clicking quickly through pages does not drop out.
+
+A screen that keeps moving over at least a third of its area, such as a full-screen video, is pictured once every 20 intervals.
+
+**What fits.** Every annotation group, every mark, the start and the end get a key frame, even when that goes over the maximum. Scene changes take the places that are left. When there are more changes than places, showtell drops them one at a time, always the one whose neighbouring key frames are closest together. The rest stay spread over the whole recording, and a burst of clicks does not push out later screens. Agents read at most 20 images per turn, which is why only a cadence faster than Balanced goes above 20.
+
+**What the bundle says.** `screenshot_cadence` in `manifest.json` holds the `name`, the `interval_ms` and `changes_found`. When `frames` has fewer `scene_change` entries than `changes_found`, the others did not fit and are only in the video. `README.md` says the same in one line and lists each frame with its reason and time. Bundles from before this setting have no `screenshot_cadence`, and their frames show only annotations, marks, the start and the end.
 
 ### Review and copy for agent
 
@@ -368,11 +393,12 @@ These fields are new in `manifest.json`:
 	"imports": [ { "file": "imports/zoom-transcript.vtt", "format": "vtt-zoom", "offset_ms": 1800, "matched_words": 2875, "confidence": "high" } ],
 	"pauses": [ { "t": 600000, "duration_ms": 45000 } ],
 	"annotations": [ { "id": "m1", "kind": "mark", "t": 1392000, "label": "login overlap", "at": [1312, 120] } ],
-	"frames": [ { "id": "f07", "t": 1392000, "reason": "mark", "annotations": ["m1"], "file": "frames/f07.png", "words": [4146, 4160] } ]
+	"frames": [ { "id": "f07", "t": 1392000, "reason": "mark", "annotations": ["m1"], "file": "frames/f07.png", "words": [4146, 4160] } ],
+	"screenshot_cadence": { "name": "balanced", "interval_ms": 500, "changes_found": 34 }
 }
 ```
 
-`mode` is `walkthrough`, `meeting` or `import`. `video.overlay` replaces PLAN's `video.ink` and covers every showtell window on screen. Its value is `excluded` or `burned`. `mark` joins `ink`, `box`, `arrow` and `spotlight` as an annotation kind. Its `at` field is set only when the mark was placed with the pointer. `mark` is also a new key-frame reason.
+`mode` is `walkthrough`, `meeting` or `import`. `video.overlay` replaces PLAN's `video.ink` and covers every showtell window on screen. Its value is `excluded` or `burned`. `mark` joins `ink`, `box`, `arrow` and `spotlight` as an annotation kind. Its `at` field is set only when the mark was placed with the pointer. `mark` is also a new key-frame reason. [Screenshot cadence](#screenshot-cadence) explains `screenshot_cadence` and the `scene_change` reason.
 
 `transcript.json` adds `speakers`, `tracks`, and `track` and `speaker` on segments and words:
 
