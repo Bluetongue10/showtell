@@ -508,7 +508,13 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await press("Escape");
 	lb = await lib();
 	check(!lb.open && lb.focus === "toggle-library", `library: Escape closes the drawer and returns focus to its button (${lb.focus})`);
+	const firstItem = await evaluate(`document.activeElement.dataset.path ?? document.querySelector(".rec-item").dataset.path`);
+	await mock(`void m.library.unshift({ ...m.library[0], path: "/tmp/from-the-cli.showtell", title: "Added by the CLI" })`);
 	await click('[data-act="toggle-library"]');
+	await settle();
+	lb = await lib();
+	const added = await evaluate(`({ first: document.querySelector(".rec-item .tt").textContent, focus: document.activeElement.dataset.path })`);
+	check(lb.items === 6 && lb.count === "6" && added.first === "Added by the CLI" && added.focus === firstItem, `library: opening the drawer shows a recording added from outside the app, and keeps the focus (${lb.items} items, ${JSON.stringify(added)})`);
 	await click('#library-drawer [data-act="import"]');
 	const dialog = () => evaluate(`({ open: !!document.querySelector("#modal.open input[name=video]"), says: document.querySelector("#modal .body")?.innerText.split("\\n")[0], focus: document.activeElement.name, bad: [...document.querySelectorAll('#modal [aria-invalid="true"]')].map((i) => i.name).join(), toast: document.querySelector(".toast")?.textContent ?? null })`);
 	const imports = () => mock(`m.calls.filter((c) => c.cmd === "import_media").map((c) => c.args)`);

@@ -449,6 +449,8 @@ function openPanel(next) {
 		field.select();
 	} else if (open === "library") {
 		(drawer.querySelector(".rec-item.on") || drawer.querySelector(".rec-item") || drawer.querySelector('[data-act="import"]')).focus();
+		// A recording added from outside the app sends no event.
+		refreshLibrary();
 	}
 }
 
@@ -579,7 +581,7 @@ function importDialog() {
 }
 
 async function refreshLibrary() {
-	library = await invoke("list_library").catch(() => []);
+	library = await invoke("list_library").catch(() => library);
 	renderLibrary();
 }
 
@@ -597,11 +599,16 @@ function renderLibrary() {
 	document.getElementById("lib-total").textContent = `${n} recording${n === 1 ? "" : "s"}`;
 	const active = state?.phase === "review" ? state.review_path : null;
 	const dir = setup?.library_dir?.replace(/^\/home\/[^/]+/, "~") || "the library folder";
-	document.getElementById("library").innerHTML = n ? library.map((it) => `
+	const list = document.getElementById("library");
+	const focused = list.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+	setHTML(list, n ? library.map((it) => `
 		<button class="rec-item ${it.path === active ? "on" : ""}" data-path="${esc(it.path)}">
 			${thumbArt(it)}
 			<div class="rec-text"><div class="tt">${esc(it.title)}</div><div class="mt">${icon(MODE_ICON[it.mode] || "pen")}${MODE_WORD[it.mode] || esc(it.mode)} · ${fmtTime(it.duration_ms)}</div></div>
-		</button>`).join("") : `<div class="empty">No recordings yet. They land in ${esc(dir)}.</div>`;
+		</button>`).join("") : `<div class="empty">No recordings yet. They land in ${esc(dir)}.</div>`);
+	if (focused && !list.contains(document.activeElement)) {
+		([...list.querySelectorAll(".rec-item")].find((it) => it.dataset.path === focused) ?? drawer.querySelector('[data-act="import"]')).focus();
+	}
 }
 
 function renderChrome() {

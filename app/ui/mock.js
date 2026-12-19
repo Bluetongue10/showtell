@@ -58,7 +58,7 @@ const manifest = {
 	readme: "README.md",
 };
 
-const library = [
+export const library = [
 	{ path: BUNDLE, title: manifest.title, mode: "meeting", duration_ms: 1421000, created_at: "2026-12-16T22:31:04+11:00", thumb: null },
 	{ path: "/home/kaito/Recordings/showtell/2026-12-16_1804_login.showtell", title: "Login button overlaps on narrow widths", mode: "walkthrough", duration_ms: 94000, created_at: "2026-12-16T18:04:00+11:00", thumb: `${BUNDLE}/frames/f02.png` },
 	{ path: "/home/kaito/Recordings/showtell/2026-12-16_1122_onboarding.showtell", title: "Onboarding copy pass", mode: "walkthrough", duration_ms: 252000, created_at: "2026-12-16T11:22:00+11:00", thumb: null },
