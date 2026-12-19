@@ -125,7 +125,10 @@ function displayCards(active) {
 
 function windowCard(active) {
 	if (active.kind !== "window") return `${icon("window")}<span class="sc-text"><span class="sc-name"><span class="nm">Window</span></span></span>`;
-	if (active.missing) return `${icon("window")}<span class="sc-text"><span class="sc-name"><span class="nm">${esc(active.name)}</span></span><span class="sc-dims">Closed</span></span>`;
+	if (active.missing) {
+		const { app, title } = setup.settings.source;
+		return `${icon("window")}<span class="sc-text"><span class="sc-name"><span class="nm">${esc(app || title || "Window")}</span></span><span class="sc-dims">Closed</span></span>`;
+	}
 	const w = setup.sources.windows.find((x) => x.id === active.id);
 	return `<img class="thumb" data-still="window:${esc(w.id)}" alt="" style="${thumbBox(w.pixel_width, w.pixel_height)}">
 		<span class="sc-text"><span class="sc-name"><span class="nm">${esc(w.app || w.title || "Window")}</span></span><span class="sc-dims">${size(w.pixel_width, w.pixel_height)}</span></span>`;

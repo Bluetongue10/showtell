@@ -61,10 +61,10 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .iconbtn:hover { border-color: var(--graphite); }
 .expand { position: absolute; right: 14px; top: 14px; z-index: 2; }
 
-/* Cards keep their labels whole: they grow to fill a row and wrap to a second row when they do not fit. */
+/* Cards keep their labels whole: they grow to fill a row and wrap to a second row when they do not fit. A name wider than a whole row ends in an ellipsis. */
 .sources { flex: none; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .disp-cards { display: contents; }
-.src-card { flex: 1 0 auto; height: 64px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; text-align: left; color: var(--ink); }
+.src-card { flex: 1 0 auto; max-width: 100%; height: 64px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; text-align: left; color: var(--ink); }
 .src-card:hover { border-color: var(--graphite); }
 .src-card.on { background: var(--rec-soft); border-color: var(--rec); box-shadow: inset 0 0 0 .5px var(--rec); }
 .src-card.on .nm { color: var(--rec-ink); }
@@ -79,8 +79,7 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .sc-name .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .num { flex: none; width: 19px; height: 19px; border-radius: 5px; display: grid; place-items: center; background: #E2DDCF; color: #534F45; font-size: 11.5px; font-weight: 600; }
 .sc-dims { font-family: var(--f-mono); font-size: 11px; color: var(--graphite); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.win-slot { position: relative; flex: 1 0 auto; display: flex; }
-.win-slot .src-card { max-width: none; }
+.win-slot { position: relative; flex: 1 0 auto; max-width: 100%; display: flex; }
 .src-card.region { cursor: not-allowed; background: transparent; border-style: dashed; color: var(--muted); }
 .src-card.region .sc-dims { font-family: var(--f-sans); font-size: 12px; }
 .src-card.region:hover { border-color: var(--rule); }

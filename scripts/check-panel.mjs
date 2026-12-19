@@ -436,7 +436,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check((await liveAreas()).at(-1) === AREA.d1, `preview of a window: once it closes, the preview shows what records instead (${(await liveAreas()).join(" → ")})`);
 	await press("Escape");
 	v = await seen();
-	check(v.dims === "Closed" && v.winCard.endsWith("Closed"), `preview of a window: its card and the stage are tagged Closed (${v.dims}, ${v.winCard})`);
+	check(v.dims === "Closed" && v.winCard === "Terminal Closed", `preview of a window: its card and the stage are tagged Closed (${v.dims}, ${v.winCard})`);
 
 	// Listing starts processes, so its pace is limited, and a row never moves from under the pointer.
 	await open("index.html?phase=idle&sel=w4201", SETUP);
@@ -536,6 +536,24 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		check(l.overlaps.length === 0, `${mode} at 960×640: no setup blocks overlap${l.overlaps.map((o) => ` [${o}]`).join("")}`);
 		check(l.outside.length === 0 && !l.scrolls && l.clipped.length === 0, `${mode} at 960×640: everything needed to start shows whole without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
 		await shot(`panel-${mode}-960x640.png`);
+	}
+
+	// A window's name comes from another app and can be any length: no card leaves the stage, open or closed.
+	const LONG = "Refactor the capture pipeline so drawings stay aligned by dev · Pull Request #4821 · org/repo - Google Chrome";
+	for (const [w, h] of [[960, 640], [1280, 800]]) for (const app of ["Google-chrome", ""]) {
+		await viewport(w, h);
+		await open("index.html?phase=idle&mode=meeting", SETUP);
+		await mock(`m.setSources({ windows: [{ id: "9", app: "${app}", title: "${LONG}", x: 0, y: 0, width: 1600, height: 1000, pixel_width: 1600, pixel_height: 1000 }] })`);
+		const spots = [];
+		for (const left of [null, "[]"]) {
+			if (left) await mock(`m.setSources({ windows: ${left} })`);
+			await evaluate(`window.dispatchEvent(new Event("focus")), true`);
+			await settle();
+			if (!left) { await click("#win-card"); await click('[data-pick-window="9"]'); }
+			spots.push(await evaluate(`(() => { const edge = (s) => Math.round(document.querySelector(s).getBoundingClientRect().right); const stage = document.querySelector(".stage"); return { name: document.querySelector("#win-card .nm").textContent, card: edge("#win-card"), region: edge(".sources .region"), stage: edge(".stage") - parseFloat(getComputedStyle(stage).paddingRight), gone: document.getElementById("win-card").classList.contains("gone") }; })()`));
+		}
+		check(spots.every((x, i) => x.gone === !!i && x.name === (app || LONG) && Math.max(x.card, x.region) <= x.stage), `cards at ${w}×${h}: a window with a ${LONG.length}-character title${app ? "" : " and no app name"} stays on the stage, open and closed (${spots.map((x) => `${x.name.slice(0, 14)} ends at ${x.card} of ${x.stage}`).join("; ")})`);
+		if (w === 960) await shot(`card-long-title-${app || "no-app"}.png`);
 	}
 
 	// 13. Screenshot cadence: each choice is saved as the string the backend takes, whatever is typed for Custom.
