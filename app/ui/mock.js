@@ -65,6 +65,7 @@ const library = [
 	{ path: "/home/kaito/Recordings/showtell/2026-12-15_0930_standup.showtell", title: "Zoom standup, 15 Dec", mode: "import", duration_ms: 1868000, created_at: "2026-12-15T09:30:00+11:00", thumb: null },
 	{ path: "/home/kaito/Recordings/showtell/2026-12-14_1540_upload.showtell", title: "Flaky upload progress bar", mode: "walkthrough", duration_ms: 52000, created_at: "2026-12-14T15:40:00+11:00", thumb: `${BUNDLE}/frames/f01.png` },
 ];
+if (params.get("lib") === "empty") library.length = 0;
 
 const settings = {
 	mode: params.get("mode") === "meeting" ? "meeting" : "walkthrough",
@@ -88,10 +89,17 @@ const sources = {
 	notes: [],
 };
 
-// Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source that is gone, ?notes adds discovery notes.
+// Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
+// d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable,
+// ?lib=empty starts with no recordings.
 const SRC = params.get("src");
 if (SRC === "zero") sources.windows = [];
 if (SRC === "one") sources.displays = sources.displays.slice(0, 1);
+if (SRC === "three") sources.displays = [
+	{ id: "1", name: "Retina 16″", main: true, x: 0, y: 0, width: 1440, height: 900, pixel_width: 2880, pixel_height: 1800 },
+	{ id: "2", name: "LG 4K", main: false, x: 1440, y: 0, width: 3840, height: 2160, pixel_width: 3840, pixel_height: 2160 },
+	{ id: "3", name: "Dell Vertical", main: false, x: 5280, y: 0, width: 1080, height: 1920, pixel_width: 1080, pixel_height: 1920 },
+];
 if (SRC === "many") sources.windows = Array.from({ length: 30 }, (_, i) => ({ id: String(5000 + i), app: ["Google Chrome", "Slack", "Finder", "Xcode"][i % 4], title: `Window number ${i + 1}`, x: 0, y: 0, width: 1200, height: 800, pixel_width: 2400, pixel_height: 1600, pid: 600 + i }));
 if (SRC === "long") {
 	sources.windows = [
@@ -102,6 +110,7 @@ if (SRC === "long") {
 if (params.has("notes")) sources.notes = ["Windows cannot be listed because xprop is not installed."];
 if (params.get("sel") === "gonewin") settings.source = { kind: "window", id: "99999", app: "Zoom", title: "Zoom Meeting" };
 if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "42", name: "Dell U2720Q" };
+if (params.has("sel") && !params.get("sel").startsWith("gone")) settings.source = { kind: params.get("sel").startsWith("w") ? "window" : "display", id: params.get("sel").slice(1) };
 if (params.has("longsrc")) manifest.source = { kind: "window", id: "7001", name: "Google Chrome — Pull request #4821: Refactor the capture pipeline so that drawings stay aligned with the recorded window across monitors — GitHub", width_px: 2880, height_px: 1800 };
 
 /** Replaces what the next `list_sources` call finds, as if windows opened or a monitor was unplugged. */
@@ -179,6 +188,21 @@ const state = {
 	error: phase === "error" ? { step: "screen capture", message: "ffmpeg x11grab exited with status 1: Cannot open display :0." } : null,
 };
 
+/** Every still the UI asked for: the area, and when the request started and ended, so checks can count and time them. */
+export const stills = [];
+const PREVIEW = params.get("preview");
+async function previewSource({ area, maxEdge }) {
+	const entry = { area: area.join(","), maxEdge, start: performance.now(), end: null };
+	stills.push(entry);
+	await new Promise((r) => setTimeout(r, 120));
+	entry.end = performance.now();
+	if (PREVIEW === "off") throw { kind: "unsupported", message: "Live preview is not available on this system yet." };
+	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
+	if (state.phase !== "idle") throw { kind: "paused", message: "The preview is off outside the setup screen." };
+	const portrait = area[3] > area[2];
+	return { image: new URL(portrait ? "assets/clouds-tall.png" : "assets/clouds-desktop.png", import.meta.url).href, width: portrait ? 320 : 427, height: portrait ? 400 : 267, taken_ms: Date.now() };
+}
+
 const listeners = {};
 export function listen(event, cb) {
 	(listeners[event] ||= []).push(cb);
@@ -214,6 +238,7 @@ const handlers = {
 	get_state: () => state,
 	get_setup: () => ({ ...setup, source_fallback: sourceFallback() }),
 	list_sources: () => sources,
+	preview_source: previewSource,
 	set_settings: ({ settings: s }) => { Object.assign(settings, s); state.mode = settings.mode; emit("state", state); },
 	list_library: () => library,
 	open_bundle: ({ path }) => setPhase("review", { review_path: path }),
@@ -250,7 +275,7 @@ export async function invoke(cmd, args) {
 	calls.push({ cmd, args: structuredClone(args ?? null) });
 	const h = handlers[cmd];
 	if (!h) throw new Error(`mock: unknown command ${cmd}`);
-	return structuredClone(h(args) ?? null);
+	return structuredClone((await h(args)) ?? null);
 }
 
 if (params.has("live")) {

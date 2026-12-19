@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The idle panel's SCREEN card (recording size, source picker, fallback warnings, keyboard), the capsule's
-// fallback and notice text, the review header, and the draw surface's mapping from screen to video pixels.
-// Runs the UI on its browser mock in headless Chrome.
+// The setup screen (what will record, the live preview, the source cards and window list, the rail of settings,
+// the library drawer, keyboard and fit), the capsule's fallback and notice text, the review header, and the draw
+// surface's mapping from screen to video pixels. Runs the UI on its browser mock in headless Chrome.
 //   node scripts/check-panel.mjs [--shots dir] [ui-dir]   (default app/ui; --shots saves a screenshot per scenario)
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -9,9 +9,15 @@ import { runChecks } from "./headless.mjs";
 
 const { values: opts, positionals } = parseArgs({ options: { shots: { type: "string" } }, allowPositionals: true });
 
-// The mock's display is 2880×1800 pixels, so each preset scales it differently.
-const MOCK_SIZE = { native: "2880×1800", "1080p": "1920×1200", "720p": "1280×800" };
-const BLOCKS = ".idle .head, .modes .mode, .diagram .in, .center > :not(.glow), .diagram .col-out, .shortcuts";
+// The mock's main display is 2880×1800 pixels, so each preset scales it differently.
+const MOCK_SIZE = { native: "2880 × 1800", "1080p": "1920 × 1200", "720p": "1280 × 800" };
+const MAIN = "Built-in Retina Display";
+// Mock screen areas, as the preview asks for them.
+const AREA = { d1: "0,0,1440,900", d2: "1440,0,2560,1440" };
+// Every block of the setup screen that must not overlap another or leave the window.
+const BLOCKS = ".stage-hd, .src-warn, .preview, .disp-cards > *, .sources > .win-slot, .sources > .region, .rail h2, #modes, #mode-about, #rows > *, .rail .opt, .rail .start, #summary";
+// Labels that must show whole. Device names (.rs) are the system's data and may end in an ellipsis with a tooltip.
+const LABELS = ".setup .nm, .setup .sc-dims, .setup .rn, .setup .rv, .setup .seg > button, .start-main, .setup .keys, #summary span, .setup .opt > .label, #mode-about, .live-badge, .src-dims, .appbar .libbtn, #engine";
 
 await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async ({ base, check, send, evaluate, waitFor, screenshot }) => {
 	await send("Page.enable");
@@ -22,66 +28,17 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === "complete" && ${ready}`, path);
 		await evaluate("document.fonts.ready.then(() => true)");
 	};
-	const PANEL = `!!document.querySelector(".diagram .in")`;
+	const SETUP = `!!document.querySelector("#res-seg button") && !!document.querySelector("#summary div")`;
 	const DRAW = `!!document.querySelector("#toolbar .on") && document.getElementById("shot").complete`;
-
-	const screenCard = `[...document.querySelectorAll(".diagram .in")].find((c) => c.querySelector(".label")?.textContent === "Screen")`;
-	const picker = () => evaluate(`(() => {
-		const card = ${screenCard};
-		const buttons = [...card.querySelectorAll("button[aria-pressed]")];
-		return {
-			labels: buttons.map((b) => b.textContent),
-			pressed: buttons.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent),
-			dims: card.querySelector(".dims")?.textContent,
-		};
-	})()`);
-	const layout = () => evaluate(`(() => {
-		const diagram = document.querySelector(".diagram");
-		const named = (el) => el.querySelector(".label")?.textContent || el.className;
-		const blocks = [...document.querySelectorAll(${JSON.stringify(BLOCKS)})].map((el) => ({ name: named(el), r: el.getBoundingClientRect() }));
-		const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-		const d = diagram.getBoundingClientRect();
-		const cards = [...diagram.querySelectorAll(".in")];
-		const lines = [...diagram.querySelectorAll("svg.lines path")].slice(0, cards.length).map((p) => p.getPointAtLength(0));
-		return {
-			overlaps: blocks.flatMap((a, i) => blocks.slice(i + 1).filter((b) => hit(a.r, b.r)).map((b) => a.name + " / " + b.name)),
-			outside: cards.filter((c) => { const r = c.getBoundingClientRect(); return r.top < d.top || r.bottom > d.bottom || r.left < d.left || r.right > d.right; }).map(named),
-			missed: cards.filter((c, i) => !(lines[i].x === c.offsetLeft + c.offsetWidth && lines[i].y > c.offsetTop && lines[i].y < c.offsetTop + c.offsetHeight)).map(named),
-		};
-	})()`);
-
-	await viewport(1280, 800);
-	for (const mode of ["walkthrough", "meeting"]) {
-		await open(`index.html?phase=idle&mode=${mode}`, PANEL);
-		const p = await picker();
-		check(p.labels.join(" ") === "Native 1080p 720p", `${mode}: the SCREEN card offers Native, 1080p and 720p (${p.labels.join(", ")})`);
-		check(p.pressed.length === 1 && p.pressed[0] === "1080p", `${mode}: exactly one size is pressed and it is 1080p (${p.pressed.join(", ")})`);
-		check(p.dims === `${MOCK_SIZE["1080p"]} · 30 fps`, `${mode}: the dims line shows the 1080p output size (${p.dims})`);
-		const l = await layout();
-		check(l.overlaps.length === 0, `${mode} at 1280×800: no idle blocks overlap${l.overlaps.map((o) => ` [${o}]`).join("")}`);
-		check(l.outside.length === 0, `${mode} at 1280×800: every input card stays inside the diagram${l.outside.map((o) => ` [${o}]`).join("")}`);
-		check(l.missed.length === 0, `${mode} at 1280×800: each connector starts on its card's right edge${l.missed.map((o) => ` [${o}]`).join("")}`);
-	}
-
-	await open("index.html?phase=idle", PANEL);
-	if (opts.shots) await screenshot(join(opts.shots, "panel-resolution-default.png"));
-	await evaluate(`${screenCard}.querySelector('button[data-value="720p"]').click(), true`);
-	const p = await picker();
-	check(p.pressed.length === 1 && p.pressed[0] === "720p", `clicking 720p presses it alone (${p.pressed.join(", ")})`);
-	check(p.dims === `${MOCK_SIZE["720p"]} · 30 fps`, `the dims line shows the 720p output size at once (${p.dims})`);
-	const saved = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.settings.resolution)`);
-	check(saved === "720p", `the choice is saved through set_settings (${saved})`);
-	const l = await layout();
-	check(l.overlaps.length === 0 && l.outside.length === 0, `720p at 1280×800: the layout still fits${[...l.overlaps, ...l.outside].map((o) => ` [${o}]`).join("")}`);
-	if (opts.shots) await screenshot(join(opts.shots, "panel-resolution-720p.png"));
-
-	// Source picker. Each check reads what the user sees, where focus is, or what reached set_settings.
 	const shot = (name) => (opts.shots ? screenshot(join(opts.shots, name)) : null);
 	const mock = (expr) => evaluate(`import("./mock.js").then((m) => ${expr})`);
-	const savedSources = () => mock(`m.calls.filter((c) => c.cmd === "set_settings").map((c) => c.args.settings.source)`);
-	const discoveries = () => mock(`m.calls.filter((c) => c.cmd === "list_sources").length`);
-	const settle = () => evaluate("new Promise((r) => setTimeout(() => r(true), 60))");
+	const sleep = (ms) => evaluate(`new Promise((r) => setTimeout(() => r(true), ${ms}))`);
+	const settle = () => sleep(60);
 	const click = (sel) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el; })()`);
+	const saved = () => mock(`m.calls.filter((c) => c.cmd === "set_settings").map((c) => c.args.settings)`);
+	const savedSources = async () => (await saved()).map((s) => s.source);
+	const discoveries = () => mock(`m.calls.filter((c) => c.cmd === "list_sources").length`);
+	const stills = () => mock(`m.stills`);
 	const KEY = { Enter: ["Enter", 13, "\r"], Space: [" ", 32, " "], Escape: ["Escape", 27], Tab: ["Tab", 9], ArrowDown: ["ArrowDown", 40], ArrowUp: ["ArrowUp", 38], Home: ["Home", 36], End: ["End", 35] };
 	const press = async (name) => {
 		const [key, code, text] = KEY[name];
@@ -89,95 +46,144 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name === "Space" ? "Space" : name, windowsVirtualKeyCode: code });
 		await settle();
 	};
+
+	const res = () => evaluate(`(() => {
+		const buttons = [...document.querySelectorAll("#res-seg button")];
+		return { labels: buttons.map((b) => b.textContent), pressed: buttons.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent) };
+	})()`);
+	const layout = () => evaluate(`(() => {
+		const visible = (el) => !el.closest("[hidden]") && el.getClientRects().length > 0;
+		const named = (el) => (el.id || el.className || el.tagName) + (el.innerText ? " '" + el.innerText.trim().split("\\n")[0].slice(0, 24) + "'" : "");
+		const blocks = [...document.querySelectorAll(${JSON.stringify(BLOCKS)})].filter(visible).map((el) => ({ name: named(el), r: el.getBoundingClientRect() }));
+		const hit = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5;
+		const rail = document.querySelector(".rail"), main = document.querySelector("main");
+		return {
+			overlaps: blocks.flatMap((a, i) => blocks.slice(i + 1).filter((b) => hit(a.r, b.r)).map((b) => a.name + " / " + b.name)),
+			outside: blocks.filter(({ r }) => r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight).map((b) => b.name),
+			scrolls: rail.scrollHeight > rail.clientHeight + 1 || main.scrollHeight > main.clientHeight + 1,
+			clipped: [...document.querySelectorAll(${JSON.stringify(LABELS)})].filter(visible).filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflow !== "visible").map((el) => el.textContent.trim()),
+		};
+	})()`);
+	const fits = (l) => [...l.overlaps, ...l.outside, ...(l.scrolls ? ["the rail or page scrolls"] : []), ...l.clipped.map((c) => "clipped: " + c)];
 	const seen = () => evaluate(`(() => {
-		const c = ${screenCard};
 		const pop = document.querySelector(".source-pop");
 		const a = document.activeElement;
 		const visible = (el) => !!el && !el.closest("[hidden]") && el.getClientRects().length > 0;
 		const text = (el) => (visible(el) ? el.innerText.trim() : null);
+		const win = document.getElementById("win-card");
 		return {
-			badge: c.querySelector(".lab .tag").textContent,
-			info: c.innerText,
-			pick: c.querySelector(".source-pick").innerText.trim().split("\\n")[0],
-			tab: c.querySelector('[data-source-kind][aria-selected="true"]')?.textContent.trim(),
-			summary: document.querySelector(".note-src").textContent,
+			title: document.getElementById("src-title").textContent,
+			dims: document.getElementById("src-dims").innerText.trim(),
+			warn: text(document.getElementById("src-warn")),
+			pressed: [...document.querySelectorAll('.sources [aria-pressed="true"], .sources .src-card.gone')].map((c) => c.dataset.pickDisplay ?? (c === win ? "window" : "gone:" + c.innerText.split("\\n")[0])),
+			winCard: win.innerText.replace(/\\s+/g, " ").trim(),
+			summary: document.querySelector("#summary div")?.textContent,
+			summary2: document.querySelector("#summary div + div")?.textContent,
 			open: visible(pop),
-			rows: pop ? [...pop.querySelectorAll("[data-pick-window], [data-pick-display]")].filter(visible).map((r) => r.dataset.pickWindow ?? r.dataset.pickDisplay) : [],
+			popTitle: text(pop?.querySelector(".pop-title")),
+			rows: pop ? [...pop.querySelectorAll("[data-pick-window]")].filter(visible).map((r) => r.dataset.pickWindow) : [],
 			empty: text(pop?.querySelector(".source-empty")),
-			notes: visible(pop) && pop.innerText.includes("xprop") ? pop.innerText.split("\\n").find((t) => t.includes("xprop")) : null,
+			notes: text(pop?.querySelector(".source-notes")),
 			scroll: pop?.querySelector(".source-list")?.scrollTop ?? 0,
-			focus: a.dataset.pickWindow ?? a.dataset.pickDisplay ?? a.dataset.act ?? a.dataset.sourceKind ?? a.tagName,
+			focus: a.dataset.pickWindow ?? a.dataset.pickDisplay ?? a.dataset.act ?? a.dataset.mode ?? a.dataset.setting ?? a.tagName,
 			focusSelected: a.getAttribute("aria-selected"),
 			focusInPop: !!pop?.contains(a),
 		};
 	})()`);
-	const gone = (v, sentence) => v.info.includes(sentence);
-	const MAIN = "Built-in Retina Display";
+
+	// 0. The rail offers the recording sizes and the summary says what records; the setup screen fits the window.
+	await viewport(1280, 800);
+	for (const mode of ["walkthrough", "meeting"]) {
+		await open(`index.html?phase=idle&mode=${mode}`, SETUP);
+		const p = await res();
+		check(p.labels.join(" ") === "Native 1080p 720p", `${mode}: Resolution offers Native, 1080p and 720p (${p.labels.join(", ")})`);
+		check(p.pressed.length === 1 && p.pressed[0] === "1080p", `${mode}: exactly one size is pressed and it is 1080p (${p.pressed.join(", ")})`);
+		const v = await seen();
+		check(v.summary === `${MAIN} · ${MOCK_SIZE["1080p"]} · 30 fps`, `${mode}: the summary shows the source and the 1080p output size (${v.summary})`);
+		const l = await layout();
+		check(l.overlaps.length === 0, `${mode} at 1280×800: no setup blocks overlap${l.overlaps.map((o) => ` [${o}]`).join("")}`);
+		check(l.outside.length === 0 && !l.scrolls && l.clipped.length === 0, `${mode} at 1280×800: everything shows whole inside the window without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
+		const sel = await evaluate(`(() => { const on = [...document.querySelectorAll('.sources [aria-pressed="true"]')]; return { n: on.length, id: on[0]?.dataset.pickDisplay, border: on[0] && getComputedStyle(on[0]).borderTopColor }; })()`);
+		check(sel.n === 1 && sel.id === "1" && sel.border === "rgb(206, 56, 27)", `${mode}: the chosen display is the one pressed card and wears the accent border (${JSON.stringify(sel)})`);
+	}
+
+	await open("index.html?phase=idle", SETUP);
+	await shot("panel-default.png");
+	await click('#res-seg [data-value="720p"]');
+	let p = await res();
+	check(p.pressed.length === 1 && p.pressed[0] === "720p", `clicking 720p presses it alone (${p.pressed.join(", ")})`);
+	let v = await seen();
+	check(v.summary === `${MAIN} · ${MOCK_SIZE["720p"]} · 30 fps`, `the summary shows the 720p output size at once (${v.summary})`);
+	const savedRes = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.settings.resolution)`);
+	check(savedRes === "720p", `the choice is saved through set_settings (${savedRes})`);
+	let l = await layout();
+	check(fits(l).length === 0, `720p at 1280×800: the layout still fits${fits(l).map((o) => ` [${o}]`).join("")}`);
+	await shot("panel-resolution-720p.png");
 
 	// 1. A saved display or window that is gone says so, keeps its saved name, and says what records instead.
-	await open("index.html?phase=idle&sel=gonedisp", PANEL);
-	let v = await seen();
-	check(gone(v, `Display "Dell U2720Q" is no longer connected; recording ${MAIN} instead.`), `gone display: the card says it is gone and what records instead (${v.info.replace(/\n/g, " | ")})`);
-	check(v.badge === "will fall back" && !/main display/.test(v.info), `gone display: the badge reads "will fall back", not "main display" (${v.badge})`);
-	check(v.pick === "Dell U2720Q", `gone display: the picker keeps the saved name (${v.pick})`);
-	check(v.summary === `3 s countdown · ${MAIN} + mic`, `gone display: the summary names what will record (${v.summary})`);
-	let lay = await layout();
-	check(lay.overlaps.length === 0 && lay.outside.length === 0, `gone display at 1280×800: the warning fits the card${[...lay.overlaps, ...lay.outside].map((o) => ` [${o}]`).join("")}`);
+	await open("index.html?phase=idle&sel=gonedisp", SETUP);
+	v = await seen();
+	check(v.warn === `Display "Dell U2720Q" is no longer connected; recording ${MAIN} instead.`, `gone display: the stage says it is gone and what records instead (${v.warn})`);
+	check(v.dims === "Not connected" && v.pressed.join() === "gone:Dell U2720Q", `gone display: it is tagged "Not connected" and no connected display looks chosen (${v.dims}, ${v.pressed})`);
+	check(v.title === "Dell U2720Q", `gone display: the title keeps the saved name (${v.title})`);
+	check(v.summary.startsWith(`${MAIN} · `), `gone display: the summary names what will record (${v.summary})`);
+	l = await layout();
+	check(fits(l).length === 0, `gone display at 1280×800: the warning fits${fits(l).map((o) => ` [${o}]`).join("")}`);
 	await shot("fix1-gone-display.png");
 	await mock(`m.setSources({ displays: [{ id: "1", name: "${MAIN}", main: true, pixel_width: 2880, pixel_height: 1800 }, { id: "42", name: "Dell U2720Q", main: false, pixel_width: 2560, pixel_height: 1440 }] })`);
 	await evaluate(`window.dispatchEvent(new Event("focus")), true`);
 	await settle();
 	v = await seen();
-	check(!/no longer/.test(v.info) && v.badge === "display" && v.info.includes("Dell U2720Q"), `gone display: when it is plugged back in, the saved choice returns without a click (${v.badge}, ${v.pick})`);
+	check(v.warn === null && v.pressed.join() === "42" && v.title === "Dell U2720Q", `gone display: when it is plugged back in, the saved choice returns without a click (${v.pressed}, ${v.title})`);
 	check((await savedSources()).length === 0, "gone display: nothing was saved on the user's behalf");
 
-	await open("index.html?phase=idle&sel=gonewin", PANEL);
+	await open("index.html?phase=idle&sel=gonewin", SETUP);
 	v = await seen();
-	check(gone(v, `Window "Zoom Meeting" is no longer open; recording ${MAIN} instead.`) && v.badge === "will fall back", `gone window: the card says it is gone and what records instead (${v.info.replace(/\n/g, " | ")})`);
-	check(v.pick === "Zoom — Zoom Meeting" && v.tab === "Window", `gone window: the Window tab and the saved name stay (${v.tab}, ${v.pick})`);
+	check(v.warn === `Window "Zoom Meeting" is no longer open; recording ${MAIN} instead.` && v.dims === "Closed", `gone window: the stage says it is gone and what records instead (${v.warn}, ${v.dims})`);
+	check(v.title === "Zoom — Zoom Meeting" && v.pressed.join() === "window" && v.winCard.includes("Closed"), `gone window: the Window card stays chosen and the saved name stays (${v.pressed}, ${v.title}, ${v.winCard})`);
 	await shot("fix1-gone-window.png");
-	await click('[data-source-kind="display"]');
 	await click('[data-pick-display="2"]');
 	v = await seen();
-	check(!/no longer/.test(v.info) && v.badge === "display", `gone window: picking a display clears the warning (${v.badge})`);
+	check(v.warn === null && v.pressed.join() === "2", `gone window: picking a display clears the warning (${v.pressed})`);
 
-	// 2. The saved source changes only when the user picks a row.
-	await open("index.html?phase=idle", PANEL);
-	await click('[data-source-kind="window"]');
+	// 2. The saved source changes only when the user picks a card or a row.
+	await open("index.html?phase=idle", SETUP);
+	await click("#win-card");
 	v = await seen();
 	check(v.open && v.rows.join() === "4123,4188,4201", `clicking Window opens the window list (${v.rows})`);
-	check(v.tab === "Window" && v.pick === "Choose a window…", `while browsing, the tab and picker say a window is not chosen yet (${v.tab}, ${v.pick})`);
+	check(v.popTitle?.startsWith("Choose a window") && v.pressed.join() === "1", `while browsing, the list asks to choose a window and the saved display stays chosen (${v.popTitle}, ${v.pressed})`);
 	check((await savedSources()).length === 0, "clicking Window saves nothing");
 	await press("Escape");
 	v = await seen();
-	check(!v.open && v.tab === "Display" && v.pick === MAIN, `closing the list without a pick goes back to the saved display (${v.tab}, ${v.pick})`);
+	check(!v.open && v.pressed.join() === "1" && v.title === MAIN, `closing the list without a pick goes back to the saved display (${v.pressed}, ${v.title})`);
 	check((await savedSources()).length === 0, "closing the window list saves nothing");
-	await click('[data-source-kind="window"]');
+	await click("#win-card");
 	await click('[data-pick-window="4201"]');
 	const picked = await savedSources();
 	check(picked.length === 1 && picked[0].kind === "window" && picked[0].id === "4201", `picking a row saves exactly that window (${JSON.stringify(picked)})`);
 	v = await seen();
-	check(v.info.includes("Terminal — zsh — cargo test") && v.info.includes("960×640 · 30 fps"), `the picked window shows in the card, never upscaled under 1080p (${v.info.replace(/\n/g, " | ")})`);
-	lay = await layout();
-	check(lay.overlaps.length === 0 && lay.outside.length === 0, `window mode at 1280×800: no idle blocks overlap${[...lay.overlaps, ...lay.outside].map((o) => ` [${o}]`).join("")}`);
+	check(v.title === "Terminal — zsh — cargo test" && v.summary === "Terminal — zsh — cargo test · 960 × 640 · 30 fps" && v.pressed.join() === "window", `the picked window shows on the stage, never upscaled under 1080p (${v.title} | ${v.summary})`);
+	l = await layout();
+	check(fits(l).length === 0, `window mode at 1280×800: the layout still fits${fits(l).map((o) => ` [${o}]`).join("")}`);
 	await shot("panel-window-selected.png");
 
-	await open("index.html?phase=idle&src=zero", PANEL);
-	await click('[data-source-kind="window"]');
+	await open("index.html?phase=idle&src=zero", SETUP);
+	await click("#win-card");
 	v = await seen();
 	check(v.open && v.rows.length === 0 && /No open application windows/.test(v.empty ?? ""), `no windows: the list says so (${v.empty})`);
 	await shot("fix2-no-windows.png");
-	await evaluate("document.querySelector('.idle .head').click(), true");
+	await evaluate("document.querySelector('.stage-hd').click(), true");
 	await click('[data-setting="resolution"][data-value="720p"]');
 	const zeroSaved = await savedSources();
-	check(zeroSaved.every((src) => src.kind === "display") && zeroSaved.every((src) => src.kind !== "window" || src.id), `no windows: the next settings click keeps the saved display, never an empty window id (${JSON.stringify(zeroSaved)})`);
+	check(zeroSaved.length > 0 && zeroSaved.every((src) => src.kind === "display"), `no windows: the next settings click keeps the saved display, never an empty window (${JSON.stringify(zeroSaved)})`);
 	v = await seen();
-	check(v.summary === `3 s countdown · ${MAIN} + mic` && v.tab === "Display", `no windows: the summary still names the display (${v.summary})`);
+	check(v.summary.startsWith(`${MAIN} · `) && v.pressed.join() === "1", `no windows: the summary still names the display (${v.summary})`);
 
-	// 3. Discovery reruns on a tab switch and on focus, in the idle phase only, and updates the open list in place.
-	await open("index.html?phase=idle&src=many", PANEL);
-	await click('[data-source-kind="window"]');
-	await evaluate(`(() => { const list = document.querySelector(".source-list"); list.scrollTop = 400; document.querySelector('[data-pick-window="5012"]').focus(); document.querySelector(".idle").dataset.kept = "yes"; return true; })()`);
+	// 3. Discovery reruns when the window list opens and on focus, in the idle phase only, and updates the list in place.
+	await open("index.html?phase=idle&src=many", SETUP);
+	await click("#win-card");
+	await settle();
+	await evaluate(`(() => { const list = document.querySelector(".source-list"); list.scrollTop = 400; document.querySelector('[data-pick-window="5012"]').focus(); document.querySelector(".setup").dataset.kept = "yes"; return true; })()`);
 	const before = (await seen()).scroll;
 	await mock(`m.invoke("list_sources").then((s) => m.setSources({ windows: [...s.windows, { id: "6000", app: "Figma", title: "New file", pixel_width: 1600, pixel_height: 1000 }] }))`);
 	await evaluate(`window.dispatchEvent(new Event("focus")), true`);
@@ -186,15 +192,14 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(v.rows.length === 31 && v.rows.includes("6000"), `focus refresh: a window opened meanwhile appears in the open list (${v.rows.length} rows)`);
 	check(v.open && v.scroll === before && before > 0, `focus refresh: the list stays open at the same scroll (${before} → ${v.scroll})`);
 	check(v.focus === "5012", `focus refresh: focus stays on the same row (${v.focus})`);
-	check(await evaluate(`document.querySelector(".idle").dataset.kept === "yes"`), "focus refresh: the idle view is updated in place, not rebuilt");
+	check(await evaluate(`document.querySelector(".setup").dataset.kept === "yes"`), "focus refresh: the setup screen is updated in place, not rebuilt");
 	await shot("fix3-refreshed-list.png");
 	await mock(`m.invoke("list_sources").then((s) => m.setSources({ windows: [...s.windows, { id: "6001", app: "Notes", title: "Shopping", pixel_width: 1200, pixel_height: 900 }] }))`);
 	await press("Escape");
-	await click('[data-source-kind="display"]');
-	await click('[data-source-kind="window"]');
+	await click("#win-card");
 	await settle();
 	v = await seen();
-	check(v.rows.includes("6001"), `switching to Window rediscovers windows (${v.rows.length} rows)`);
+	check(v.rows.includes("6001"), `opening the window list rediscovers windows (${v.rows.length} rows)`);
 	await press("Escape");
 	await click('[data-act="start"]');
 	await settle();
@@ -203,76 +208,230 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await settle();
 	check(await discoveries() === runs && (await evaluate(`document.body.innerText.includes("Starting")`)), "focus during the countdown does not rediscover sources");
 
-	// 4. The list opens directly under its button and inside the window, at both widths.
+	// 4. The window list opens right above its card and inside the window; the cards keep whole labels, at both sizes.
 	for (const [w, h] of [[1280, 800], [960, 640]]) {
 		await viewport(w, h);
-		for (const kind of ["display", "window"]) {
-			await open("index.html?phase=idle", PANEL);
-			await click(kind === "display" ? '.source-pick' : '[data-source-kind="window"]');
-			const r = await evaluate(`(() => {
-				const b = document.querySelector(".source-pick").getBoundingClientRect(), p = document.querySelector(".source-pop").getBoundingClientRect();
-				return { gap: Math.round(p.top - b.bottom), dx: Math.round(p.left - b.left), inside: p.top >= 0 && p.left >= 0 && p.bottom <= innerHeight && p.right <= innerWidth, p: [p.left, p.top, p.right, p.bottom].map(Math.round) };
-			})()`);
-			check(r.gap >= 0 && r.gap <= 8 && r.dx === 0, `${kind} list at ${w}×${h}: opens directly under its button (gap ${r.gap}px, offset ${r.dx}px)`);
-			check(r.inside, `${kind} list at ${w}×${h}: stays inside the window (${r.p})`);
-			await shot(`fix4-${kind}-list-${w}x${h}.png`);
-		}
+		await open("index.html?phase=idle", SETUP);
+		await click("#win-card");
+		const r = await evaluate(`(() => {
+			const b = document.getElementById("win-card").getBoundingClientRect(), p = document.querySelector(".source-pop").getBoundingClientRect();
+			return { gap: Math.round(b.top - p.bottom), dx: Math.round(p.right - b.right), inside: p.top >= 0 && p.left >= 0 && p.bottom <= innerHeight && p.right <= innerWidth, p: [p.left, p.top, p.right, p.bottom].map(Math.round) };
+		})()`);
+		check(r.gap >= 0 && r.gap <= 8 && r.dx === 0, `window list at ${w}×${h}: opens right above the Window card (gap ${r.gap}px, offset ${r.dx}px)`);
+		check(r.inside, `window list at ${w}×${h}: stays inside the window (${r.p})`);
+		await shot(`fix4-window-list-${w}x${h}.png`);
+		await press("Escape");
+		const c = await evaluate(`(() => {
+			const stage = document.querySelector(".stage").getBoundingClientRect();
+			const cards = [...document.querySelectorAll(".disp-cards > *, .sources > .win-slot, .sources > .region")];
+			const tops = new Set(cards.map((el) => Math.round(el.getBoundingClientRect().top)));
+			const thumbs = [...document.querySelectorAll(".disp-cards .thumb")].filter((t) => t.getClientRects().length > 0).length;
+			const inside = cards.every((el) => { const b = el.getBoundingClientRect(); return b.left >= stage.left && b.right <= stage.right && b.bottom <= stage.bottom; });
+			return { rows: tops.size, thumbs, inside, names: [...document.querySelectorAll(".disp-cards .nm")].map((n) => n.textContent) };
+		})()`);
+		check(c.inside && c.names.join() === `${MAIN},Studio Display`, `cards at ${w}×${h}: a card for every display, inside the stage (${c.names})`);
+		check(c.rows === 1 && (w === 1280 ? c.thumbs === 2 : true), `cards at ${w}×${h}: all sources sit in one row, with live thumbnails when they fit (${c.rows} row, ${c.thumbs} thumbnails)`);
 	}
 	await viewport(1280, 800);
 
 	// 5. The keyboard reaches every row and never strands focus.
-	await open("index.html?phase=idle", PANEL);
-	await evaluate(`document.querySelector(".source-pick").focus(), true`);
+	await open("index.html?phase=idle&sel=w4188", SETUP);
+	await evaluate(`document.getElementById("win-card").focus(), true`);
 	await press("Enter");
 	v = await seen();
-	check(v.open && v.focus === "1" && v.focusSelected === "true", `Enter opens the list on the selected row (${v.focus})`);
+	check(v.open && v.focus === "4188" && v.focusSelected === "true", `Enter on the Window card opens the list on the selected row (${v.focus})`);
 	const roles = await evaluate(`[...document.querySelectorAll('.source-list')].every((l) => l.getAttribute("role") === "listbox" && [...l.children].every((c) => c.getAttribute("role") === "option" && c.hasAttribute("aria-selected")))`);
 	check(roles, "every row in the listbox is an option with aria-selected");
 	const walk = [];
 	for (const k of ["ArrowDown", "ArrowDown", "Home", "End", "ArrowUp"]) { await press(k); walk.push((await seen()).focus); }
-	check(walk.join() === "2,2,1,2,1", `Down, Down, Home, End, Up move through the rows (${walk})`);
+	check(walk.join() === "4201,4201,4123,4201,4188", `Down, Down, Home, End, Up move through the rows (${walk})`);
 	await press("Escape");
 	v = await seen();
-	check(!v.open && v.focus === "toggle-source-picker", `Escape closes the list and returns focus to the picker button (${v.focus})`);
+	check(!v.open && v.focus === "toggle-windows", `Escape closes the list and returns focus to the Window card (${v.focus})`);
 	await press("Enter");
 	await press("ArrowDown");
 	await press("Space");
 	v = await seen();
 	const kb = await savedSources();
-	check(!v.open && v.focus === "toggle-source-picker" && kb.at(-1)?.id === "2", `Space picks the focused row, saves it and returns focus to the picker button (${JSON.stringify(kb.at(-1))}, ${v.focus})`);
+	check(!v.open && v.focus === "toggle-windows" && kb.at(-1)?.id === "4201", `Space picks the focused row, saves it and returns focus to the Window card (${JSON.stringify(kb.at(-1))}, ${v.focus})`);
 	await press("Enter");
 	await press("Tab");
 	v = await seen();
 	check(!v.open && !v.focusInPop && v.focus !== "BODY", `Tab leaves the list, closes it and lands on the next control (${v.focus})`);
-	await evaluate(`document.querySelector('[data-source-kind="window"]').focus(), true`);
+	await open("index.html?phase=idle", SETUP);
+	await evaluate(`document.getElementById("win-card").focus(), true`);
 	await press("Space");
 	v = await seen();
-	check(v.open && v.focus === "4123", `Space on the Window tab opens the window list on its first row (${v.focus})`);
+	check(v.open && v.focus === "4123", `Space on the Window card opens the window list on its first row (${v.focus})`);
+	await press("Escape");
+	await evaluate(`document.activeElement.blur(), true`);
+	const reached = [];
+	for (let i = 0; i < 24; i++) {
+		await press("Tab");
+		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.className.split(" ")[0] || a.tagName); })()`));
+	}
+	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "system_audio", "live", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
+	check(need.every((n) => reached.includes(n)), `Tab reaches every setup control (missing: ${need.filter((n) => !reached.includes(n)).join(", ") || "none"})`);
 	await shot("fix5-keyboard-focus.png");
 
 	// 6. Discovery notes show in the list, and with no windows they explain why.
-	await open("index.html?phase=idle&src=zero&notes", PANEL);
-	await click('[data-source-kind="window"]');
+	await open("index.html?phase=idle&src=zero&notes", SETUP);
+	await click("#win-card");
 	v = await seen();
 	check(v.notes === "Windows cannot be listed because xprop is not installed." && v.empty !== null, `discovery notes show under the empty list (${v.notes})`);
 	await shot("fix6-notes.png");
 
 	// Window titles come from other apps: they render as text.
-	await open("index.html?phase=idle&src=long", PANEL);
-	await click('[data-source-kind="window"]');
+	await open("index.html?phase=idle&src=long", SETUP);
+	await click("#win-card");
 	check(await evaluate(`!window.pwned && !document.querySelector(".source-pop img") && document.querySelector('[data-pick-window="7004"]').innerText.includes("<img")`), "a window title with markup shows as text");
 
-	// 9. Region looks unavailable at rest and does nothing.
-	await open("index.html?phase=idle", PANEL);
+	// 9. Region looks unavailable at rest, says why, and does nothing.
+	await open("index.html?phase=idle", SETUP);
 	const region = await evaluate(`(() => {
-		const tabs = [...${screenCard}.querySelectorAll('[role="tablist"] > *')];
-		const region = tabs.find((el) => el.innerText.includes("Region")), win = tabs.find((el) => el.innerText.includes("Window"));
+		const region = document.querySelector(".sources .region"), win = document.getElementById("win-card");
 		const lum = (el) => { const [r, g, b] = getComputedStyle(el).color.match(/[\\d.]+/g).map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 		region.click();
-		return { text: region.innerText.replace(/\\s+/g, " ").trim(), lighter: lum(region) - lum(win), disabled: region.getAttribute("aria-disabled"), opened: !!document.querySelector(".source-pop:not([hidden])") };
+		return { text: region.innerText.replace(/\\s+/g, " ").trim(), why: region.title, lighter: lum(region.querySelector(".nm")) - lum(win.querySelector(".nm")), disabled: region.getAttribute("aria-disabled"), opened: !!document.querySelector(".source-pop:not([hidden])") };
 	})()`);
-	check(/n\/a/.test(region.text) && region.lighter > 65 && region.disabled === "true", `Region reads "${region.text}", is visibly fainter than Window (+${Math.round(region.lighter)}) and is marked disabled`);
+	check(region.text === "Region Not yet" && /not in this build/.test(region.why) && region.lighter > 65 && region.disabled === "true", `Region reads "${region.text}", says why on hover, is visibly fainter than Window (+${Math.round(region.lighter)}) and is marked disabled`);
 	check(!region.opened && (await savedSources()).length === 0, "clicking Region opens nothing and saves nothing");
+
+	// 10. The live preview: the source that would record refreshes about once a second, other displays far less,
+	// one request at a time per source, and nothing is asked for while recording, hidden, or off the setup screen.
+	const inFlightOk = (log) => {
+		const by = Object.groupBy(log, (s) => s.area);
+		return Object.values(by).every((xs) => xs.every((s, i) => i === 0 || s.start >= xs[i - 1].end));
+	};
+	await open("index.html?phase=idle", SETUP);
+	await sleep(3600);
+	let log = await stills();
+	const live = log.filter((s) => s.area === AREA.d1), other = log.filter((s) => s.area === AREA.d2);
+	check(live.length >= 3 && live.length <= 5, `preview: the chosen display is grabbed about once a second (${live.length} in 3.6 s)`);
+	check(inFlightOk(log), "preview: never more than one request in flight per source");
+	check(other.length === 1 && other[0].maxEdge === 240, `preview: the other display's thumbnail refreshes far less often, at thumbnail size (${other.length} in 3.6 s, ${other[0]?.maxEdge}px)`);
+	check(live.every((s) => s.maxEdge >= 320 && s.maxEdge <= 1600 && s.maxEdge % 160 === 0), `preview: the live still is sized to the preview, not the screen (${[...new Set(live.map((s) => s.maxEdge))]}px)`);
+	const pv = await evaluate(`(() => {
+		const img = document.getElementById("live-img"), badge = document.getElementById("live-badge");
+		return { shown: !img.hidden && img.complete && img.naturalWidth > 0, ph: document.getElementById("shot-ph").hidden, badge: badge.textContent, thumb: !!document.querySelector('[data-still="display:2"]').getAttribute("src") };
+	})()`);
+	check(pv.shown && pv.ph && pv.badge === "Live preview" && pv.thumb, `preview: the stage shows the still, badged "Live preview", and the other card has its thumbnail (${JSON.stringify(pv)})`);
+	await shot("preview-live.png");
+	await click('[data-pick-display="2"]');
+	let t0 = await evaluate("performance.now()");
+	await sleep(2200);
+	log = (await stills()).filter((s) => s.start > t0);
+	check(log.filter((s) => s.area === AREA.d2 && s.maxEdge > 240).length >= 2, `preview: picking another display moves the live refresh to it (${log.map((s) => s.area + "@" + s.maxEdge)})`);
+	await click('[data-act="start"]');
+	t0 = await evaluate("performance.now()");
+	await sleep(2000);
+	log = (await stills()).filter((s) => s.start > t0);
+	check(log.length === 0, `preview: nothing is grabbed once recording starts (${log.length})`);
+
+	await open("index.html?phase=idle", SETUP);
+	await sleep(400);
+	await evaluate(`Object.defineProperty(document, "visibilityState", { get: () => window.fakeHidden ? "hidden" : "visible", configurable: true }), window.fakeHidden = true, document.dispatchEvent(new Event("visibilitychange")), true`);
+	t0 = await evaluate("performance.now()");
+	await sleep(2000);
+	log = (await stills()).filter((s) => s.start > t0);
+	check(log.length === 0, `preview: nothing is grabbed while the window is hidden (${log.length})`);
+	await evaluate(`window.fakeHidden = false, document.dispatchEvent(new Event("visibilitychange")), true`);
+	await sleep(300);
+	log = (await stills()).filter((s) => s.start > t0);
+	check(log.length >= 1, `preview: it resumes as soon as the window shows again (${log.length})`);
+
+	await open("index.html?phase=review", `!!document.querySelector(".rv-title")`);
+	await sleep(1500);
+	check((await stills()).length === 0, "preview: nothing is grabbed off the setup screen");
+
+	await open("index.html?phase=idle&preview=off", SETUP);
+	await sleep(2000);
+	const off = await evaluate(`(() => ({
+		ph: document.getElementById("shot-ph").innerText.replace(/\\s+/g, " ").trim(),
+		img: document.getElementById("live-img").hidden,
+		badge: document.getElementById("live-badge").textContent,
+		thumbs: [...document.querySelectorAll(".thumb")].filter((t) => t.getClientRects().length > 0).length,
+	}))()`);
+	check(off.img && off.ph === `${MAIN} Live preview is not available on this system yet.` && off.badge === "No live preview" && off.thumbs === 0, `preview unavailable: a still card names the source and says why, with no empty thumbnails (${JSON.stringify(off)})`);
+	check((await stills()).length <= 2, `preview unavailable: it stops asking after the first answer (${(await stills()).length} requests)`);
+	await shot("preview-unavailable.png");
+
+	await open("index.html?phase=idle&preview=fail", SETUP);
+	await sleep(3000);
+	const fail = await evaluate(`({ ph: document.getElementById("shot-ph").innerText, badge: document.getElementById("live-badge").textContent })`);
+	log = (await stills()).filter((s) => s.area === AREA.d1);
+	check(fail.badge === "Preview failed" && fail.ph.includes("Cannot open display") && fail.ph.includes("Trying again"), `preview failed: the badge and the card say what went wrong and that it retries (${fail.badge} | ${fail.ph.replace(/\n/g, " ")})`);
+	check(log.length === 1, `preview failed: retries back off instead of grabbing every second (${log.length} in 3 s)`);
+
+	// 11. Enlarging the preview and the library drawer, both closed with Escape back to their buttons.
+	await open("index.html?phase=idle", SETUP);
+	const width = () => evaluate(`document.querySelector(".preview").getBoundingClientRect().width`);
+	const small = await width();
+	await click('[data-act="expand-preview"]');
+	const big = await evaluate(`(() => { const b = document.querySelector('[data-act="expand-preview"]'); return { w: document.querySelector(".preview").getBoundingClientRect().width, rail: document.querySelector(".rail").getClientRects().length, pressed: b.getAttribute("aria-pressed"), label: b.getAttribute("aria-label") }; })()`);
+	check(big.w > small + 200 && big.rail === 0 && big.pressed === "true" && big.label === "Shrink the preview", `enlarge: the preview takes the rail's room and the button says it shrinks (${Math.round(small)} → ${Math.round(big.w)}px)`);
+	await shot("preview-enlarged.png");
+	await press("Escape");
+	v = await seen();
+	check(v.focus === "expand-preview" && (await width()) === small, `enlarge: Escape puts the preview back and focus on its button (${v.focus})`);
+
+	const lib = () => evaluate(`(() => {
+		const d = document.getElementById("library-drawer"), b = document.querySelector('[data-act="toggle-library"]'), r = d.getBoundingClientRect(), imp = d.querySelector('[data-act="import"]').getBoundingClientRect();
+		return { open: !d.hidden && r.width > 0, expanded: b.getAttribute("aria-expanded"), count: document.getElementById("lib-count").hidden ? null : document.getElementById("lib-count").textContent, items: d.querySelectorAll(".rec-item").length, empty: d.querySelector(".empty")?.textContent ?? null, focus: document.activeElement.dataset.path ? "item" : document.activeElement.dataset.act ?? document.activeElement.tagName, importInside: imp.top >= 0 && imp.bottom <= innerHeight && imp.right <= innerWidth };
+	})()`);
+	let lb = await lib();
+	check(!lb.open && lb.expanded === "false" && lb.count === "5", `library: the header button shows 5 recordings and the drawer starts closed (${lb.count})`);
+	await click('[data-act="toggle-library"]');
+	lb = await lib();
+	check(lb.open && lb.expanded === "true" && lb.items === 5 && lb.focus === "item", `library: the button opens the drawer with focus on the first recording (${lb.items} items, focus ${lb.focus})`);
+	check(lb.importInside, "library: Import video or transcript sits inside the drawer, in view");
+	await shot("library-open.png");
+	await press("Escape");
+	lb = await lib();
+	check(!lb.open && lb.focus === "toggle-library", `library: Escape closes the drawer and returns focus to its button (${lb.focus})`);
+	await click('[data-act="toggle-library"]');
+	await click('#library-drawer [data-act="import"]');
+	check(await evaluate(`!!document.querySelector("#modal.open input[name=video]")`), "library: Import opens the import dialog");
+	await evaluate(`document.querySelector('#modal [data-act="cancel"]').click(), true`);
+	await click('[data-act="toggle-library"]');
+	await click(".rec-item");
+	await settle();
+	const opened = await mock(`m.calls.filter((c) => c.cmd === "open_bundle").map((c) => c.args.path)`);
+	check(opened.length === 1 && opened[0].endsWith("checkout-sync.showtell") && !(await lib()).open, `library: clicking a recording opens it in review and closes the drawer (${opened})`);
+	await open("index.html?phase=idle&lib=empty", SETUP);
+	await click('[data-act="toggle-library"]');
+	lb = await lib();
+	check(lb.count === null && /^No recordings yet/.test(lb.empty ?? ""), `library: with no recordings the count hides and the drawer says where they will land (${lb.empty})`);
+
+	// 12. The rail: modes, toggles, the real shortcut, honest wording, and room for one more option row.
+	await open("index.html?phase=idle", SETUP);
+	await click('[data-mode="meeting"]');
+	const m = (await saved()).at(-1);
+	v = await seen();
+	const about = await evaluate(`document.getElementById("mode-about").textContent`);
+	check(m?.mode === "meeting" && m.system_audio && m.live && about.startsWith("Both sides of a call") && v.summary2 === "Mic + system audio · live transcript", `Meeting saves the mode with system audio and live transcript on, and the rail says so (${about} | ${v.summary2})`);
+	check(await evaluate(`!!document.querySelector('#rows [data-setting="overlay_layout"][aria-pressed="true"]')`), "with live transcript on, its layout choice shows under it");
+	await click('[data-setting="system_audio"]');
+	v = await seen();
+	check((await saved()).at(-1)?.system_audio === false && v.summary2 === "Mic · live transcript", `the System audio switch saves and the summary follows (${v.summary2})`);
+	const keys = await evaluate(`[...document.querySelectorAll('[data-act="start"] .kbd')].map((k) => k.textContent).join(" ")`);
+	const want = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.shortcuts.find((x) => x.action === "toggle").keys.join(" "))`);
+	check(keys === want, `Start recording shows the real start shortcut (${keys})`);
+	const words = await evaluate(`({ mac: /\\bMac\\b/.test(document.body.innerText), here: document.querySelector('[data-setting="live"]').closest(".rrow").innerText.includes("On this device") })`);
+	check(!words.mac && words.here, "on Linux the setup screen never says Mac and the transcript says it stays on this device");
+
+	await viewport(960, 640);
+	for (const mode of ["walkthrough", "meeting"]) {
+		await open(`index.html?phase=idle&mode=${mode}`, SETUP);
+		l = await layout();
+		check(l.overlaps.length === 0, `${mode} at 960×640: no setup blocks overlap${l.overlaps.map((o) => ` [${o}]`).join("")}`);
+		check(l.outside.length === 0 && !l.scrolls && l.clipped.length === 0, `${mode} at 960×640: everything needed to start shows whole without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
+		await shot(`panel-${mode}-960x640.png`);
+	}
+	await evaluate(`document.getElementById("res-opt").insertAdjacentHTML("beforebegin", '<div class="opt" id="spare-opt"><div class="label">Another option</div><div class="seg"><button aria-pressed="true">One</button><button aria-pressed="false">Two</button><button aria-pressed="false">Three</button></div></div>'), true`);
+	l = await layout();
+	check(fits(l).length === 0, `meeting at 960×640: one more option row above Resolution still fits without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
+	await shot("panel-spare-row-960x640.png");
 
 	// 7. The capsule says in words when it fell back, and shows notices.
 	await viewport(760, 64);
@@ -311,19 +470,12 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	}
 	await viewport(1280, 800);
 
-	await open("index.html?phase=idle", PANEL);
+	await open("index.html?phase=idle", SETUP);
+	await click("#win-card");
 	await click('[data-act="refresh-sources"]');
 	await waitFor(`document.querySelector(".toast")?.textContent.includes("Sources refreshed")`, "refresh sources toast");
 	check(true, "the refresh button reloads discovered sources and confirms with a toast");
 
-	await viewport(960, 640);
-	for (const mode of ["walkthrough", "meeting"]) {
-		await open(`index.html?phase=idle&mode=${mode}`, PANEL);
-		const l = await layout();
-		check(l.overlaps.length === 0, `${mode} at 960×640: no idle blocks overlap in the narrow reflow${l.overlaps.map((o) => ` [${o}]`).join("")}`);
-	}
-
-	await viewport(1280, 800);
 	const surface = () => evaluate(`(() => {
 		const c = document.getElementById("ink"), shot = document.getElementById("shot");
 		return { w: c.width, h: c.height, live: document.documentElement.classList.contains("live"), shot: shot.complete && shot.naturalWidth > 0, cover: shot.getBoundingClientRect().width === innerWidth };

@@ -53,7 +53,7 @@ export function meter(level, n, opts = {}) {
 }
 
 export function updateLogo(phase) {
-	const logo = document.querySelector(".titlebar .logo, .capsule .logo");
+	const logo = document.querySelector(".appbar .logo, .titlebar .logo, .capsule .logo");
 	if (!logo) return;
 	const recording = phase === "recording" || phase === "drawing";
 	const src = recording ? "assets/logo-recording.svg" : "assets/logo.svg";

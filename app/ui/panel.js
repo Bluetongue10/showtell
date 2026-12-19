@@ -1,26 +1,32 @@
-import { updateLogo, invoke, listen, fileUrl, fmtTime, esc, meter } from "./api.js";
+import { updateLogo, invoke, listen, fileUrl, fmtTime, esc } from "./api.js";
 import { renderReview } from "./review.js";
+import { icon } from "./icons.js";
 
 const main = document.getElementById("main");
 const modal = document.getElementById("modal");
+const drawer = document.getElementById("library-drawer");
 let state = null;
 let setup = null;
 let library = [];
 let shown = "";
-/** The kind of source list that is open, or null. The saved source changes only when a row is picked. */
-let picker = null;
+/**
+ * What is open over the setup screen: null, "windows" (the window list), "library" (the drawer)
+ * or "preview" (the enlarged preview). Opening one closes the others. Nothing is saved until a card or row is picked.
+ */
+let open = null;
+const OPENER = { windows: "#win-card", library: '[data-act="toggle-library"]', preview: '[data-act="expand-preview"]' };
 let clock = { base: 0, at: 0, running: false };
 
 const RECORDING = new Set(["countdown", "recording", "drawing", "paused"]);
 /** Recording sizes by `Resolution` id. Their pixel sizes scale from the chosen display or window. */
-const RESOLUTION = {
-	native: { label: "Native", hint: "Sharpest · largest files" },
-	"1080p": { label: "1080p", hint: "Sharp text · smaller files" },
-	"720p": { label: "720p", hint: "Smallest files" },
-};
+const RESOLUTION = { native: "Native", "1080p": "1080p", "720p": "720p" };
 const RESOLUTION_IDS = ["native", "1080p", "720p"];
 const MAX_LONG = { native: Infinity, "1080p": 1920, "720p": 1280 };
-const MODE_ICON = { meeting: "captions", walkthrough: "pen", import: "import" };
+const MODES = {
+	walkthrough: { label: "Walkthrough", icon: "pen", about: "Narrate and draw for your agent." },
+	meeting: { label: "Meeting", icon: "users", about: "Both sides of a call, with a live transcript." },
+};
+const MODE_ICON = { meeting: "users", walkthrough: "pen", import: "import" };
 const MODE_WORD = { meeting: "meeting", walkthrough: "walkthrough", import: "imported" };
 
 function scaleForResolution(pw, ph, id) {
@@ -28,6 +34,15 @@ function scaleForResolution(pw, ph, id) {
 	const scale = Math.min(1, (MAX_LONG[id] ?? 1920) / Math.max(pw, ph));
 	const even = (v) => Math.max(2, Math.round(v * scale)) & ~1;
 	return { id, width: even(pw), height: even(ph) };
+}
+
+const size = (w, h) => `${w} × ${h}`;
+
+function aspect(w, h) {
+	if (!w || !h) return "";
+	const known = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3], [3, 2], [5, 4], [9, 16], [10, 16]];
+	const hit = known.find(([a, b]) => Math.abs(a / b - w / h) < 0.01);
+	return hit ? `${hit[0]}:${hit[1]}` : `${(w / h).toFixed(2)}:1`;
 }
 
 function windowLabel(w) {
@@ -38,9 +53,16 @@ function windowLabel(w) {
 	return `${app} — ${title}`;
 }
 
+/** A display or window as the thing that records: its name, its screen area and its size in pixels. */
+const asTarget = (kind, s) => ({
+	kind, id: s.id, name: kind === "window" ? windowLabel(s) : s.name,
+	area: [s.x ?? 0, s.y ?? 0, s.width || s.pixel_width, s.height || s.pixel_height], pw: s.pixel_width, ph: s.pixel_height,
+});
+const stillKey = (t) => `${t.kind}:${t.id}`;
+
 /**
- * What the Screen card shows. `name` is the saved choice, even when it is gone, so the user knows what comes back.
- * `records`, `pw` and `ph` describe what would record right now: the saved source, or the main display in its place.
+ * The saved choice and what records right now. `name` is the saved choice, even when it is gone, so the user
+ * knows what comes back. `target` is what would record: the saved source, or the main display in its place.
  */
 function resolveUiSource() {
 	const sel = setup?.settings?.source || { kind: "display" };
@@ -49,16 +71,15 @@ function resolveUiSource() {
 	const base = setup?.display;
 	const mainDisp = displays.find((d) => d.main) || displays[0]
 		|| { id: base?.id || "", name: base?.name || "No display", main: true, pixel_width: base?.source?.width || 0, pixel_height: base?.source?.height || 0 };
-	const now = (src, records) => ({ records, pw: src.pixel_width, ph: src.pixel_height });
 	if (sel.kind === "window") {
 		const hit = sel.id ? windows.find((w) => w.id === sel.id) : null;
-		if (hit) return { kind: "window", id: hit.id, name: windowLabel(hit), main: false, missing: false, ...now(hit, windowLabel(hit)) };
+		if (hit) return { kind: "window", id: hit.id, name: windowLabel(hit), missing: false, target: asTarget("window", hit) };
 		const name = sel.app || sel.title ? windowLabel(sel) : "Closed window";
-		return { kind: "window", id: sel.id || "", name, main: false, missing: true, ...now(mainDisp, mainDisp.name) };
+		return { kind: "window", id: sel.id || "", name, missing: true, target: asTarget("display", mainDisp) };
 	}
 	const hit = sel.id ? displays.find((d) => d.id === sel.id) : mainDisp;
-	if (hit) return { kind: "display", id: hit.id, name: hit.name, main: !!hit.main, missing: false, ...now(hit, hit.name) };
-	return { kind: "display", id: sel.id, name: sel.name || `Display ${sel.id}`, main: false, missing: true, ...now(mainDisp, mainDisp.name) };
+	if (hit) return { kind: "display", id: hit.id, name: hit.name, missing: false, target: asTarget("display", hit) };
+	return { kind: "display", id: sel.id, name: sel.name || `Display ${sel.id}`, missing: true, target: asTarget("display", mainDisp) };
 }
 
 /** The sentence that says the saved source is gone and what records instead. The backend's wording wins while it is current. */
@@ -66,26 +87,61 @@ function fallbackText(active) {
 	if (!active.missing) return "";
 	if (setup.source_fallback) return setup.source_fallback;
 	return active.kind === "window"
-		? `Window "${active.name}" is no longer open; recording ${active.records} instead.`
-		: `Display "${active.name}" is no longer connected; recording ${active.records} instead.`;
+		? `Window "${active.name}" is no longer open; recording ${active.target.name} instead.`
+		: `Display "${active.name}" is no longer connected; recording ${active.target.name} instead.`;
 }
 
-function sourceRows(kind, active) {
-	const displays = setup.sources?.displays || [];
-	const windows = setup.sources?.windows || [];
-	const row = (on, attr, id, body) => `<button class="source-opt ${on ? "on" : ""}" role="option" aria-selected="${on}" tabindex="-1" ${attr}="${esc(id)}">${body}${on ? `<span class="i i-check so-ck"></span>` : ""}</button>`;
-	if (kind === "window") return windows.map((w) => row(active.kind === "window" && !active.missing && active.id === w.id, "data-pick-window", w.id,
-		`<span class="i i-window"></span><span class="so-text"><span class="so-app">${esc(w.app || "Window")}</span><span class="so-title">${esc(w.title)}</span></span><span class="so-dims">${w.pixel_width}×${w.pixel_height}</span>`)).join("");
-	return displays.map((d) => row(active.kind === "display" && !active.missing && active.id === d.id, "data-pick-display", d.id,
-		`<span class="i i-display"></span><span class="so-text"><span class="so-name">${esc(d.name)}${d.main ? `<span class="tag mint">Main</span>` : ""}</span></span><span class="so-dims">${d.pixel_width}×${d.pixel_height}</span>`)).join("");
+/** A card thumbnail keeps the source's shape inside a 46 by 34 box, so wide and tall screens both read at a glance. */
+function thumbBox(w, h) {
+	const ar = w > 0 && h > 0 ? w / h : 16 / 9;
+	const width = Math.min(46, 34 * ar);
+	return `width:${Math.round(width)}px;height:${Math.round(width / ar)}px`;
 }
 
+function displayCards(active) {
+	const cards = (setup.sources?.displays || []).map((d, i) => {
+		const on = active.kind === "display" && !active.missing && active.id === d.id;
+		return `<button class="src-card ${on ? "on" : ""}" data-pick-display="${esc(d.id)}" aria-pressed="${on}" title="${esc(d.name)} · ${size(d.pixel_width, d.pixel_height)}${d.main ? " · main display" : ""}">
+			<img class="thumb" data-still="display:${esc(d.id)}" alt="" style="${thumbBox(d.pixel_width, d.pixel_height)}">
+			<span class="sc-text"><span class="sc-name"><span class="num">${i + 1}</span><span class="nm">${esc(d.name)}</span></span><span class="sc-dims">${size(d.pixel_width, d.pixel_height)}</span></span></button>`;
+	});
+	if (active.kind === "display" && active.missing) {
+		cards.push(`<div class="src-card on gone" title="${esc(fallbackText(active))}">${icon("display")}<span class="sc-text"><span class="sc-name"><span class="nm">${esc(active.name)}</span></span><span class="sc-dims">Not connected</span></span></div>`);
+	}
+	return cards.join("");
+}
+
+function windowCard(active) {
+	if (active.kind !== "window") return `${icon("window")}<span class="sc-text"><span class="sc-name"><span class="nm">Window</span></span></span>`;
+	if (active.missing) return `${icon("window")}<span class="sc-text"><span class="sc-name"><span class="nm">${esc(active.name)}</span></span><span class="sc-dims">Closed</span></span>`;
+	const w = setup.sources.windows.find((x) => x.id === active.id);
+	return `<img class="thumb" data-still="window:${esc(w.id)}" alt="" style="${thumbBox(w.pixel_width, w.pixel_height)}">
+		<span class="sc-text"><span class="sc-name"><span class="nm">${esc(w.app || w.title || "Window")}</span></span><span class="sc-dims">${size(w.pixel_width, w.pixel_height)}</span></span>`;
+}
+
+function windowRows(active) {
+	return (setup.sources?.windows || []).map((w) => {
+		const on = active.kind === "window" && !active.missing && active.id === w.id;
+		return `<button class="source-opt ${on ? "on" : ""}" role="option" aria-selected="${on}" tabindex="-1" data-pick-window="${esc(w.id)}">${icon("window")}<span class="so-text"><span class="so-app">${esc(w.app || "Window")}</span><span class="so-title">${esc(w.title)}</span></span><span class="so-dims">${size(w.pixel_width, w.pixel_height)}</span>${on ? icon("check", "so-ck") : ""}</button>`;
+	}).join("");
+}
+
+function railRows(s) {
+	const mic = setup.mic?.device || "Default microphone";
+	const row = (ic, name, sub, end, title) => `<div class="rrow" title="${esc(title)}">${icon(ic)}<div class="rt"><div class="rn">${name}</div><div class="rs" title="${sub}">${sub}</div></div>${end}</div>`;
+	const sw = (k, label) => `<button class="toggle ${s[k] ? "on" : ""}" data-setting="${k}" role="switch" aria-label="${label}" aria-checked="${!!s[k]}"></button>`;
+	return row("mic", "Mic", esc(mic), `<span class="rv">Always on</span>`, `Every recording includes the microphone: ${mic}.`)
+		+ row("speaker", "System audio", s.system_audio ? esc(setup.system?.device || "Default output") : "Off", sw("system_audio", "System audio"), "What your computer plays, such as the other side of a call.")
+		+ row("transcript", "Live transcript", "On this device", sw("live", "Live transcript"), "A transcript is always made on this device after you stop. Live also shows it on screen while you record.")
+		+ (s.live ? `<div class="seg sub" role="group" aria-label="Live transcript layout">${[["side", "Side panel"], ["caption", "Caption bar"]].map(([id, label]) =>
+			`<button data-setting="overlay_layout" data-value="${id}" aria-pressed="${s.overlay_layout === id}">${label}</button>`).join("")}</div>` : "");
+}
+
+const KEY_ATTRS = ["pickWindow", "pickDisplay", "act", "mode", "setting", "value"];
 /** A selector that finds the same control after its markup is rebuilt. */
 function focusKey(el) {
-	for (const a of ["pickWindow", "pickDisplay", "sourceKind", "act", "value"]) {
-		if (el?.dataset?.[a] != null) return `[data-${a.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(el.dataset[a])}"]`;
-	}
-	return null;
+	const parts = KEY_ATTRS.filter((a) => el?.dataset?.[a] != null).map((a) => `[data-${a.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(el.dataset[a])}"]`);
+	return parts.join("") || null;
 }
 
 /** Replaces an element's markup only when it changed, so focused controls inside it survive. */
@@ -95,57 +151,56 @@ function setHTML(el, html) {
 	el.innerHTML = html;
 }
 
-/** Brings the Screen card, its picker and the summary line up to date without rebuilding the idle view. Keeps focus and the list's scroll. */
-function syncScreen() {
-	const card = main.querySelector(".in.screen");
-	if (!card) return;
-	const focused = card.contains(document.activeElement) ? document.activeElement : null;
+/** Brings the setup screen up to date in place, keeping focus and the window list's scroll. */
+function syncSetup() {
+	const root = main.querySelector(".setup");
+	if (!root) return;
+	const focused = root.contains(document.activeElement) ? document.activeElement : null;
 	const key = focusKey(focused);
 	const focusInPop = !!focused?.closest(".source-pop");
-	const list = card.querySelector(".source-list");
+	const pop = root.querySelector(".source-pop");
+	const list = pop.querySelector(".source-list");
 	const scroll = list.scrollTop;
 
 	const s = setup.settings;
-	const d = setup.display;
 	const active = resolveUiSource();
-	const kind = picker || active.kind;
-	const isWindow = active.kind === "window";
-	const resolutions = active.pw > 0 ? RESOLUTION_IDS.map((id) => scaleForResolution(active.pw, active.ph, id)) : d.resolutions;
+	const { pw, ph } = active.target;
+	const resolutions = pw > 0 ? RESOLUTION_IDS.map((id) => scaleForResolution(pw, ph, id)) : setup.display.resolutions;
 	const out = resolutions.find((r) => r.id === s.resolution) || resolutions[0];
-	const native = resolutions.find((r) => r.id === "native");
-	const unscaled = out.width > 0 && out !== native && out.width === native.width && out.height === native.height;
-	const badge = active.missing ? "will fall back" : isWindow ? "single window" : active.main ? "main display" : "display";
-	const warn = fallbackText(active);
-	setHTML(card.querySelector(".screen-info"), `
-		<div class="lab"><span class="label">Screen</span><span class="tag ${active.missing ? "amber" : "mint"}">${badge}</span></div>
-		${active.missing
-			? `<div class="src-warn" role="status" title="${esc(warn)}">${esc(warn)}</div>`
-			: `<div class="row">
-				${isWindow
-					? `<div class="thumb win-thumb"><div class="wt-bar"><i></i><i></i><i></i></div><div class="wt-body"></div></div>`
-					: `<div class="thumb clouds"><div class="w1"></div><div class="w2"></div></div>`}
-				<div class="about"><div class="name" title="${esc(active.name)}">${esc(active.name)}</div><div class="dims">${out.width}×${out.height} · ${d.fps} fps</div><div class="hint">${unscaled ? `Same as Native on this ${isWindow ? "window" : "display"}` : RESOLUTION[out.id].hint}</div></div>
-			</div>`}`);
-	for (const tab of card.querySelectorAll("[data-source-kind]")) tab.setAttribute("aria-selected", String(tab.dataset.sourceKind === kind));
+	const windows = setup.sources?.windows || [];
 
-	const items = kind === "window" ? setup.sources?.windows || [] : setup.sources?.displays || [];
-	const label = kind !== active.kind ? (kind === "window" ? "Choose a window…" : "Choose a display…") : active.name;
-	const pick = card.querySelector(".source-pick");
-	pick.title = label;
-	pick.setAttribute("aria-expanded", String(!!picker));
-	pick.querySelector(".src-icon").className = `i i-${kind} src-icon`;
-	pick.querySelector(".grow").textContent = label;
-	pick.querySelector(".source-count").textContent = items.length;
+	root.classList.toggle("expanded", open === "preview");
+	const title = root.querySelector("#src-title");
+	setHTML(title, esc(active.name));
+	title.title = active.name;
+	setHTML(root.querySelector("#src-dims"), active.missing
+		? `<span class="tag amber">${active.kind === "window" ? "Closed" : "Not connected"}</span>`
+		: `${size(pw, ph)}${aspect(pw, ph) ? ` · ${aspect(pw, ph)}` : ""}`);
+	const warn = root.querySelector("#src-warn");
+	setHTML(warn, active.missing ? `${icon("warn")}<span>${esc(fallbackText(active))}</span>` : "");
+	warn.hidden = !active.missing;
+	const expand = root.querySelector('[data-act="expand-preview"]');
+	expand.setAttribute("aria-pressed", String(open === "preview"));
+	expand.setAttribute("aria-label", open === "preview" ? "Shrink the preview" : "Enlarge the preview");
+	expand.title = expand.getAttribute("aria-label");
+	setHTML(expand, icon(open === "preview" ? "shrink" : "expand"));
 
-	const pop = card.querySelector(".source-pop");
-	pop.hidden = !picker;
-	pop.querySelector(".source-pop-hd .label").textContent = `${kind === "window" ? "Windows" : "Displays"} (${items.length})`;
-	list.setAttribute("aria-label", kind === "window" ? "Open windows" : "Connected displays");
-	setHTML(list, sourceRows(kind, active));
-	list.hidden = !items.length;
+	setHTML(root.querySelector("#disp-cards"), displayCards(active));
+	const winCard = root.querySelector("#win-card");
+	setHTML(winCard, windowCard(active));
+	winCard.classList.toggle("on", active.kind === "window");
+	winCard.classList.toggle("gone", active.kind === "window" && active.missing);
+	winCard.setAttribute("aria-pressed", String(active.kind === "window"));
+	winCard.setAttribute("aria-expanded", String(open === "windows"));
+	winCard.title = active.kind === "window" ? active.name : "Record one window";
+
+	pop.hidden = open !== "windows";
+	setHTML(pop.querySelector(".pop-title"), `Choose a window <span class="faint">${windows.length} open</span>`);
+	setHTML(list, windowRows(active));
+	list.hidden = !windows.length;
 	const empty = pop.querySelector(".source-empty");
-	empty.hidden = !!items.length;
-	empty.textContent = kind === "window" ? "No open application windows found. Open one, then click Refresh." : "No displays detected.";
+	empty.hidden = !!windows.length;
+	empty.textContent = "No open application windows found. Open one, then click Refresh.";
 	const notes = setup.sources?.notes || [];
 	setHTML(pop.querySelector(".source-notes"), notes.map((n) => `<p>${esc(n)}</p>`).join(""));
 	pop.querySelector(".source-notes").hidden = !notes.length;
@@ -154,15 +209,127 @@ function syncScreen() {
 	for (const r of rows) r.setAttribute("tabindex", r === stop ? "0" : "-1");
 	list.scrollTop = scroll;
 
-	setHTML(card.querySelector(".res-seg"), resolutions.map((r) =>
-		`<button data-setting="resolution" data-value="${r.id}" aria-pressed="${r.id === s.resolution}" title="${r.width}×${r.height}">${RESOLUTION[r.id].label}</button>`).join(""));
-	const note = main.querySelector(".note-src");
-	if (note) note.textContent = `3 s countdown · ${active.records} + mic${s.system_audio ? " + system" : ""}`;
+	setHTML(root.querySelector("#modes"), Object.entries(MODES).map(([id, m]) =>
+		`<button data-mode="${id}" aria-pressed="${s.mode === id}">${icon(m.icon)}${m.label}</button>`).join(""));
+	setHTML(root.querySelector("#mode-about"), MODES[s.mode]?.about || "");
+	setHTML(root.querySelector("#rows"), railRows(s));
+	setHTML(root.querySelector("#res-seg"), resolutions.map((r) =>
+		`<button data-setting="resolution" data-value="${r.id}" aria-pressed="${r.id === s.resolution}" title="${size(r.width, r.height)}">${RESOLUTION[r.id]}</button>`).join(""));
+	const parts = (...xs) => xs.map((x) => `<span>${esc(x)}</span>`).join(" · ");
+	setHTML(root.querySelector("#summary"), `<div>${parts(active.target.name, size(out.width, out.height), `${setup.display.fps} fps`)}</div>`
+		+ `<div>${parts(s.system_audio ? "Mic + system audio" : "Mic", s.live ? "live transcript" : "transcript after stop")}</div>`);
 
 	if (focused && !focused.isConnected) {
-		const again = key && card.querySelector(key);
+		const again = key && root.querySelector(key);
 		if (again && !again.closest("[hidden]")) again.focus();
-		else if (picker && focusInPop) focusFirstRow(pop);
+		else if (open === "windows" && focusInPop) focusFirstRow(pop);
+	}
+	fitCards();
+	paintPreview();
+}
+
+/** Source cards drop their thumbnails when that keeps them on one row; the preview above already shows the chosen one. */
+function fitCards() {
+	const row = main.querySelector(".sources");
+	if (!row) return;
+	const items = [...row.querySelectorAll(":scope > .disp-cards > *, :scope > .win-slot, :scope > .region")];
+	const wraps = () => items.some((el) => el.getBoundingClientRect().top !== items[0].getBoundingClientRect().top);
+	row.classList.remove("tight");
+	if (!wraps()) return;
+	row.classList.add("tight");
+	if (wraps()) row.classList.remove("tight");
+}
+window.addEventListener("resize", fitCards);
+
+// Live preview. Each source has one still at a time and one request in flight. The source that would record
+// refreshes about once a second, the other display cards every 15 s, and nothing is asked for outside the
+// visible setup screen. The backend refuses too, so a hidden or recording panel grabs nothing.
+const PREVIEW_EVERY = { live: 1000, card: 15000 };
+/** Stills by source key ("display:HDMI-1"): `{ image, width, height, taken_ms, busy, at }`. */
+const stills = new Map();
+/** The backend's last word when it could not give a still: `{ kind: "unsupported" | "failed", message }`. */
+let previewNote = null;
+
+function liveEdge(target) {
+	const box = main.querySelector("#shot")?.getBoundingClientRect();
+	if (!box?.width || !target.pw) return 960;
+	const fit = Math.min(box.width / target.pw, box.height / target.ph);
+	const edge = Math.max(target.pw, target.ph) * fit * (window.devicePixelRatio || 1);
+	return Math.min(1600, Math.max(320, Math.ceil(edge / 160) * 160));
+}
+
+function previewJobs() {
+	if (!setup || state?.phase !== "idle" || document.visibilityState !== "visible" || previewNote?.kind === "unsupported" || !main.querySelector(".setup")) return [];
+	const live = resolveUiSource().target;
+	if (!live.pw) return [];
+	const jobs = [{ key: stillKey(live), area: live.area, max: liveEdge(live), every: PREVIEW_EVERY.live }];
+	if (main.querySelector(".sources.tight")) return jobs;
+	for (const d of setup.sources?.displays || []) {
+		const t = asTarget("display", d);
+		if (stillKey(t) !== jobs[0].key) jobs.push({ key: stillKey(t), area: t.area, max: 240, every: PREVIEW_EVERY.card });
+	}
+	return jobs;
+}
+
+function fetchStill(job) {
+	const s = stills.get(job.key) || {};
+	stills.set(job.key, s);
+	if (s.busy || performance.now() - (s.at ?? -Infinity) < job.every) return;
+	s.busy = true;
+	s.at = performance.now();
+	invoke("preview_source", { area: job.area, maxEdge: job.max })
+		.then((still) => {
+			Object.assign(s, still);
+			if (previewNote?.kind === "failed") previewNote = null;
+		})
+		.catch((err) => {
+			if (err?.kind === "unsupported" || err?.kind === "failed") previewNote = err;
+			if (err?.kind === "failed") s.at = performance.now() + 4000;
+		})
+		.finally(() => {
+			s.busy = false;
+			paintPreview();
+		});
+}
+
+setInterval(() => { for (const job of previewJobs()) fetchStill(job); }, 250);
+document.addEventListener("visibilitychange", () => { for (const job of previewJobs()) fetchStill(job); });
+
+/** Puts the newest stills into the preview and the cards, and says what the preview is showing. */
+function paintPreview() {
+	const root = main.querySelector(".setup");
+	if (!root) return;
+	const target = resolveUiSource().target;
+	const live = stills.get(stillKey(target));
+	const img = root.querySelector("#live-img");
+	const ph = root.querySelector("#shot-ph");
+	root.querySelector("#shot").style.setProperty("--ar", target.pw && target.ph ? target.pw / target.ph : 1.6);
+	if (live?.width) img.style.setProperty("--ar", live.width / live.height);
+	const unsupported = previewNote?.kind === "unsupported";
+	const failed = previewNote?.kind === "failed";
+	if (live?.image && !unsupported) {
+		if (img.getAttribute("src") !== live.image) img.src = live.image;
+		img.hidden = false;
+		ph.hidden = true;
+	} else {
+		img.hidden = true;
+		ph.hidden = false;
+		setHTML(ph, unsupported || failed
+			? `${icon(target.kind === "window" ? "window" : "display")}<b>${esc(target.name)}</b><span>${esc(previewNote.message)}</span>${failed ? "<span>Trying again in a few seconds.</span>" : ""}`
+			: `<span>Starting the preview…</span>`);
+	}
+	const badge = root.querySelector("#live-badge");
+	badge.className = `live-badge ${unsupported ? "off" : failed ? "bad" : live?.image ? "" : "wait"}`;
+	setHTML(badge, `<i></i>${unsupported ? "No live preview" : failed ? "Preview failed" : "Live preview"}`);
+	badge.title = previewNote?.message || (live?.taken_ms ? `Updated ${new Date(live.taken_ms).toLocaleTimeString()}` : "");
+	for (const t of root.querySelectorAll("img[data-still]")) {
+		const s = stills.get(t.dataset.still);
+		if (s?.image && !unsupported && t.getAttribute("src") !== s.image) t.src = s.image;
+	}
+	// With no stills to show, cards lose their empty thumbnails, which can change whether they fit one row.
+	if (root.classList.contains("nostills") !== unsupported) {
+		root.classList.toggle("nostills", unsupported);
+		fitCards();
 	}
 }
 
@@ -178,25 +345,34 @@ function focusFirstRow(pop) {
 	else pop.querySelector("[data-act]").focus();
 }
 
-function openPicker(kind) {
-	picker = kind;
-	syncScreen();
-	const pop = main.querySelector(".source-pop");
-	focusFirstRow(pop);
-	pop.scrollIntoView({ block: "nearest" });
-	refreshSources({ silent: true });
+function openPanel(next) {
+	open = next;
+	drawer.hidden = open !== "library";
+	document.querySelector('[data-act="toggle-library"]').setAttribute("aria-expanded", String(open === "library"));
+	syncSetup();
+	if (open === "windows") {
+		focusFirstRow(main.querySelector(".source-pop"));
+		refreshSources({ silent: true });
+	} else if (open === "library") {
+		(drawer.querySelector(".rec-item.on") || drawer.querySelector(".rec-item") || drawer.querySelector('[data-act="import"]')).focus();
+	}
 }
 
-function closePicker({ returnFocus = false } = {}) {
-	picker = null;
-	syncScreen();
-	if (returnFocus) main.querySelector(".source-pick")?.focus();
+function closeOpen({ returnFocus = false } = {}) {
+	const was = open;
+	if (!was) return;
+	open = null;
+	drawer.hidden = true;
+	document.querySelector('[data-act="toggle-library"]').setAttribute("aria-expanded", "false");
+	syncSetup();
+	if (returnFocus) document.querySelector(OPENER[was])?.focus();
 }
 
 function saveSource(source) {
 	setup.settings = { ...setup.settings, source };
 	setup.source_fallback = null;
-	closePicker({ returnFocus: true });
+	if (open === "windows") closeOpen({ returnFocus: true });
+	else syncSetup();
 	return call("set_settings", { settings: setup.settings });
 }
 
@@ -250,24 +426,31 @@ async function refreshLibrary() {
 
 function thumbArt(item) {
 	if (item.thumb) return `<div class="th"><img src="${esc(fileUrl(item.thumb))}" alt=""></div>`;
-	if (item.mode !== "walkthrough") return `<div class="th meet"><i style="left:4px;background:var(--spk-a)"></i><i style="left:17px;background:var(--spk-b)"></i><i style="left:30px;background:var(--mint)"></i><i style="left:4px;top:16px;width:38px;height:9px;background:#3A3E44"></i></div>`;
-	return `<div class="th clouds"><div style="position:absolute;left:8px;top:6px;width:30px;height:18px;background:#fff;border:1px solid var(--ink)"></div></div>`;
+	if (item.mode !== "walkthrough") return `<div class="th meet"><i style="left:5px;background:var(--spk-a)"></i><i style="left:20px;background:var(--spk-b)"></i><i style="left:35px;background:var(--mint-ink)"></i></div>`;
+	return `<div class="th clouds"></div>`;
 }
 
 function renderLibrary() {
-	document.getElementById("lib-count").textContent = library.length;
+	const n = library.length;
+	const count = document.getElementById("lib-count");
+	count.textContent = n;
+	count.hidden = !n;
+	document.getElementById("lib-total").textContent = `${n} recording${n === 1 ? "" : "s"}`;
 	const active = state?.phase === "review" ? state.review_path : null;
-	document.getElementById("library").innerHTML = library.length ? library.map((it) => `
+	const dir = setup?.library_dir?.replace(/^\/home\/[^/]+/, "~") || "the library folder";
+	document.getElementById("library").innerHTML = n ? library.map((it) => `
 		<button class="rec-item ${it.path === active ? "on" : ""}" data-path="${esc(it.path)}">
 			${thumbArt(it)}
-			<div><div class="tt">${esc(it.title)}</div><div class="mt"><span class="i i-${MODE_ICON[it.mode] || "pen"}"></span>${MODE_WORD[it.mode] || esc(it.mode)} · ${fmtTime(it.duration_ms)}</div></div>
-		</button>`).join("") : `<div class="empty">No recordings yet.<br>They land in the folder below.</div>`;
+			<div class="rec-text"><div class="tt">${esc(it.title)}</div><div class="mt">${icon(MODE_ICON[it.mode] || "pen")}${MODE_WORD[it.mode] || esc(it.mode)} · ${fmtTime(it.duration_ms)}</div></div>
+		</button>`).join("") : `<div class="empty">No recordings yet. They land in ${esc(dir)}.</div>`;
 }
 
 function renderChrome() {
 	if (!setup) return;
 	const t = setup.transcriber;
-	document.getElementById("engine").innerHTML = `<span class="${state.transcriber_ready ? "ok" : "wait"}">■</span><span style="color:#B9BDC3">transcriber ${state.transcriber_ready ? "ready" : "loading"}</span><span class="sep">·</span><span style="color:#8D9299">${esc(t.model)} · ${esc(t.backend)}</span>`;
+	const engine = document.getElementById("engine");
+	engine.innerHTML = `${icon("shield")}<span>On device</span>${state.transcriber_ready ? "" : `<span class="wait">· loading transcriber</span>`}`;
+	engine.title = `Recording and transcription stay on this device. Transcriber ${state.transcriber_ready ? "ready" : "loading"}: ${t.model} · ${t.backend}`;
 	document.getElementById("lib-dir").textContent = setup.library_dir.replace(/^\/home\/[^/]+/, "~");
 	document.getElementById("lib-dir").title = setup.library_dir;
 	document.getElementById("lib-free").textContent = `${Math.round(setup.free_gb)} GB free`;
@@ -275,16 +458,6 @@ function renderChrome() {
 
 const kbds = (keys) => keys.map((k) => `<span class="kbd">${esc(k)}</span>`).join("");
 const shortcut = (action) => setup?.shortcuts.find((s) => s.action === action)?.keys || [];
-
-function shortcutBar() {
-	const list = setup?.shortcuts || [];
-	const chord = list[0]?.keys.slice(0, -1) || [];
-	const shared = list.every((s) => s.keys.slice(0, -1).join("+") === chord.join("+"));
-	const pairs = list.map((s) => `<span class="pair">${kbds(shared ? s.keys.slice(-1) : s.keys)}${esc(s.label)}</span>`).join("");
-	return `<div class="shortcuts"><span class="label" style="color:var(--ink-3)">Shortcuts</span>
-		${shared && chord.length ? `<span class="chord">${kbds(chord)}<span class="plus">+</span></span>` : ""}${pairs}
-		<span class="grow" style="flex:1"></span></div>`;
-}
 
 /** macOS first run: what is missing before a recording can start, and where to turn it on. */
 function missingAccess() {
@@ -308,104 +481,51 @@ function renderAccess(missing) {
 	</div>`;
 }
 
-function renderIdle() {
+function renderSetup() {
 	const missing = missingAccess();
 	if (missing.length) return renderAccess(missing);
-	const s = setup.settings;
-	const meeting = s.mode === "meeting";
-	main.innerHTML = `<div class="idle">
-		<div class="head">
-			<span class="pill"><span class="i i-check" style="color:var(--mint-ink)"></span>on-device <span class="dot"></span> nothing leaves this machine</span>
-			<h1 class="pixel">Ready to record</h1>
-			<p>Talk through the screen, draw on it, hand the bundle to your agent.</p>
-		</div>
-		<div class="modes">
-			<button class="mode ${meeting ? "" : "on"}" data-mode="walkthrough"><div class="r"></div><div class="t"><span class="i i-pen"></span>Walkthrough</div><div class="d">Screen, your voice, drawing.</div><div class="f"><span class="tag">mic</span><span class="tag">draw</span><span class="tag">transcript after stop</span></div></button>
-			<button class="mode ${meeting ? "on" : ""}" data-mode="meeting"><div class="r"></div><div class="t"><span class="i i-captions"></span>Meeting</div><div class="d">Screen, call audio, live transcript.</div><div class="f"><span class="tag">mic + system</span><span class="tag">live overlay</span><span class="tag">speakers</span></div></button>
-		</div>
-		<div class="diagram">
-			<svg class="lines" width="952" height="520" fill="none" stroke="rgba(14,16,18,.26)" stroke-width="1">
-				<path d="M292 98 C 340 98, 360 166, 418 166"/><path d="M292 248 C 340 248, 360 176, 418 176"/>
-				<path d="M292 326 C 340 326, 360 186, 418 186"/><path d="M292 422 C 340 422, 360 196, 418 196"/>
-				<path d="M534 166 C 590 166, 610 62, 660 62"/><path d="M534 176 C 590 176, 610 156, 660 156"/><path d="M534 186 C 590 186, 610 250, 660 250"/>
-			</svg>
-			<div class="in card screen" style="top:0">
-				<div class="screen-info"></div>
-				<div class="seg" role="tablist" aria-label="Capture source">
-					<button role="tab" data-source-kind="display"><span class="i i-display"></span>Display</button>
-					<button role="tab" data-source-kind="window"><span class="i i-window"></span>Window</button>
-					<span class="seg-off" aria-disabled="true" title="Region capture is not in this build"><span class="i i-region"></span>Region<span class="off-tag">n/a</span></span>
-				</div>
-				<div class="source-bar">
-					<button class="field source-pick" data-act="toggle-source-picker" aria-haspopup="listbox">
-						<span class="src-icon"></span>
-						<span class="grow"></span>
-						<span class="source-count"></span>
-						<span class="i i-chevron chev"></span>
-					</button>
-					<button class="source-refresh" data-act="refresh-sources" title="Refresh displays and windows" aria-label="Refresh sources">↻</button>
+	main.innerHTML = `<div class="setup">
+		<section class="stage" aria-label="What will be recorded">
+			<div class="stage-hd"><h1 class="serif src-title" id="src-title"></h1><span class="src-dims" id="src-dims"></span></div>
+			<div class="src-warn" id="src-warn" role="status" hidden></div>
+			<div class="preview dotgrid">
+				<span class="live-badge" id="live-badge"></span>
+				<button class="iconbtn expand" data-act="expand-preview" aria-pressed="false"></button>
+				<div class="shot" id="shot"><img id="live-img" alt="Live preview of what will be recorded" hidden><div class="shot-ph" id="shot-ph"></div></div>
+			</div>
+			<div class="sources" role="group" aria-label="What to record">
+				<div class="disp-cards" id="disp-cards"></div>
+				<div class="win-slot">
+					<button class="src-card win-card" id="win-card" data-act="toggle-windows" aria-haspopup="listbox" aria-expanded="false"></button>
 					<div class="card source-pop" hidden>
-						<div class="source-pop-hd"><span class="label"></span><button class="btn ghost sm" data-act="refresh-sources">Refresh</button></div>
-						<div class="source-list" role="listbox"></div>
+						<div class="source-pop-hd"><span class="pop-title"></span><button class="btn ghost sm" data-act="refresh-sources">${icon("refresh")}Refresh</button></div>
+						<div class="source-list" role="listbox" aria-label="Open windows"></div>
 						<div class="source-empty"></div>
 						<div class="source-notes"></div>
 					</div>
 				</div>
-				<div class="seg res-seg" aria-label="Recording size"></div>
+				<button class="src-card region" aria-disabled="true" title="Recording a region of the screen is not in this build.">${icon("region")}<span class="sc-text"><span class="sc-name"><span class="nm">Region</span></span><span class="sc-dims">Not yet</span></span></button>
 			</div>
-			<div class="in card" style="top:208px">
-				<div class="lab"><span class="label">Microphone</span><div class="meter" id="mic-meter">${meter(state.levels?.mic || 0, 10, { peak: true })}</div></div>
-				<div class="field"><span class="i i-mic"></span><span class="grow">${esc(setup.mic.device)}</span></div>
-			</div>
-			<div class="in card" style="top:296px">
-				<div class="row" style="justify-content:space-between">
-					<div style="min-width:0"><div class="label" style="margin-bottom:4px">System audio</div><div class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.system_audio ? esc(setup.system.device) : "Off. Meeting mode turns it on."}</div></div>
-					<button class="toggle ${s.system_audio ? "on" : ""}" data-setting="system_audio" role="switch" aria-label="System audio" aria-checked="${s.system_audio}"></button>
-				</div>
-			</div>
-			<div class="in card" style="top:366px">
-				<div class="lab"><span class="label">Transcript</span><span class="tag">English · auto</span></div>
-				<div class="row" style="justify-content:space-between">
-					<div style="display:flex;gap:8px;align-items:center"><span class="i i-transcript"></span><span style="font-weight:550">On-device, ${s.live ? "live" : "after stop"}</span></div>
-					<span class="small" style="display:flex;align-items:center;gap:6px">Live <button class="toggle ${s.live ? "on" : ""}" data-setting="live" role="switch" aria-label="Live transcript" aria-checked="${s.live}"></button></span>
-				</div>
-				<div class="small mono" style="font-size:10.5px;margin-top:6px">${esc(setup.transcriber.model)} · word times</div>
-				${s.live ? `<div class="seg" aria-label="Transcript layout">${[["side", "Side panel"], ["caption", "Caption bar"]].map(([id, label]) =>
-					`<button data-setting="overlay_layout" data-value="${id}" aria-pressed="${s.overlay_layout === id}">${label}</button>`).join("")}</div>` : ""}
-			</div>
-			<div class="center">
-				<div class="glow"></div>
-				<img class="mark" src="assets/logo.svg" alt="">
-				<div class="word">showtell</div>
-				<button class="btn rec" data-act="start"><span class="i i-rec"></span>Start recording</button>
-				<div class="keys">${kbds(shortcut("toggle"))}</div>
-				<div class="note"><span class="note-src"></span><br>draw any time with <span style="color:var(--ink-3)">${esc(shortcut("draw").join(" "))}</span></div>
-			</div>
-			<div class="col-out">
-				<div class="label mint">The bundle your agent reads</div>
-				<div class="grid">
-					<div class="out card"><div class="n"><span class="i i-transcript"></span>transcript.json</div><div class="s">Words with ms times, speaker per line</div></div>
-					<div class="out card"><div class="n"><span class="i i-box"></span>annotations</div><div class="s">Ink, box, arrow, spotlight, marks</div></div>
-					<div class="out card"><div class="n"><span class="i i-display"></span>frames/</div><div class="s">Up to 20 key frames with your marks</div></div>
-					<div class="out card"><div class="n"><span class="i i-agent"></span>README.md</div><div class="s">What to open first, then a timeline</div></div>
-					<div class="out card"><div class="n"><span class="i i-play"></span>video.mp4</div><div class="s">H.264 with mic${s.system_audio ? " and system audio" : " audio"}</div></div>
-					<div class="out card new"><div class="n"><span class="i i-captions"></span>captions.vtt</div><div class="s">Subtitles for any player</div></div>
-				</div>
-				<div class="label" style="margin-top:16px">Copy for</div>
-				<div class="agents"><span class="tag ink"><span class="i i-agent"></span>Claude Code</span><span class="tag ink"><span class="i i-agent"></span>Codex</span><span class="tag ink"><span class="i i-agent"></span>Cursor</span><span class="tag">any agent</span></div>
-			</div>
-		</div>
-		${shortcutBar()}
+		</section>
+		<section class="rail" aria-label="Recording settings">
+			<h2 class="serif">Recording mode</h2>
+			<div class="seg modes" id="modes" role="group" aria-label="Recording mode"></div>
+			<p class="mode-about" id="mode-about"></p>
+			<div class="rows" id="rows"></div>
+			<div class="opt" id="res-opt"><div class="label">Resolution</div><div class="seg dark" id="res-seg" role="group" aria-label="Resolution"></div></div>
+			<button class="btn rec start" data-act="start"><span class="start-main"><span class="dot"></span>Start recording</span><span class="keys" title="Starts and stops recording from any app">${kbds(shortcut("toggle"))}</span></button>
+			<div class="summary" id="summary"></div>
+		</section>
 	</div>`;
-	syncScreen();
+	syncSetup();
 }
 
 function renderRecording() {
 	const paused = state.phase === "paused";
-	const label = { countdown: "Starting…", recording: "Recording…", drawing: "Drawing…", paused: "Paused" }[state.phase];
+	const label = { countdown: "Starting", recording: "Recording", drawing: "Drawing", paused: "Paused" }[state.phase];
 	main.innerHTML = `<div class="centred">
 		<span class="pill"><span class="i i-rec" style="color:${paused ? "var(--ink-amber)" : "var(--rec)"}"></span>${state.mode === "meeting" ? "meeting" : "walkthrough"} <span class="dot"></span> ${state.system_audio ? "mic + system audio" : "microphone"}</span>
-		<h1 class="pixel">${label}</h1>
+		<h1 class="serif">${label}</h1>
 		<div class="recline"><span class="i i-rec recdot x2" style="color:var(--rec);${paused ? "visibility:hidden" : ""}"></span><span class="bigtime ${paused ? "paused" : ""}" id="bigtime">${state.phase === "countdown" ? state.countdown : fmtTime(state.elapsed_ms)}</span></div>
 		<div style="display:flex;gap:8px">
 			${state.phase === "countdown" ? `<button class="btn ghost" data-act="stop">Cancel</button>` : `<button class="btn ghost" data-act="pause"><span class="i i-${paused ? "play" : "pause"}"></span>${paused ? "Resume" : "Pause"}</button>
@@ -417,7 +537,7 @@ function renderRecording() {
 
 function renderProcessing() {
 	const p = state.processing;
-	if (!p) { main.innerHTML = `<div class="centred"><h1 class="pixel">Processing…</h1></div>`; return; }
+	if (!p) { main.innerHTML = `<div class="centred"><h1 class="serif">Processing</h1></div>`; return; }
 	const pct = Math.round((p.progress || 0) * 100);
 	const segs = 24, lit = Math.round((p.progress || 0) * segs);
 	const bar = Array.from({ length: segs }, (_, i) => `<i class="${i < lit - 1 ? "on" : i === lit - 1 ? "edge" : ""}"></i>`).join("");
@@ -426,7 +546,7 @@ function renderProcessing() {
 		${s.status === "running" ? `<div class="bar">${bar}</div>` : ""}`).join("");
 	const eta = p.eta_s == null ? "estimating…" : p.eta_s < 60 ? `about ${Math.max(1, Math.round(p.eta_s))} s left` : `about ${Math.round(p.eta_s / 60)} min left`;
 	main.innerHTML = `<div class="centred">
-		<h1 class="pixel">Making the bundle</h1>
+		<h1 class="serif">Making the bundle</h1>
 		<div class="card proc">
 			<div class="hd"><span class="tt">${esc(p.title)}</span><span class="tag">${p.duration_ms ? fmtTime(p.duration_ms) : "Measuring…"}</span></div>
 			${steps}
@@ -436,7 +556,7 @@ function renderProcessing() {
 	</div>`;
 }
 
-const WARN = `<svg width="24" height="24" viewBox="0 0 12 12" shape-rendering="crispEdges" style="flex:none;margin-top:1px"><rect x="5" y="0" width="2" height="1" fill="#0E1012"/><rect x="4" y="1" width="4" height="2" fill="#0E1012"/><rect x="3" y="3" width="6" height="2" fill="#0E1012"/><rect x="2" y="5" width="8" height="2" fill="#0E1012"/><rect x="1" y="7" width="10" height="2" fill="#0E1012"/><rect x="0" y="9" width="12" height="2" fill="#0E1012"/><rect x="5" y="2" width="2" height="1" fill="#FF514D"/><rect x="4" y="3" width="4" height="2" fill="#FF514D"/><rect x="3" y="5" width="6" height="2" fill="#FF514D"/><rect x="2" y="7" width="8" height="2" fill="#FF514D"/><rect x="1" y="9" width="10" height="1" fill="#FF514D"/><rect x="5" y="4" width="2" height="3" fill="#FFFFFF"/><rect x="5" y="8" width="2" height="1" fill="#FFFFFF"/></svg>`;
+const WARN = `<span class="warn-ic">${icon("warn")}</span>`;
 
 function renderError() {
 	const e = state.error || { step: "unknown step", message: "Something went wrong." };
@@ -452,18 +572,15 @@ function renderError() {
 
 function render() {
 	const key = state.phase === "review" ? `review:${state.review_path}` : RECORDING.has(state.phase) ? `rec:${state.phase}` : state.phase;
-	document.getElementById("caption").textContent = { review: "review", processing: "processing", error: "error" }[state.phase] || (RECORDING.has(state.phase) ? "recording" : "control panel");
 	if (state.phase === "processing") { shown = key; renderProcessing(); }
 	else if (key !== shown) {
 		shown = key;
-		picker = null;
-		if (state.phase === "idle") renderIdle();
+		closeOpen();
+		if (state.phase === "idle") renderSetup();
 		else if (RECORDING.has(state.phase)) renderRecording();
 		else if (state.phase === "review") renderReview(main, state.review_path, { call, toast, openDialog, refreshLibrary });
 		else if (state.phase === "error") renderError();
 	}
-	const mm = document.getElementById("mic-meter");
-	if (mm) mm.innerHTML = meter(state.levels?.mic || 0, 10, { peak: true });
 	if (state.phase === "countdown") document.getElementById("bigtime").textContent = state.countdown;
 }
 
@@ -484,14 +601,14 @@ setInterval(() => {
 	if (el && clock.running) el.textContent = fmtTime(clock.base + performance.now() - clock.at);
 }, 250);
 
-/** Rediscovers displays and windows while the idle panel shows, and updates the Screen card in place. */
+/** Rediscovers displays and windows while the setup screen shows, and updates it in place. */
 async function refreshSources({ silent = false } = {}) {
 	if (!setup || state?.phase !== "idle") return;
 	const found = await (silent ? invoke("list_sources").catch(() => null) : call("list_sources"));
 	if (!found || state?.phase !== "idle") return;
 	setup.sources = found;
 	setup.source_fallback = null;
-	syncScreen();
+	syncSetup();
 	if (!silent) {
 		const d = found.displays?.length || 0;
 		const w = found.windows?.length || 0;
@@ -502,18 +619,16 @@ async function refreshSources({ silent = false } = {}) {
 window.addEventListener("focus", () => refreshSources({ silent: true }));
 
 document.addEventListener("keydown", (e) => {
-	if (!picker) {
-		if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest?.(".source-pick")) {
-			e.preventDefault();
-			openPicker(resolveUiSource().kind);
-		}
-		return;
-	}
-	if (e.key === "Escape" && !modal.classList.contains("open")) {
+	if (modal.classList.contains("open")) return;
+	if (e.key === "Escape" && open) {
 		e.preventDefault();
-		return closePicker({ returnFocus: true });
+		return closeOpen({ returnFocus: true });
 	}
-	const list = e.target.closest?.(".source-list");
+	if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest?.("#win-card")) {
+		e.preventDefault();
+		return openPanel("windows");
+	}
+	const list = open === "windows" && e.target.closest?.(".source-list");
 	if (!list) return;
 	const rows = [...list.children];
 	const i = rows.indexOf(e.target.closest('[role="option"]'));
@@ -523,27 +638,31 @@ document.addEventListener("keydown", (e) => {
 	focusRow(next);
 });
 
-/** Tabbing out of the picker closes it, so the open list never strands focus. */
+/** Moving focus out of the window list or the library closes it, so nothing open strands focus. */
 document.addEventListener("focusout", (e) => {
 	const to = e.relatedTarget;
-	if (picker && to && e.target.closest?.(".source-bar") && !to.closest(".source-bar") && !to.closest("[data-source-kind]")) closePicker();
+	if (!to) return;
+	if (open === "windows" && e.target.closest?.(".win-slot") && !to.closest(".win-slot")) closeOpen();
+	if (open === "library" && e.target.closest?.("#library-drawer") && !to.closest("#library-drawer") && !to.closest(OPENER.library)) closeOpen();
 });
 
 document.addEventListener("click", async (e) => {
 	const t = e.target;
-	if (picker && !t.closest(".source-bar") && !t.closest("[data-source-kind]")) closePicker();
+	if (open === "windows" && !t.closest(".win-slot")) closeOpen();
+	if (open === "library" && !t.closest("#library-drawer") && !t.closest(OPENER.library) && !t.closest("#modal")) closeOpen();
 	const lib = t.closest(".rec-item");
-	if (lib) return call("open_bundle", { path: lib.dataset.path });
+	if (lib) {
+		closeOpen();
+		return call("open_bundle", { path: lib.dataset.path });
+	}
 	const mode = t.closest("[data-mode]");
 	if (mode && setup) {
 		const m = mode.dataset.mode;
 		if (m === setup.settings.mode) return;
 		setup.settings = { ...setup.settings, mode: m, system_audio: m === "meeting", live: m === "meeting" };
-		renderIdle();
+		syncSetup();
 		return call("set_settings", { settings: setup.settings });
 	}
-	const srcKind = t.closest("[data-source-kind]");
-	if (srcKind && setup) return openPicker(srcKind.dataset.sourceKind);
 	const pickDisp = t.closest("[data-pick-display]");
 	if (pickDisp && setup) {
 		const d = (setup.sources?.displays || []).find((x) => x.id === pickDisp.dataset.pickDisplay);
@@ -560,7 +679,7 @@ document.addEventListener("click", async (e) => {
 	if (pick && setup) {
 		const k = pick.dataset.setting;
 		setup.settings = { ...setup.settings, [k]: pick.dataset.value ?? !setup.settings[k] };
-		renderIdle();
+		syncSetup();
 		return call("set_settings", { settings: setup.settings });
 	}
 	const win = t.closest("[data-win]");
@@ -576,7 +695,10 @@ document.addEventListener("click", async (e) => {
 	if (privacy) return call("open_privacy", { pane: privacy.dataset.privacy });
 	const act = t.closest("[data-act]")?.dataset.act;
 	if (!act || t.closest("#modal")) return;
-	if (act === "toggle-source-picker") return picker ? closePicker({ returnFocus: true }) : openPicker(resolveUiSource().kind);
+	if (act === "toggle-windows") return open === "windows" ? closeOpen({ returnFocus: true }) : openPanel("windows");
+	if (act === "toggle-library") return open === "library" ? closeOpen({ returnFocus: true }) : openPanel("library");
+	if (act === "close-library") return closeOpen({ returnFocus: true });
+	if (act === "expand-preview") return open === "preview" ? closeOpen({ returnFocus: true }) : openPanel("preview");
 	if (act === "refresh-sources") return refreshSources();
 	if (act === "request-access" || act === "check-access") {
 		if (act === "request-access") await call("request_permissions");
@@ -594,6 +716,11 @@ document.addEventListener("click", async (e) => {
 		call("go_idle");
 	}
 });
+
+for (const [sel, name] of [[".lib-ic", "library"], [".imp-ic", "import"], [".dir-ic", "folder"], ['[data-act="close-library"]', "close"],
+	['[data-win="minimize"]', "minimize"], ['[data-win="maximize"]', "maximize"], ['[data-win="close"]', "close"]]) {
+	document.querySelector(sel).innerHTML = icon(name);
+}
 
 listen("state", apply);
 listen("toast", toast);
