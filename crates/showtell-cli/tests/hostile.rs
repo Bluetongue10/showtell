@@ -254,3 +254,15 @@ fn a_playlist_in_place_of_a_picture_or_a_video_opens_nothing_else() {
         assert_eq!(lib.run(&["list"]).out.lines().count(), 2, "nothing was imported");
     }
 }
+
+#[test]
+fn a_tiny_file_that_claims_to_be_a_huge_picture_does_not_end_the_server() {
+    // 200000 x 400000 px, which would take 320 GB.
+    let huge = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x03\x0d@\x00\x06\x1a\x80\x08\x06\x00\x00\x00\x02J:\x9a\x00\x00\x00\x0bIDATx\x9cc`\x00\x02\x00\x00\x05\x00\x01z^\xab?\x00\x00\x00\x00IEND\xaeB`\x82";
+    let lib = Lib::new();
+    std::fs::write(lib.0.join("walkthrough.showtell/frames/f02.png"), huge).unwrap();
+    let ask = |name: &str, arguments: Value| ("tools/call", json!({ "name": name, "arguments": arguments }));
+    let replies = mcp(&lib, &[ask("get_frame", json!({ "id": "walkthrough", "frame_id": "f02" })), ask("get_transcript", json!({ "id": "walkthrough" }))]);
+    assert!(replies[0].contains("\"isError\":true") && replies[0].contains("200000x400000"), "{}", replies[0]);
+    assert!(replies[1].contains("\"isError\":false"), "{}", replies[1]);
+}

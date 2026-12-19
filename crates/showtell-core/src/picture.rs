@@ -5,6 +5,12 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use tiny_skia::{IntSize, Pixmap};
 
+/// Three 8K screens side by side have this many pixels, and take 400 MB to read. A small file can
+/// claim any size, and memory for it that is not there ends the process.
+const MAX_PIXELS: u64 = 100_000_000;
+/// No screen is this long, and scaling down takes memory for every row and every column.
+const MAX_SIDE: u64 = 65_535;
+
 pub struct Picture {
     pub png: Vec<u8>,
     pub size: [u32; 2],
@@ -19,6 +25,10 @@ pub fn png_within(path: &Path, max_edge: u32) -> Result<Picture> {
     let long = u64::from(full_size[0].max(full_size[1]));
     if long <= u64::from(max_edge) {
         return Ok(Picture { png, size: full_size, full_size });
+    }
+    let [w, h] = full_size;
+    if u64::from(w) * u64::from(h) > MAX_PIXELS || long > MAX_SIDE {
+        bail!("{} says that it is {w}x{h} pixels, which is too large to read", path.display());
     }
     let size = full_size.map(|side| ((u64::from(side) * u64::from(max_edge) + long / 2) / long).max(1) as u32);
     let full = Pixmap::decode_png(&png).with_context(|| format!("reading {}", path.display()))?;
@@ -130,6 +140,17 @@ mod tests {
         let file = File::new("line", &p.encode_png().unwrap());
         let seen = Pixmap::decode_png(&png_within(&file.0, 30).unwrap().png).unwrap();
         assert_eq!(seen.pixel(13, 0).unwrap().red(), 170, "a third of the new pixel is black");
+    }
+
+    #[test]
+    fn a_size_that_no_screen_has_is_refused_before_it_is_read() {
+        for (w, h, refused) in [(10_000u32, 10_000u32, false), (10_000, 10_001, true), (65_535, 1, false), (65_536, 1, true), (1, 65_536, true), (u32::MAX, u32::MAX, true)] {
+            // Nothing follows the size, so a file that is let through fails at reading.
+            let header = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
+            let file = File::new("size", &header);
+            let e = png_within(&file.0, 1920).map(|p| p.size).unwrap_err().to_string();
+            assert_eq!(e.contains("too large"), refused, "{w}x{h}: {e}");
+        }
     }
 
     #[test]
