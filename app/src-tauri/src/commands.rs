@@ -301,6 +301,11 @@ pub fn retry(app: AppHandle) -> bool {
     dispatch(&app, Input::Retry)
 }
 #[tauri::command]
+pub fn draw_ready(window: tauri::WebviewWindow) {
+    actions::reveal_draw(&window);
+}
+
+#[tauri::command]
 pub fn draw_commit(app: AppHandle, ann: Value) -> R<()> {
     actions::draw_commit(&app, ann).map_err(e)
 }

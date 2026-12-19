@@ -23,7 +23,7 @@ const params = new URLSearchParams(location.search);
 const shot = params.get("shot");
 canvas.width = Number(params.get("w")) || window.innerWidth;
 canvas.height = Number(params.get("h")) || window.innerHeight;
-if (shot) whenShown(() => { shotImg.src = mediaUrl(shot); });
+if (shot) whenShown(showStill);
 else if (params.has("w")) document.documentElement.classList.add("live");
 else document.body.classList.add("dotgrid");
 
@@ -31,6 +31,13 @@ else document.body.classList.add("dotgrid");
 function whenShown(run) {
 	if (!document.hidden) run();
 	else document.addEventListener("visibilitychange", run, { once: true });
+}
+
+/** The window can be seen once the still is painted in it, or at once when there is no still to paint. */
+async function showStill() {
+	shotImg.src = mediaUrl(shot);
+	await shotImg.decode().catch(() => {});
+	requestAnimationFrame(() => requestAnimationFrame(() => invoke("draw_ready").catch(console.error)));
 }
 
 function position(e) {

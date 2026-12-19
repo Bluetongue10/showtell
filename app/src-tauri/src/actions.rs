@@ -607,11 +607,43 @@ fn show_with_keyboard(w: &tauri::WebviewWindow) -> tauri::Result<()> {
     let shown = w.clone();
     w.run_on_main_thread(move || {
         let Ok(win) = shown.gtk_window() else { return };
+        conceal(&win, true);
         win.show_all();
         let now = win.window().as_ref().and_then(x11_now).map_or(0, |(_, now)| now);
         win.present_with_time(now);
-    })
+    })?;
+    // A page that cannot say that it is ready must not hold the keyboard unseen.
+    let shown = w.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        reveal_draw(&shown);
+    });
+    Ok(())
 }
+
+/// Cut the window down to one pixel of the screen, or give it all of itself back. A window that was
+/// just shown is white and then black until its page is painted, and that would be in the video.
+#[cfg(target_os = "linux")]
+fn conceal(win: &gtk::ApplicationWindow, on: bool) {
+    use gtk::cairo::{RectangleInt, Region};
+    use gtk::prelude::*;
+    let pixel = on.then(|| Region::create_rectangle(&RectangleInt::new(0, 0, 1, 1)));
+    win.shape_combine_region(pixel.as_ref());
+}
+
+/// The page shows the still of the screen, so its window can be seen.
+#[cfg(target_os = "linux")]
+pub fn reveal_draw(w: &tauri::WebviewWindow) {
+    let shown = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if let Ok(win) = shown.gtk_window() {
+            conceal(&win, false);
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn reveal_draw(_: &tauri::WebviewWindow) {}
 
 #[cfg(not(target_os = "linux"))]
 fn show_with_keyboard(w: &tauri::WebviewWindow) -> tauri::Result<()> {

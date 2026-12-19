@@ -36,6 +36,7 @@ fn main() {
             commands::mark,
             commands::go_idle,
             commands::retry,
+            commands::draw_ready,
             commands::draw_commit,
             commands::draw_undo,
             commands::draw_clear,
