@@ -1,6 +1,6 @@
 # showtell recordings
 
-showtell records the user's screen, their voice and what they draw on it. These commands read the recordings on this computer. They print short text with absolute file paths. Open the PNG paths to see the screen.
+showtell records the user's screen, their voice and what they draw on it. These commands read the recordings on this computer. They print short text with absolute file paths. Open the PNG files to see the screen. `latest` and `show` print the folder of the frames once, under "Frame files are in", and then only the name of each frame's file.
 
 - `showtell latest` shows the newest recording as a timeline of speech, drawings and key frames.
 - `showtell show <recording>@<moment>` shows one moment: the frame, the drawings and the words around it.

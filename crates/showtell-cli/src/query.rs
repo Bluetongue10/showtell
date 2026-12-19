@@ -1,9 +1,10 @@
 //! The read commands agents use: find a recording, then print the part they need. Text output is
-//! meant for an agent's context, so it is short and every path in it is absolute. `--json` prints
-//! the `library` types.
+//! meant for an agent's context, so it is short and every path in it is absolute. A whole recording
+//! names its frames folder once and then only file names. `--json` prints the `library` types.
 
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -312,6 +313,10 @@ fn show_whole(rec: &Recording, json: bool) -> Result<String> {
         let _ = writeln!(out, "Window: {title}");
     }
     let _ = writeln!(out, "Folder: {}", rec.dir.display());
+    let frames_dir = frames.first().and_then(|f| f.path.parent());
+    if let Some(dir) = frames_dir {
+        let _ = writeln!(out, "Frame files are in: {}", dir.display());
+    }
     if let Some(sheet) = &m.contact_sheet {
         let _ = writeln!(out, "All frames in one image: {}", rec.dir.join(sheet).display());
     }
@@ -320,7 +325,7 @@ fn show_whole(rec: &Recording, json: bool) -> Result<String> {
     if said.len() < total {
         let _ = writeln!(out, "Only the {} of {total} lines of speech with something to see are here. For all: showtell transcript {id}", said.len());
     }
-    Ok(out + "\n" + &timeline(&m.annotations, &frames, None, &said, &t))
+    Ok(out + "\n" + &timeline(&m.annotations, &frames, |f| frame_text(f, None, frames_dir), &said, &t))
 }
 
 pub fn moment_view(rec: &Recording, at: &Moment, t: &Transcript) -> Result<MomentView> {
@@ -342,14 +347,14 @@ fn show_moment(rec: &Recording, at: &Moment, json: bool) -> Result<String> {
         return Ok(serde_json::to_string(&view)? + "\n");
     }
     let head = format!("{}@{} in \"{}\"\n", view.id, format_time(at.t_ms), view.title);
-    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), Some(at.t_ms), &view.said, &t))
+    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), |f| frame_text(f, Some(at.t_ms), None), &view.said, &t))
 }
 
 /// Speech, drawings and frames, one a line, in time order.
-fn timeline(marks: &[Annotation], frames: &[FrameRow], asked: Option<u64>, said: &[Line], t: &Transcript) -> String {
+fn timeline(marks: &[Annotation], frames: &[FrameRow], frame_text: impl Fn(&FrameRow) -> String, said: &[Line], t: &Transcript) -> String {
     let mut rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, t))).collect();
     rows.extend(marks.iter().map(|a| (a.t(), format!("{} {}", format_time(a.t()), describe_annotation(a)))));
-    rows.extend(frames.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f, asked)))));
+    rows.extend(frames.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f)))));
     rows.sort_by_key(|r| r.0);
     rows.into_iter().map(|(_, text)| text + "\n").collect()
 }
@@ -448,7 +453,7 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
         return json_rows(&rows);
     }
     let asked = at.map(|at| at.t_ms);
-    let text = |r: &FrameRow| if a.path { r.path.display().to_string() } else { format!("{} {}", format_time(r.t_ms), frame_text(r, asked)) };
+    let text = |r: &FrameRow| if a.path { r.path.display().to_string() } else { format!("{} {}", format_time(r.t_ms), frame_text(r, asked, None)) };
     Ok(rows.iter().map(|r| text(r) + "\n").collect())
 }
 
@@ -481,8 +486,9 @@ pub fn nobody_says(lib: &Library, query: &str, searched: usize) -> String {
     format!("nobody says {query:?} in the {searched} recordings searched in {}", lib.root().display())
 }
 
-/// `/abs/frames/f02.png a1`, with the distance when another time was asked for.
-fn frame_text(r: &FrameRow, asked: Option<u64>) -> String {
+/// `/abs/frames/f02.png a1`, with the distance when another time was asked for. A file in
+/// `known_dir`, which the reader has already seen, is only named: `f02.png a1`.
+fn frame_text(r: &FrameRow, asked: Option<u64>, known_dir: Option<&Path>) -> String {
     let why = match (r.reason, r.crop) {
         (_, Some([x, y, w, h])) => format!("{}, {w}x{h} at ({x}, {y})", r.annotations.join(" ")),
         (None, _) => "extracted from the video".to_owned(),
@@ -494,7 +500,8 @@ fn frame_text(r: &FrameRow, asked: Option<u64>) -> String {
         Some(t) if t > r.t_ms => format!(" ({} s earlier)", (t - r.t_ms) as f64 / 1000.0),
         _ => String::new(),
     };
-    format!("{} {why}{off}", r.path.display())
+    let file = known_dir.and_then(|dir| r.path.strip_prefix(dir).ok()).unwrap_or(&r.path);
+    format!("{} {why}{off}", file.display())
 }
 
 fn line_text(l: &Line, t: &Transcript) -> String {

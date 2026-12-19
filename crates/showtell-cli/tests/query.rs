@@ -73,25 +73,32 @@ fn show_is_a_timeline() {
             "# Checkout sync
 Recording {MEET}, 0:25, meeting, 2026-12-16 11:31 UTC
 Folder: LIB/meeting.showtell
+Frame files are in: LIB/meeting.showtell/frames
 All frames in one image: LIB/meeting.showtell/contact-sheet.png
 Positions are pixels in the 1280x800 frames. For one moment: showtell show {MEET}@a1 (or @m:ss)
 
-0:00.5 frame LIB/meeting.showtell/frames/f01.png start
+0:00.5 frame f01.png start
 0:02.56 Call: Thanks for joining. The checkout page is failing for some customers since the release on Monday.
 0:09.52 Call: I saw the alerts. Which step fails? The address form or the payment step?
 0:11.2 mark m1 \"which step fails\"
-0:11.2 frame LIB/meeting.showtell/frames/f02.png m1
+0:11.2 frame f02.png m1
 0:15.6 Call: The payment step. When the card form loads, the pay button stays gray and nothing happens.
 0:18.9 box a1 at (1112, 10), 136x52
 0:19.9 arrow a2 from (700, 560) to (1120, 300)
-0:19.9 frame LIB/meeting.showtell/frames/f03.png a1 a2
+0:19.9 frame f03.png a1 a2
 0:22.52 You: Here is the login page on a narrow window.
 0:23.5 mark m2 \"narrow window\" at (640, 400)
-0:23.5 frame LIB/meeting.showtell/frames/f04.png m2
-0:25.3 frame LIB/meeting.showtell/frames/f05.png end
+0:23.5 frame f04.png m2
+0:25.3 frame f05.png end
 "
         )
     );
+    let text = lib.run(&["show", "meeting"]).out;
+    let dir = text.lines().find_map(|l| l.strip_prefix("Frame files are in: ")).unwrap();
+    let named: Vec<&str> = text.lines().filter_map(|l| l.split_once(" frame ")?.1.split(' ').next()).collect();
+    assert_eq!(named.len(), 5);
+    assert!(named.iter().all(|f| Path::new(dir).is_absolute() && Path::new(dir).join(f).is_file()), "{dir}: {named:?}");
+
     assert_eq!(lib.ok(&["latest"]), lib.ok(&["show", WALK]));
     assert_eq!(lib.ok(&["latest", "--mode", "meeting", "--path"]), "LIB/meeting.showtell\n");
 

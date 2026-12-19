@@ -25,7 +25,7 @@ After you stop, showtell looks through the video and adds a key frame each time 
 
 ## Use recordings from a coding agent
 
-The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths.
+The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths. `latest` and `show` print the folder that holds the frames once, then one short line for each frame with its time, its file name and the drawing or the reason it was taken for. A bundle can have 40 frames, so this keeps the text small. `--json` and `frames --path` print the full path of every frame.
 
 ```
 showtell list --since 7d                 # recordings, newest first
