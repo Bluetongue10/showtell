@@ -6,6 +6,8 @@ use showtell_media::recorder::Input;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -67,6 +69,42 @@ pub fn register(app: &AppHandle) {
             ERRORS.lock().unwrap().push(format!("Ctrl+Alt+Shift+{code:?} ({action}): {e}"));
         }
     }
+}
+
+/// Hear Esc from any window during the countdown, which runs while another app has the keyboard,
+/// and give it back afterwards. The caller may hold the core lock, so this does not wait for the
+/// main thread. The grab is made and given up there, so the last call wins.
+#[cfg(target_os = "linux")]
+pub fn escape_cancels(app: &AppHandle, on: bool) {
+    static ON: AtomicBool = AtomicBool::new(false);
+    if ON.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let key = Shortcut::new(None, Code::Escape);
+        let (shortcuts, on) = (handle.global_shortcut(), ON.load(Ordering::SeqCst));
+        if on == shortcuts.is_registered(key) {
+            return;
+        }
+        let res = if on {
+            shortcuts.on_shortcut(key, |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let app = app.clone();
+                    std::thread::spawn(move || dispatch(&app, Input::Cancel));
+                }
+            })
+        } else {
+            let given_up = shortcuts.unregister(key);
+            // The library leaves that request in its buffer, so Esc would reach no window at all.
+            // Asking for a chord it already holds changes nothing and sends the buffer.
+            let _ = shortcuts.register(Shortcut::new(Some(CHORD), BINDINGS[0].0));
+            given_up
+        };
+        if let Err(e) = res {
+            eprintln!("showtell: Esc during the countdown: {e}");
+        }
+    });
 }
 
 pub fn socket_path() -> PathBuf {

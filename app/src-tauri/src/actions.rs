@@ -79,6 +79,43 @@ fn float(w: &tauri::WebviewWindow, level: isize) {
 #[cfg(not(target_os = "macos"))]
 fn float(_: &tauri::WebviewWindow, _: isize) {}
 
+/// The X server's own time. GNOME compares it with the last click or key in the window in use.
+#[cfg(target_os = "linux")]
+fn x11_now(w: &gtk::gdk::Window) -> Option<(gdkx11::X11Window, u32)> {
+    use gtk::prelude::*;
+    w.set_events(w.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
+    let w = w.clone().downcast::<gdkx11::X11Window>().ok()?;
+    let now = gdkx11::functions::x11_get_server_time(&w);
+    Some((w, now))
+}
+
+/// Show the capsule or the transcript above the other windows. Neither accepts the keyboard, so
+/// the app in use keeps it. A window that looks older than the last key in that app is held to
+/// be refused the focus: GNOME puts it underneath and may say it "is ready", hence the time.
+/// GNOME also forgets what a window asked for when it is shown right after it was hidden,
+/// hence asking again once it is shown.
+#[cfg(target_os = "linux")]
+fn show_floating(w: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let shown = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        let Ok(win) = shown.gtk_window() else { return };
+        win.realize();
+        if let Some((w, now)) = win.window().as_ref().and_then(x11_now) {
+            w.set_user_time(now);
+        }
+        win.show_all();
+        win.set_keep_above(true);
+        win.stick();
+        win.set_skip_taskbar_hint(true);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_floating(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+}
+
 /// NSScreenSaverWindowLevel: above the menu bar, the Dock and full-screen apps.
 const DRAW_LEVEL: isize = 1000;
 /// The capsule and transcript stay clickable above the draw surface.
@@ -100,11 +137,15 @@ fn ensure_capsule(app: &AppHandle, mon: [i32; 4]) {
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .visible_on_all_workspaces(true)
-        .focused(true)
-        .build();
-    if let Ok(w) = capsule {
+        .visible_on_all_workspaces(true);
+    // On Linux the app being recorded keeps the keyboard, and `hotkeys::escape_cancels` hears Esc.
+    #[cfg(target_os = "linux")]
+    let capsule = capsule.focusable(false).focused(false).visible(false);
+    #[cfg(not(target_os = "linux"))]
+    let capsule = capsule.focused(true);
+    if let Ok(w) = capsule.build() {
         float(&w, FLOAT_LEVEL);
+        show_floating(&w);
     }
 }
 
@@ -129,10 +170,12 @@ fn ensure_overlay(app: &AppHandle, layout: &str, mon: [i32; 4]) {
         .skip_taskbar(true)
         .focusable(false)
         .focused(false)
+        .visible(cfg!(not(target_os = "linux")))
         .visible_on_all_workspaces(true)
         .build();
     if let Ok(w) = overlay {
         float(&w, FLOAT_LEVEL);
+        show_floating(&w);
     }
 }
 
@@ -161,6 +204,8 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let Some(to) = next(c.phase, if ended { Input::Stop } else { input }) else { return false };
     let from = c.phase;
     c.notice = None;
+    #[cfg(target_os = "linux")]
+    crate::hotkeys::escape_cancels(app, to == Phase::Countdown);
     let res = match (from, to) {
         (_, Phase::Countdown) => start_countdown(app, &mut c),
         (Phase::Countdown, Phase::Recording) => begin_recording(app, &mut c),
@@ -288,6 +333,7 @@ fn start_countdown(app: &AppHandle, c: &mut Core) -> Result<()> {
 }
 
 fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
     if let Some(cap) = win(app, "capsule") {
         cap.hide()?;
         cap.set_focusable(false)?;
@@ -510,10 +556,7 @@ fn show_with_keyboard(w: &tauri::WebviewWindow) -> tauri::Result<()> {
     w.run_on_main_thread(move || {
         let Ok(win) = shown.gtk_window() else { return };
         win.show_all();
-        let now = win.window().map_or(0, |w| {
-            w.set_events(w.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
-            w.downcast::<gdkx11::X11Window>().map_or(0, |w| gdkx11::functions::x11_get_server_time(&w))
-        });
+        let now = win.window().as_ref().and_then(x11_now).map_or(0, |(_, now)| now);
         win.present_with_time(now);
     })
 }
@@ -651,7 +694,7 @@ pub fn toggle_overlay(app: &AppHandle) {
     if visible {
         ensure_overlay(app, &layout, mon);
         if let Some(w) = win(app, "overlay") {
-            let _ = w.show();
+            show_floating(&w);
         }
     } else if let Some(w) = win(app, "overlay") {
         let _ = w.hide();
