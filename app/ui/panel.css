@@ -260,6 +260,8 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 #modal .retro { width: 480px; }
 #modal .body { display: block; }
 
+#closing { position: fixed; left: 16px; right: 16px; top: 72px; width: fit-content; margin: 0 auto; z-index: 55; display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 12px; background: #FBEFD2; border: 1px solid #E5CB8A; color: #74530A; font-size: 14px; line-height: 1.4; box-shadow: var(--shadow-float); }
+#closing:empty { display: none; }
 #toasts { position: fixed; left: 0; right: 0; bottom: 22px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; z-index: 60; }
 .toast { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 14px 0 11px; background: rgba(31, 28, 23, .95); border-radius: 10px; box-shadow: var(--shadow-float); font-size: 12.5px; color: #FFFFFF; white-space: nowrap; }
 .toast .ok { width: 18px; height: 18px; border-radius: 4px; background: var(--mint); color: var(--ink); display: grid; place-items: center; }

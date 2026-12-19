@@ -79,7 +79,7 @@ fn main() {
             RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "panel" => {
                 api.prevent_close();
                 let app = app.clone();
-                std::thread::spawn(move || actions::leave(&app));
+                std::thread::spawn(move || actions::panel_closed(&app));
             }
             _ => {}
         });

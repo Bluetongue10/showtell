@@ -3,6 +3,7 @@
 //! README and, last, manifest.json.
 
 use crate::ffmpeg::{self, rms_db};
+use crate::making::Unfinished;
 use crate::session::{to_annotations, RecordingSession, Timeline};
 use crate::transcribe::{Engine, RawWord, ENGINE, MODEL_ID};
 use showtell_core::*;
@@ -521,11 +522,12 @@ pub fn process(
             }
         }};
     }
-    let (tl, dir) = step!(0, (|| {
+    let (tl, dir, _unfinished) = step!(0, (|| {
         let tl = measure_timeline(s)?;
         let dir = bundle::claim_dir(library, &s.local_stamp, &s.title, &s.id)?;
+        let unfinished = Unfinished::new(&dir)?;
         finalise_video(s, &tl, &dir)?;
-        Ok((tl, dir))
+        Ok((tl, dir, unfinished))
     })());
     p.duration_ms = tl.duration_ms();
     let size = std::fs::metadata(dir.join("video.nosubs.mp4")).map(|m| m.len()).unwrap_or(0);

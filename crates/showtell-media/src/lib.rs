@@ -2,6 +2,7 @@ pub mod capture;
 pub mod ffmpeg;
 pub mod importer;
 pub mod live;
+pub mod making;
 pub mod pipeline;
 #[cfg(target_os = "linux")]
 pub mod preview;

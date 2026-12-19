@@ -484,7 +484,8 @@ pub fn attach_transcript(app: AppHandle, path: String, file: String) -> R<Value>
 #[tauri::command(async)]
 pub fn import_media(app: AppHandle, video: String, transcript: String) -> R<String> {
     let cadence = core(&app).lock().unwrap().settings.screenshot_cadence;
-    let dir = showtell_media::importer::import_media(&repo_path(&video), &repo_path(&transcript), &library_dir(), None, cadence).map_err(|why| {
+    let import = || showtell_media::importer::import_media(&repo_path(&video), &repo_path(&transcript), &library_dir(), None, cadence);
+    let dir = actions::importing(&app, import).map_err(|why| {
         eprintln!("showtell: import failed: {why:#}");
         format!("{why}.")
     })?;

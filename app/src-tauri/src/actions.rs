@@ -4,7 +4,9 @@ use showtell_media::capture::{self, tail_raw, wall_us, Backend, Capture, Capture
 use showtell_media::ffmpeg::rms_db;
 use showtell_media::importer::{new_id, now_stamps};
 use showtell_media::live::{self, LiveSource};
+use showtell_media::making;
 use showtell_media::pipeline::{self, library_dir};
+use showtell_media::process::end_now;
 use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
 use showtell_media::sources::{self, DiscoveredSources};
@@ -288,6 +290,7 @@ fn start_countdown(app: &AppHandle, c: &mut Core) -> Result<()> {
     c.countdown_gen += 1;
     let gen = c.countdown_gen;
     c.countdown = 3;
+    c.closing = false;
     c.last_session_dir = None;
     c.review_path = None;
     c.error = None;
@@ -431,18 +434,60 @@ fn stop_segment(rec: &mut Recording) -> Result<()> {
     rec.session.stop_segment(&mut rec.capture)
 }
 
+/// The panel was closed. While a bundle is being made, the app waits for it and the panel says so.
+/// Like `leave`, never call this on the main thread.
+pub fn panel_closed(app: &AppHandle) {
+    let shared = core(app);
+    let mut c = shared.lock().unwrap_or_else(|e| e.into_inner());
+    let wait = c.is_making();
+    c.closing = wait;
+    drop(c);
+    if !wait {
+        return leave(app);
+    }
+    emit_state(app);
+    // Closing also works from the taskbar.
+    show_panel(app);
+}
+
+/// Leave when the panel was closed while a bundle was being made and none is now.
+fn leave_if_closed(app: &AppHandle) {
+    let shared = core(app);
+    let c = shared.lock().unwrap();
+    let done = c.closing && !c.is_making();
+    drop(c);
+    if done {
+        leave(app);
+    }
+}
+
+/// Run an import. The app does not close meanwhile, and when the import fails it stays open to say why.
+pub fn importing<T>(app: &AppHandle, import: impl FnOnce() -> Result<T>) -> Result<T> {
+    let shared = core(app);
+    shared.lock().unwrap().imports += 1;
+    let made = import();
+    let mut c = shared.lock().unwrap();
+    c.imports -= 1;
+    c.closing &= made.is_ok();
+    drop(c);
+    emit_state(app);
+    leave_if_closed(app);
+    made
+}
+
 /// How long the app may take to leave before it just ends, which ends the capture too.
 const LEAVE_WITHIN: Duration = Duration::from_secs(12);
 
-/// Stop the capture, keep it for `showtell process`, and exit. This waits for the core lock, and
+/// Stop the capture, keep it for `showtell process`, and exit. A bundle that is being made is given up. This waits for the core lock, and
 /// who holds that may be waiting for the main thread, so never call it there.
 pub fn leave(app: &AppHandle) {
     std::thread::spawn(|| {
         std::thread::sleep(LEAVE_WITHIN);
-        std::process::exit(1);
+        end_now(1);
     });
     let shared = core(app);
     let mut c = shared.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = c.last_session_dir.take().filter(|_| c.phase == Phase::Processing);
     c.phase = Phase::Idle;
     if let Some(mut rec) = c.rec.take() {
         if let Err(e) = stop_segment(&mut rec) {
@@ -450,8 +495,15 @@ pub fn leave(app: &AppHandle) {
         }
         eprintln!("showtell: recording stopped. Make its bundle with: showtell process {}", rec.session.work_dir.display());
     }
-    drop(c);
-    app.exit(0);
+    making::give_up();
+    if let Some(dir) = kept {
+        eprintln!("showtell: closed before the bundle was made. Make it with: showtell process {}", dir.display());
+    }
+    if c.imports > 0 {
+        eprintln!("showtell: closed before an import was done. Import the video again.");
+    }
+    // The lock is still held, so the thread that made the bundle cannot report that it failed.
+    end_now(0);
 }
 
 fn pause(c: &mut Core) -> Result<()> {
@@ -764,9 +816,11 @@ fn spawn_processing(app: &AppHandle, c: &mut Core, session: RecordingSession) {
                 drop(c);
                 dispatch(&app, Input::Processed);
                 let _ = app.emit("library", ());
+                leave_if_closed(&app);
             }
             Err(f) => {
                 c.error = Some(ErrorInfo { step: f.step, message: format!("{:#}", f.error) });
+                c.closing = false;
                 drop(c);
                 dispatch(&app, Input::Failed);
             }

@@ -204,6 +204,7 @@ const setup = {
 const phase = params.get("phase") || "idle";
 const state = {
 	phase,
+	closing: params.has("closing"),
 	mode: settings.mode,
 	countdown: 3,
 	elapsed_ms: phase === "paused" ? 42000 : settings.mode === "meeting" ? 727000 : 42000,

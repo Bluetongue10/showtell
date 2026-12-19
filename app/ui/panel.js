@@ -733,7 +733,7 @@ function renderProcessing() {
 			${steps}
 			<div class="ft"><span>${eta}</span><span class="faint">${esc(setup.transcriber.model)} · ${esc(setup.transcriber.backend)}</span></div>
 		</div>
-		<div class="sub">Review opens when the bundle is ready.</div>
+		<div class="sub">${state.closing ? "" : "Review opens when the bundle is ready."}</div>
 	</div>`;
 }
 
@@ -774,6 +774,8 @@ function apply(next) {
 	if (refresh) renderChrome();
 	if (selectionChanged) renderLibrary();
 	updateLogo(next.phase);
+	const busy = next.phase === "processing" ? "making this recording" : "importing this video";
+	setHTML(document.getElementById("closing"), next.closing ? `${WARN}<span><b>showtell is still ${busy}.</b> It closes by itself when that is done.</span>` : "");
 	clock = { base: state.elapsed_ms || 0, at: performance.now(), running: state.phase === "recording" || state.phase === "drawing" };
 	render();
 	// Processing can be over in seconds, so this stays until it has been read.

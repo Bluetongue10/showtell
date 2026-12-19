@@ -1,3 +1,4 @@
+use crate::making;
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -33,12 +34,9 @@ pub fn run(args: &[&str]) -> Result<()> {
 
 /// What ffmpeg writes to stdout.
 fn output(args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y"])
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .context("ffmpeg not found on PATH")?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]).args(args);
+    let out = making::output(cmd).context("ffmpeg not found on PATH")?;
     if !out.status.success() {
         bail!("ffmpeg {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -46,11 +44,9 @@ fn output(args: &[&str]) -> Result<Vec<u8>> {
 }
 
 fn ffprobe_json(args: &[&str]) -> Result<serde_json::Value> {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-of", "json"])
-        .args(args)
-        .output()
-        .context("ffprobe not found on PATH")?;
+    let mut cmd = Command::new("ffprobe");
+    cmd.args(["-v", "error", "-of", "json"]).args(args);
+    let out = making::output(cmd).context("ffprobe not found on PATH")?;
     if !out.status.success() {
         bail!("ffprobe {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -155,8 +151,8 @@ fn take_picture(video: &Path, t_ms: u64, filter: &str, out: &[&str]) -> Result<V
 /// of a full decode and leaves a probe at most a few frames old. The deblocking filter stays
 /// on: without it, the error after a fade grows to look like a changed screen.
 pub fn probe_screen(video: &Path, size: (usize, usize), interval_ms: u64, mut each: impl FnMut(&[u8])) -> Result<()> {
-    let mut child = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-skip_frame", "noref", "-i"])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-skip_frame", "noref", "-i"])
         .arg(video)
         // `round=up` makes the picture at t the last one shown by t, never a later one.
         .args(["-map", "0:v:0", "-vf"])
@@ -164,9 +160,8 @@ pub fn probe_screen(video: &Path, size: (usize, usize), interval_ms: u64, mut ea
         .args(["-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("ffmpeg not found on PATH")?;
+        .stderr(Stdio::piped());
+    let (mut child, _at_work) = making::start(cmd).context("ffmpeg not found on PATH")?;
     let mut stdout = child.stdout.take().context("ffmpeg has no stdout")?;
     let mut stderr = child.stderr.take().context("ffmpeg has no stderr")?;
     let errors = std::thread::spawn(move || {

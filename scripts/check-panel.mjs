@@ -811,6 +811,21 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await press("Enter");
 	check(told.text === cut && !told.img && told.focus === "OK" && await evaluate(`!document.querySelector("#modal.open")`), `processing: a recording cut short says why, and Enter closes that (${JSON.stringify(told)})`);
 
+	// Closing the window while a bundle is being made keeps it open, and it says so in view, over a dialog too.
+	for (const [w, h] of [[1280, 800], [960, 640]]) {
+		await viewport(w, h);
+		for (const [q, want] of [["phase=processing&closing", "making this recording"], ["phase=processing", ""], ["closing", "importing this video"]]) {
+			await open(`index.html?${q}`, `!!document.querySelector("main .proc, main .setup")`);
+			const said = await evaluate(`(() => {
+				const el = document.getElementById("closing"), r = el.getBoundingClientRect();
+				document.querySelector("#modal").classList.add("open");
+				const top = el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+				return { text: el.innerText.trim(), seen: r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 56 && top };
+			})()`);
+			check(want ? said.text === `showtell is still ${want}. It closes by itself when that is done.` && said.seen : !said.text && !said.seen, `closing at ${w}×${h} with ${q}: ${said.text || "says nothing"}`);
+		}
+	}
+
 	// 8. A long source name in the review header ends in an ellipsis inside the page.
 	for (const [w, h] of [[1280, 800], [960, 640]]) {
 		await viewport(w, h);

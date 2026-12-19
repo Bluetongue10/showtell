@@ -1,4 +1,5 @@
 use crate::ffmpeg;
+use crate::making::Unfinished;
 use crate::pipeline::{os_name, pick_frames, render_and_write};
 use showtell_core::*;
 use anyhow::{Context, Result};
@@ -50,6 +51,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         .unwrap_or_else(|| video.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_else(|| "Imported video".into()));
     let id = new_id();
     let dir = bundle::claim_dir(out_dir, &stamp, &title, &id)?;
+    let _unfinished = Unfinished::new(&dir)?;
     let video_in = dir.join("source.mp4");
     let fill = || -> Result<()> {
         std::fs::create_dir_all(dir.join("imports"))?;

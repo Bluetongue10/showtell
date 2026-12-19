@@ -60,6 +60,13 @@ pub fn spawn_tied(mut cmd: Command) -> io::Result<Child> {
     cmd.spawn()
 }
 
+/// End this process at once. `std::process::exit` takes the transcriber apart first, which crashes when
+/// a thread is still transcribing.
+pub fn end_now(code: c_int) -> ! {
+    // SAFETY: this only ends the process.
+    unsafe { libc::_exit(code) }
+}
+
 static QUIT_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn pass_on(signal: c_int) {

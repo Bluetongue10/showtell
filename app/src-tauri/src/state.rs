@@ -105,6 +105,8 @@ pub struct AppState {
     pub processing: Option<Progress>,
     pub review_path: Option<String>,
     pub error: Option<ErrorInfo>,
+    /// The panel was closed while a bundle was being made, and the app closes when that is done.
+    pub closing: bool,
 }
 
 pub enum UndoStep {
@@ -150,6 +152,9 @@ pub struct Core {
     pub review_path: Option<PathBuf>,
     pub error: Option<ErrorInfo>,
     pub last_session_dir: Option<PathBuf>,
+    /// How many imports are running.
+    pub imports: usize,
+    pub closing: bool,
 }
 
 impl Core {
@@ -170,7 +175,14 @@ impl Core {
             review_path: None,
             error: None,
             last_session_dir: None,
+            imports: 0,
+            closing: false,
         }
+    }
+
+    /// Whether leaving now would throw away a bundle that is being made.
+    pub fn is_making(&self) -> bool {
+        self.phase == Phase::Processing || self.imports > 0
     }
 
     pub fn snapshot(&self) -> AppState {
@@ -191,6 +203,7 @@ impl Core {
             processing: self.processing.clone(),
             review_path: self.review_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             error: self.error.clone(),
+            closing: self.closing,
         }
     }
 }
