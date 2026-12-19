@@ -118,6 +118,33 @@ fn text_in_showtells_own_window_makes_no_frames() {
 }
 
 #[test]
+fn screens_visited_between_two_drawings_are_pictured() {
+    let dir = std::env::temp_dir().join(format!("showtell-scene-drawings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let video = dir.join("video.mp4");
+    let screens: Vec<String> = [(200, 8), (120, 3), (40, 14)].iter().flat_map(|(grey, s)| ["-f".into(), "lavfi".into(), "-i".into(), format!("color=0x{grey:02x}{grey:02x}{grey:02x}:s=640x360:r=30:d={s}")]).collect();
+    let args: Vec<&str> = screens.iter().map(String::as_str).chain(["-filter_complex", "concat=n=3", "-pix_fmt", "yuv420p"]).chain([video.to_str().unwrap()]).collect();
+    ffmpeg::run(&args).unwrap();
+    let mut s: RecordingSession = serde_json::from_value(serde_json::json!({
+        "id": "1", "title": "t", "mode": "walkthrough", "created_at": "", "local_stamp": "", "work_dir": dir, "segments": [], "annotations": [],
+        "cfg": { "display": ":1", "width": 640, "height": 360, "fps": 30, "mic": "", "mic_label": "", "system": null },
+    }))
+    .unwrap();
+    // The draw surface covers the whole screen from 3 to 7 s and from 15 to 20 s.
+    for ms in (0..25_000u64).step_by(250) {
+        let drawing = (3_000..7_000).contains(&ms) || (15_000..20_000).contains(&ms);
+        s.saw_own_windows(if drawing { &[[0, 0, 640, 360]] } else { &[] }, ms.saturating_sub(250) * 1000, ms * 1000);
+    }
+    let tl = Timeline { spans: vec![(0, 25_000_000, 0)], video_short_ms: 0 };
+    let grid = Grid::for_screen(640, 360);
+    let (frames, _) = pipeline::pick_frames(&video, grid, pipeline::own_window_covers(&s, &tl, grid), Cadence::Balanced, &[], &[], 25_000);
+    let scenes: Vec<u64> = frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect();
+    assert_eq!(scenes, [8_000, 11_000]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_video_that_cannot_be_looked_through_still_gets_its_other_frames() {
     let mark = Annotation::Mark { id: "m1".into(), t: 2_800, label: None, at: None };
     let (frames, used) = pipeline::pick_frames(Path::new("/nonexistent.mp4"), Grid::for_video(1280, 720), vec![], Cadence::Lite, &[mark], &[], DURATION_MS);

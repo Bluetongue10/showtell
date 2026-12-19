@@ -327,6 +327,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         live: None,
         live_src: Arc::new(Mutex::new(LiveSource::default())),
         last_call_sound_us: wall_us(),
+        last_look_us: 0,
         drawings: 0,
         monitor: mon,
     };
@@ -761,12 +762,12 @@ pub fn spawn_ticker(app: AppHandle) {
         let meeting_like = c.rec.as_ref().map(|r| r.session.cfg.system.is_some()).unwrap_or(false);
         let level = |p: &Option<PathBuf>| p.as_ref().map(|p| ((rms_db(&tail_raw(p, 150)) + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
         let Some(rec) = c.rec.as_mut() else { continue };
-        rec.session.saw_own_windows(&own_windows, wall_us());
+        let now = wall_us();
+        rec.session.saw_own_windows(&own_windows, std::mem::replace(&mut rec.last_look_us, now), now);
         let (mic, sys) = match rec.session.running() {
             Some(s) => (level(&Some(s.files.live_mic.clone())), level(&s.files.live_system)),
             None => (0.0, 0.0),
         };
-        let now = wall_us();
         if sys > 0.12 {
             rec.last_call_sound_us = now;
         }

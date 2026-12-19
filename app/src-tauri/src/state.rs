@@ -119,6 +119,8 @@ pub struct Recording {
     pub live: Option<LiveHandle>,
     pub live_src: Arc<Mutex<LiveSource>>,
     pub last_call_sound_us: u64,
+    /// When the ticker last looked for showtell's own windows.
+    pub last_look_us: u64,
     /// How many drawings are done.
     pub drawings: u32,
     /// Logical `[x, y, width, height]` of the monitor holding the recorded source,

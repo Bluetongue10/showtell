@@ -34,9 +34,6 @@ pub struct OwnWindow {
     pub to_us: u64,
 }
 
-/// Looks at the windows may be this far apart, as when the app is busy, and still count as one stay.
-const SAME_STAY_US: u64 = 10_000_000;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordingSession {
     pub id: String,
@@ -112,10 +109,13 @@ impl RecordingSession {
         self.segments.iter().map(|s| at_us.min(s.stop_wall_us.unwrap_or(at_us)).saturating_sub(s.spawn_wall_us) / 1000).sum()
     }
 
-    /// Note where showtell's own windows are now. The app calls this several times a second.
-    pub fn saw_own_windows(&mut self, areas: &[[i32; 4]], now_us: u64) {
+    /// Note where showtell's own windows are now. The app calls this several times a second, with the
+    /// time of the call before. A stay ends at the first call that does not see the window there, so
+    /// the user's screens between two drawings count. A long time between two calls does not end it:
+    /// then the app was busy, and nobody knows what was on screen.
+    pub fn saw_own_windows(&mut self, areas: &[[i32; 4]], last_look_us: u64, now_us: u64) {
         for &area in areas {
-            match self.own_windows.iter_mut().rev().find(|w| w.area == area && now_us.saturating_sub(w.to_us) < SAME_STAY_US) {
+            match self.own_windows.iter_mut().rev().find(|w| w.area == area && [last_look_us, now_us].contains(&w.to_us)) {
                 Some(w) => w.to_us = now_us,
                 None => self.own_windows.push(OwnWindow { area, from_us: now_us, to_us: now_us }),
             }
@@ -227,10 +227,13 @@ mod tests {
         )
         .unwrap();
         let (capsule, moved, panel) = ([580, 16, 760, 64], [600, 16, 760, 64], [1544, 96, 360, 940]);
-        for (ms, areas) in [(0, &[capsule][..]), (250, &[capsule, panel]), (500, &[moved, panel]), (4000, &[moved]), (30_000, &[moved, panel])] {
-            s.saw_own_windows(areas, ms * 1000);
+        let looks = [(0, &[capsule][..]), (250, &[capsule, panel]), (500, &[moved, panel]), (750, &[moved]), (1000, &[moved, panel]), (12_000, &[moved, panel, panel])];
+        let mut before = 0;
+        for (ms, areas) in looks {
+            s.saw_own_windows(areas, before, ms * 1000);
+            before = ms * 1000;
         }
         let got: Vec<_> = s.own_windows.iter().map(|w| (w.area, w.from_us / 1000, w.to_us / 1000)).collect();
-        assert_eq!(got, [(capsule, 0, 250), (panel, 250, 500), (moved, 500, 4000), (moved, 30_000, 30_000), (panel, 30_000, 30_000)]);
+        assert_eq!(got, [(capsule, 0, 250), (panel, 250, 500), (moved, 500, 12_000), (panel, 1000, 12_000)]);
     }
 }
