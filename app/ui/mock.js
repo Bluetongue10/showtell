@@ -216,8 +216,8 @@ const state = {
 /** Every still the UI asked for: the area, and when the request started and ended, so checks can count and time them. */
 export const stills = [];
 const PREVIEW = params.get("preview");
-async function previewSource({ area, maxEdge }) {
-	const entry = { area: area.join(","), maxEdge, start: performance.now(), end: null };
+async function previewSource({ area, maxEdge, known }) {
+	const entry = { area: area.join(","), maxEdge, known, start: performance.now(), end: null };
 	stills.push(entry);
 	await new Promise((r) => setTimeout(r, 120));
 	entry.end = performance.now();
@@ -225,7 +225,8 @@ async function previewSource({ area, maxEdge }) {
 	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
 	if (state.phase !== "idle") throw { kind: "paused", message: "The preview is off outside the setup screen." };
 	const portrait = area[3] > area[2];
-	return { image: new URL(portrait ? "assets/clouds-tall.png" : "assets/clouds-desktop.png", import.meta.url).href, width: portrait ? 320 : 427, height: portrait ? 400 : 267, taken_ms: Date.now() };
+	const tag = `${area}@${maxEdge}`;
+	return { tag, image: known === tag ? null : new URL(portrait ? "assets/clouds-tall.png" : "assets/clouds-desktop.png", import.meta.url).href, width: portrait ? 320 : 427, height: portrait ? 400 : 267, taken_ms: Date.now() };
 }
 
 const listeners = {};

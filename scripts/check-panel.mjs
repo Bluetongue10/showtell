@@ -316,6 +316,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		return { shown: !img.hidden && img.complete && img.naturalWidth > 0, ph: document.getElementById("shot-ph").hidden, badge: badge.textContent, thumb: !!document.querySelector('[data-still="display:2"]').getAttribute("src") };
 	})()`);
 	check(pv.shown && pv.ph && pv.badge === "Live preview" && pv.thumb, `preview: the stage shows the still, badged "Live preview", and the other card has its thumbnail (${JSON.stringify(pv)})`);
+	check(!live[0].known && live.slice(1).every((s) => s.known === live[1].known && s.known), "preview: each request names the still it already has, and an answer without an image keeps the picture");
 	await shot("preview-live.png");
 	await click('[data-pick-display="2"]');
 	let t0 = await evaluate("performance.now()");

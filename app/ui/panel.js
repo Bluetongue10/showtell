@@ -283,10 +283,12 @@ document.fonts.addEventListener("loadingdone", fit);
 // refreshes about once a second, the other display cards every 15 s, and nothing is asked for outside the
 // visible setup screen. The backend refuses too, so a hidden or recording panel grabs nothing.
 const PREVIEW_EVERY = { live: 1000, card: 15000 };
-/** Stills by source key ("display:HDMI-1"): `{ image, width, height, taken_ms, busy, at }`. */
+/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, at, max }`. */
 const stills = new Map();
 /** The backend's last word when it could not give a still: `{ kind: "unsupported" | "failed", message }`. */
 let previewNote = null;
+/** The source key the preview was last painted for. */
+let paintedLive = null;
 
 function liveEdge(target) {
 	const box = main.querySelector("#shot")?.getBoundingClientRect();
@@ -312,12 +314,16 @@ function previewJobs() {
 function fetchStill(job) {
 	const s = stills.get(job.key) || {};
 	stills.set(job.key, s);
-	if (s.busy || performance.now() - (s.at ?? -Infinity) < job.every) return;
+	// A source that was a card and is now the preview needs a larger still at once.
+	const age = performance.now() - (s.at ?? -Infinity);
+	if (s.busy || age < 0 || (age < job.every && s.max === job.max)) return;
 	s.busy = true;
 	s.at = performance.now();
-	invoke("preview_source", { area: job.area, maxEdge: job.max })
+	s.max = job.max;
+	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag })
 		.then((still) => {
-			Object.assign(s, still);
+			// No image means it would look the same as the one we have.
+			Object.assign(s, still, { image: still.image || s.image });
 			if (previewNote?.kind === "failed") previewNote = null;
 		})
 		.catch((err) => {
@@ -330,8 +336,11 @@ function fetchStill(job) {
 		});
 }
 
-setInterval(() => { for (const job of previewJobs()) fetchStill(job); }, 250);
-document.addEventListener("visibilitychange", () => { for (const job of previewJobs()) fetchStill(job); });
+function fetchDueStills() {
+	for (const job of previewJobs()) fetchStill(job);
+}
+setInterval(fetchDueStills, 250);
+document.addEventListener("visibilitychange", fetchDueStills);
 
 /** Puts the newest stills into the preview and the cards, and says what the preview is showing. */
 function paintPreview() {
@@ -368,6 +377,10 @@ function paintPreview() {
 	if (root.classList.contains("nostills") !== unsupported) {
 		root.classList.toggle("nostills", unsupported);
 		fitCards();
+	}
+	if (paintedLive !== stillKey(target)) {
+		paintedLive = stillKey(target);
+		fetchDueStills();
 	}
 }
 
