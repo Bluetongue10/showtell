@@ -514,6 +514,20 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	const imports = () => mock(`m.calls.filter((c) => c.cmd === "import_media").map((c) => c.args)`);
 	let dlg = await dialog();
 	check(dlg.open && dlg.focus === "video", "library: Import opens the import dialog");
+	const wrong = `/tmp/broken-${"long-name-".repeat(16)}.mp4`;
+	await send("Input.insertText", { text: wrong });
+	await evaluate(`document.querySelector("#modal input[name=transcript]").value = "/tmp/call.vtt"`);
+	await press("Enter");
+	await waitFor(`!!document.querySelector("#modal .rfail")?.textContent`, "the import dialog to say why it failed");
+	const refusal = await evaluate(`(() => {
+		const p = document.querySelector("#modal .rfail"), box = p.getBoundingClientRect(), dlg = document.querySelector("#modal .retro").getBoundingClientRect();
+		return { says: p.textContent, whole: p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight, inside: box.left >= dlg.left && box.right <= dlg.right && dlg.top >= 0 && dlg.bottom <= innerHeight, kept: document.querySelector("#modal input[name=video]").value, again: !document.querySelector('#modal [data-act="import"]').disabled, focus: document.activeElement.name, toast: document.querySelector(".toast")?.textContent ?? null };
+	})()`);
+	check(/is not a video that can be read/.test(refusal.says) && refusal.says.includes(wrong.split("/").pop()) && refusal.whole && refusal.inside && refusal.toast === null, `import: a failure is said in full inside the dialog, for which file (${JSON.stringify(refusal)})`);
+	check(refusal.kept === wrong && refusal.again && refusal.focus === "video", "import: after a failure the dialog stays, with its paths, ready to correct");
+	await shot("import-failed.png");
+	await evaluate(`document.querySelectorAll("#modal input").forEach((i) => { i.value = ""; })`);
+	await mock(`m.calls.splice(0)`);
 	await send("Input.insertText", { text: "/tmp/call.mp4" });
 	await press("Enter");
 	dlg = await dialog();

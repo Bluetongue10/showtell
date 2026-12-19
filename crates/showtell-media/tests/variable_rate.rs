@@ -96,6 +96,20 @@ fn an_import_gets_a_constant_rate_and_a_frame_of_every_screen() {
 }
 
 #[test]
+fn an_import_that_fails_says_which_file_and_why() {
+    let s = Scratch::new("wrong-files", 1);
+    let video = s.0.join("video.mp4");
+    let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transcripts/demo.srt");
+    let text = s.0.join("notes.mp4");
+    std::fs::write(&text, "not a video").unwrap();
+    let said = |video: &Path, transcript: &Path| importer::import_media(video, transcript, &s.0, None, Default::default()).unwrap_err().to_string();
+    assert!(said(&text, &srt).starts_with("notes.mp4 is not a video that can be read."), "{}", said(&text, &srt));
+    assert!(said(&video, &text).starts_with("notes.mp4 is not a transcript that can be read."), "{}", said(&video, &text));
+    let gone = s.0.join("gone.mp4");
+    assert_eq!(said(&gone, &srt), format!("There is no file at {}", gone.display()));
+}
+
+#[test]
 fn an_import_that_fails_leaves_no_folder_behind() {
     let s = Scratch::new("broken", 1);
     let video = s.0.join("video.mp4");
@@ -109,7 +123,8 @@ fn an_import_that_fails_leaves_no_folder_behind() {
     let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transcripts/demo.srt");
     let library = s.0.join("library");
     for _ in 0..2 {
-        importer::import_media(&video, &srt, &library, None, Default::default()).unwrap_err();
+        let said = importer::import_media(&video, &srt, &library, None, Default::default()).unwrap_err().to_string();
+        assert!(said.starts_with("video.mp4 could not be made into a recording"), "{said}");
         let left: Vec<_> = std::fs::read_dir(&library).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(left.is_empty(), "{left:?}");
     }

@@ -336,6 +336,8 @@ const handlers = {
 			if (typeof path !== "string") throw `invalid args \`${name}\` for command \`import_media\`: invalid type: ${JSON.stringify(path) ?? "missing"}, expected a string`;
 			if (!path) throw `${name}: No such file or directory`;
 		}
+		const name = video.split("/").pop();
+		if (name.startsWith("broken")) throw `${name} is not a video that can be read. Choose a video file, such as an .mp4, .mov, .mkv or .webm.`;
 		return BUNDLE;
 	},
 };

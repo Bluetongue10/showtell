@@ -522,10 +522,11 @@ export function toast({ text, detail, bad }) {
 	setTimeout(() => el.remove(), 2600);
 }
 
-/** Stays open while its action runs, because that cannot be cancelled. An action with a `busy` label shows it meanwhile. */
+/** Stays open while its action runs, because that cannot be cancelled. An action with a `busy` label shows it meanwhile.
+ *  An action that fails leaves it open and says why in it. */
 export function openDialog({ title, body, actions, onAction }) {
 	modal.innerHTML = `<div class="retro"><div class="titlebar"><span>${esc(title)}</span><span class="grow"></span><span class="ctl"><i data-act="cancel"></i></span></div>
-		<div class="body">${body}</div>
+		<div class="body">${body}<p class="rfail" role="alert"></p></div>
 		<div class="actions">${actions.map((a) => `<button class="rbtn ${a.def ? "def" : ""}" data-act="${a.act}">${esc(a.label)}</button>`).join("")}</div></div>`;
 	modal.classList.add("open");
 	const close = () => { modal.classList.remove("open"); modal.innerHTML = ""; };
@@ -548,8 +549,14 @@ export function openDialog({ title, body, actions, onAction }) {
 			for (const b of modal.querySelectorAll("button")) b.disabled = on;
 			button.textContent = on && busy ? busy : label;
 		};
+		const failed = modal.querySelector(".rfail");
+		failed.textContent = "";
 		work(true);
-		try { await onAction(act, values); close(); } catch { work(false); }
+		try { await onAction(act, values); close(); } catch (err) {
+			work(false);
+			failed.textContent = String(err);
+			modal.querySelector("input")?.focus();
+		}
 	};
 	modal.onkeydown = (e) => { if (e.key === "Escape" && !working) close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
 	modal.oninput = (e) => e.target.removeAttribute("aria-invalid");
@@ -564,8 +571,8 @@ function importDialog() {
 			<label class="rlabel">Transcript (.vtt, .srt, .txt)<input class="rfield" name="transcript" placeholder="/path/to/call.zoom.vtt" required></label>`,
 		actions: [{ act: "cancel", label: "Cancel" }, { act: "import", label: "Import", busy: "Importing…", def: true }],
 		onAction: async (_, v) => {
-			const path = await call("import_media", v);
-			await call("open_bundle", { path });
+			const path = await invoke("import_media", v);
+			await invoke("open_bundle", { path });
 			refreshLibrary();
 		},
 	});

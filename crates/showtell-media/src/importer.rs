@@ -25,12 +25,24 @@ fn constant_rate(average: u32) -> u32 {
     if (24..=60).contains(&average) { average } else { 30 }
 }
 
-/// Any video plus a transcript file becomes a new `import` bundle.
+/// Any video plus a transcript file becomes a new `import` bundle. An error's first line says what
+/// failed and for which file, for the person who chose them. The cause follows.
 pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title: Option<&str>, cadence: Cadence) -> Result<PathBuf> {
-    let probe = ffmpeg::probe(video)?;
-    let bytes = std::fs::read(transcript_file).with_context(|| format!("read {}", transcript_file.display()))?;
+    for file in [video, transcript_file] {
+        std::fs::File::open(file).with_context(|| match file.try_exists() {
+            Ok(false) => format!("There is no file at {}", file.display()),
+            _ => format!("{} cannot be opened", file.display()),
+        })?;
+    }
+    let vname = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let probe = ffmpeg::probe(video).map_err(|err| match err.is::<std::io::Error>() {
+        true => err,
+        false => err.context(format!("{vname} is not a video that can be read. Choose a video file, such as an .mp4, .mov, .mkv or .webm")),
+    })?;
     let fname = transcript_file.file_name().context("transcript path has no file name")?.to_string_lossy().into_owned();
-    let imported = import::parse_transcript(&bytes, &fname)?;
+    let imported = std::fs::read(transcript_file).map_err(Into::into).and_then(|bytes| import::parse_transcript(&bytes, &fname)).with_context(|| {
+        format!("{fname} is not a transcript that can be read. Choose a .vtt or .srt file, a text file with times, or a transcript.json from showtell")
+    })?;
 
     let (created_at, stamp) = now_stamps();
     let title = title
@@ -75,7 +87,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
             video: Video { file: "video.mp4".into(), width: probe.width, height: probe.height, fps, overlay: Overlay::Excluded, subtitles: None, extra: Default::default() },
             source: Some(Source {
                 kind: SourceKind::File,
-                name: video.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                name: vname.clone(),
                 width_px: probe.width,
                 height_px: probe.height,
                 id: None,
@@ -99,7 +111,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
     if let Err(failed) = fill() {
         // The next try gets an id of its own and would never find this folder.
         let _ = std::fs::remove_dir_all(&dir);
-        return Err(failed);
+        return Err(failed.context(format!("{vname} could not be made into a recording. The file may be damaged, or the disk may be full")));
     }
     std::fs::remove_file(&video_in)?;
     Ok(dir)
