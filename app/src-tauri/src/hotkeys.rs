@@ -91,7 +91,7 @@ pub fn escape_cancels(app: &AppHandle, on: bool) {
             shortcuts.on_shortcut(key, |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
                     let app = app.clone();
-                    std::thread::spawn(move || dispatch(&app, Input::Cancel));
+                    std::thread::spawn(move || actions::cancel(&app));
                 }
             })
         } else {

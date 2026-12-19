@@ -198,6 +198,33 @@ fn close_draw_windows(app: &AppHandle) {
     }
 }
 
+/// Esc, or Cancel on the capsule, during the countdown. The recording takes a moment to start, and what
+/// is asked for meanwhile arrives when it runs. Then it is undone.
+pub fn cancel(app: &AppHandle) -> bool {
+    if dispatch(app, Input::Cancel) {
+        return true;
+    }
+    let shared = core(app);
+    let mut c = shared.lock().unwrap();
+    let just_started = |r: &mut Recording| r.session.segments.len() == 1 && r.elapsed_ms() < 1000;
+    if c.phase != Phase::Recording {
+        return false;
+    }
+    let Some(mut rec) = c.rec.take_if(just_started) else { return false };
+    let _ = stop_segment(&mut rec);
+    let _ = std::fs::remove_dir_all(&rec.session.work_dir);
+    c.phase = Phase::Idle;
+    c.active_source_name = None;
+    c.source_fallback = None;
+    close(app, "capsule");
+    close(app, "overlay");
+    close_draw_windows(app);
+    show_panel(app);
+    drop(c);
+    emit_state(app);
+    true
+}
+
 /// Apply one state-machine input. Returns false when the current phase ignores it.
 pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let shared = core(app);
@@ -208,7 +235,9 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let from = c.phase;
     c.notice = None;
     #[cfg(target_os = "linux")]
-    crate::hotkeys::escape_cancels(app, to == Phase::Countdown);
+    if to == Phase::Countdown {
+        crate::hotkeys::escape_cancels(app, true);
+    }
     let res = match (from, to) {
         (_, Phase::Countdown) => start_countdown(app, &mut c),
         (Phase::Countdown, Phase::Recording) => begin_recording(app, &mut c),
@@ -247,6 +276,10 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
         }
         _ => Ok(()),
     };
+    #[cfg(target_os = "linux")]
+    if from == Phase::Countdown {
+        release_escape(app.clone());
+    }
     // A failed Draw or Resume leaves the recording as it was and says so.
     let keeps_recording = matches!((from, to), (Phase::Recording, Phase::Drawing) | (Phase::Paused, Phase::Recording));
     match res {
@@ -285,6 +318,20 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     drop(c);
     emit_state(app);
     true
+}
+
+/// Give Esc back a moment after the countdown. One that comes while the recording starts still means the
+/// countdown, and giving a key back loses what is typed on it for up to 100 ms.
+#[cfg(target_os = "linux")]
+fn release_escape(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let shared = core(&app);
+        let c = shared.lock().unwrap();
+        if c.phase != Phase::Countdown {
+            crate::hotkeys::escape_cancels(&app, false);
+        }
+    });
 }
 
 fn start_countdown(app: &AppHandle, c: &mut Core) -> Result<()> {

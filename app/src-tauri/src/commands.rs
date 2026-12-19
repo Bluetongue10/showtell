@@ -286,7 +286,7 @@ pub fn toggle_overlay(app: AppHandle) {
 }
 #[tauri::command]
 pub fn cancel_countdown(app: AppHandle) -> bool {
-    dispatch(&app, Input::Cancel)
+    actions::cancel(&app)
 }
 #[tauri::command]
 pub fn mark(app: AppHandle, at: Option<[i32; 2]>) -> bool {
