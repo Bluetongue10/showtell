@@ -193,7 +193,8 @@ fn draw_windows(app: &AppHandle) -> impl Iterator<Item = tauri::WebviewWindow> {
 
 fn close_draw_windows(app: &AppHandle) {
     for w in draw_windows(app) {
-        let _ = w.close();
+        // `close` only asks, and the answer to that is to end the drawing.
+        let _ = w.destroy();
     }
 }
 

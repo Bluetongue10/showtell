@@ -6,6 +6,7 @@ mod macos;
 mod media;
 mod state;
 
+use showtell_media::recorder::Input;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -81,6 +82,12 @@ fn main() {
                 api.prevent_close();
                 let app = app.clone();
                 std::thread::spawn(move || actions::panel_closed(&app));
+            }
+            // What Esc does there. Without the surface, the app would go on drawing.
+            RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label.starts_with("draw-") => {
+                api.prevent_close();
+                let app = app.clone();
+                std::thread::spawn(move || actions::dispatch(&app, Input::Cancel));
             }
             _ => {}
         });
