@@ -318,7 +318,10 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		return { shown: !img.hidden && img.complete && img.naturalWidth > 0, ph: document.getElementById("shot-ph").hidden, badge: badge.textContent, thumb: !!document.querySelector('[data-still="display:2"]').getAttribute("src") };
 	})()`);
 	check(pv.shown && pv.ph && pv.badge === "Live preview" && pv.thumb, `preview: the stage shows the still, badged "Live preview", and the other card has its thumbnail (${JSON.stringify(pv)})`);
-	check(!live[0].known && live.slice(1).every((s) => s.known === live[1].known && s.known), "preview: each request names the still it already has, and an answer without an image keeps the picture");
+	const shownLive = () => evaluate(`(async () => { const img = document.getElementById("live-img"); await img.decode(); return img.src; })()`);
+	const answered = live.filter((s) => s.tag), pictures = answered.map((s) => s.image).filter(Boolean);
+	check(!live[0].known && answered.every((s, i) => i === 0 || s.known === answered[i - 1].tag), "preview: each request names the still it already has");
+	check(pictures.length >= 2 && answered.length > pictures.length && (await shownLive()) === pictures.at(-1), `preview: the stage shows the newest picture, and an answer without an image keeps it (${answered.map((s) => s.image?.split("look=")[1] ?? "same").join(", ")}; shows ${(await shownLive()).split("look=")[1]})`);
 	await shot("preview-live.png");
 	let t0 = await evaluate("performance.now()");
 	await click('[data-pick-display="2"]');

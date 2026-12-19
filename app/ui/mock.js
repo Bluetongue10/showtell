@@ -111,7 +111,8 @@ const sources = {
 
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
 // d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable, ?failarea=x,y,w,h
-// makes them fail for one area, as for a monitor that was unplugged after the list was read,
+// makes them fail for one area, as for a monitor that was unplugged after the list was read, ?frozen keeps the screen
+// unchanged until the sources change,
 // ?lib=empty starts with no recordings, ?keep saves settings over a reload, as settings.json does, ?frames=40 fills the
 // reviewed recording with that many key frames.
 const SRC = params.get("src");
@@ -151,6 +152,7 @@ if (params.has("frames")) {
 /** Replaces what the next `list_sources` call finds, as if windows opened or a monitor was unplugged. */
 export function setSources(next) {
 	Object.assign(sources, structuredClone(next));
+	rearranged++;
 }
 
 /** The backend's fallback sentence for a saved source that cannot be found, or null. */
@@ -223,8 +225,11 @@ const state = {
 	error: phase === "error" ? { step: "screen capture", message: "ffmpeg x11grab exited with status 1: Cannot open display :0." } : null,
 };
 
-/** Every still the UI asked for: the area, when the request started and ended, and whether it was refused, so checks can count and time them. */
+/** Every still the UI asked for: the area, when the request started and ended, whether it was refused, and the tag and image of the answer. */
 export const stills = [];
+/** What the screen looks like: it changes with every second grab of an area, and when the sources do. */
+const grabbed = {};
+let rearranged = 0;
 const PREVIEW = params.get("preview");
 /** The backend grabs this many stills at once and refuses any more on the spot. */
 const MAX_GRABS = 2;
@@ -245,8 +250,11 @@ async function previewSource({ area, maxEdge, known }) {
 	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
 	if (state.phase !== "idle") throw { kind: "paused", message: "The preview is off outside the setup screen." };
 	const portrait = area[3] > area[2];
-	const tag = `${area}@${maxEdge}`;
-	return { tag, image: known === tag ? null : new URL(portrait ? "assets/clouds-tall.png" : "assets/clouds-desktop.png", import.meta.url).href, width: portrait ? 320 : 427, height: portrait ? 400 : 267, taken_ms: Date.now() };
+	grabbed[area] = (grabbed[area] ?? 0) + 1;
+	const look = `${rearranged}.${params.has("frozen") ? 0 : Math.floor((grabbed[area] - 1) / 2)}`;
+	entry.tag = `${area}@${maxEdge}#${look}`;
+	entry.image = known === entry.tag ? null : new URL(`assets/clouds-${portrait ? "tall" : "desktop"}.png?look=${look}`, import.meta.url).href;
+	return { tag: entry.tag, image: entry.image, width: portrait ? 320 : 427, height: portrait ? 400 : 267, taken_ms: Date.now() };
 }
 
 const listeners = {};
