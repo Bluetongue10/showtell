@@ -15,7 +15,8 @@ pub use server::Registration;
 
 const BEGIN: &str = "<!-- showtell:begin -->";
 const END: &str = "<!-- showtell:end -->";
-// Frontmatter has to start the file, so it sits outside the block and is only written once.
+// Frontmatter has to start the file, so it sits outside the block and is only written once. A removal
+// compares with it, so when this text changes, compare with the old one as well.
 const FRONTMATTER: &str = "---\nname: showtell\ndescription: Read the user's showtell screen recordings and meetings, with what was said, drawn, marked and on screen at any moment. Use when the user mentions a recording, a walkthrough, a screen capture, a meeting or something they showed you, or gives a .showtell path.\n---\n\n";
 
 /// What the skill file says more when the app has showtell's MCP server.
@@ -89,24 +90,23 @@ pub fn install(path: &Path, exe: &Path, mcp: bool) -> Result<Change> {
     let after = match &before {
         None => format!("{FRONTMATTER}{block}\n"),
         Some(text) => {
-            let (head, tail) = around_block(text, path)?;
+            let (head, tail) = around_block(text, path)?.unwrap_or((text, "\n"));
             format!("{head}{block}{tail}")
         }
     };
     Ok(Change { path: path.into(), before, after: Some(after) })
 }
 
-/// The change that takes showtell's text out of `path`, and the file with it when nothing of the
-/// user's is left.
+/// The change that takes showtell's block out of `path`, and the file with it when what is left is
+/// as showtell wrote it.
 pub fn remove(path: &Path) -> Result<Change> {
     let before = read(path)?;
     let after = match &before {
         None => None,
         Some(text) => {
-            let (head, tail) = around_block(text, path)?;
+            let (head, tail) = around_block(text, path)?.unwrap_or((text, ""));
             let rest = format!("{head}{}", tail.strip_prefix('\n').unwrap_or(tail));
-            let body = rest.strip_prefix("---\n").and_then(|r| r.split_once("\n---")).map_or(rest.as_str(), |(_, body)| body);
-            (!body.trim().is_empty()).then_some(rest)
+            (!["", FRONTMATTER.trim()].contains(&rest.trim())).then_some(rest)
         }
     };
     Ok(Change { path: path.into(), before, after })
@@ -156,11 +156,14 @@ fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// The text before and after showtell's block.
-fn around_block<'a>(text: &'a str, path: &Path) -> Result<(&'a str, &'a str)> {
+/// The text before and after showtell's block. `None` for a file of showtell's whose block was taken
+/// out, which a removal leaves when the user had changed the rest.
+fn around_block<'a>(text: &'a str, path: &Path) -> Result<Option<(&'a str, &'a str)>> {
     let split = text.split_once(BEGIN).and_then(|(head, rest)| rest.split_once(END).map(|(_, tail)| (head, tail)));
+    let frontmatter = text.strip_prefix("---\n").and_then(|r| r.split_once("\n---")).map_or("", |(inside, _)| inside);
     match split {
-        Some((head, tail)) if !head.contains(END) && !tail.contains(BEGIN) && !tail.contains(END) => Ok((head, tail)),
+        Some((head, tail)) if !head.contains(END) && !tail.contains(BEGIN) && !tail.contains(END) => Ok(Some((head, tail))),
+        None if frontmatter.lines().any(|l| l == "name: showtell") && !text.contains(BEGIN) && !text.contains(END) => Ok(None),
         _ => bail!("{} does not have one showtell block, so showtell left it alone. Move the file away and try again", path.display()),
     }
 }
@@ -248,11 +251,32 @@ mod tests {
     }
 
     #[test]
+    fn edits_to_the_frontmatter_survive_a_removal_and_a_new_install() {
+        let home = Home::new("frontmatter");
+        let path = home.skill();
+        for (from, to) in [("Read the user's", "My own words."), ("description:", "allowed-tools: Bash(showtell:*)\ndescription:"), ("---\n\n", "---\nMy first line.\n\n")] {
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+            install(&path, &exe("a"), false).unwrap().apply().unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mine = text.replace(from, to);
+            assert_ne!(mine, text);
+            std::fs::write(&path, &mine).unwrap();
+
+            remove(&path).unwrap().apply().unwrap();
+            let left = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(left, mine[..mine.find(BEGIN).unwrap()], "only the block goes");
+            assert!(!remove(&path).unwrap().is_needed());
+            install(&path, &exe("a"), false).unwrap().apply().unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+        }
+    }
+
+    #[test]
     fn a_file_showtell_did_not_write_is_left_alone() {
         let home = Home::new("foreign");
         let path = home.skill();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        for text in ["another tool's skill", "<!-- showtell:begin -->\nno end", "<!-- showtell:end --> <!-- showtell:begin -->"] {
+        for text in ["another tool's skill", "---\nname: screenshots\n---\n\nname: showtell\n", "<!-- showtell:begin -->\nno end", "<!-- showtell:end --> <!-- showtell:begin -->"] {
             std::fs::write(&path, text).unwrap();
             assert!(install(&path, &exe("a"), false).is_err() && remove(&path).is_err(), "{text}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
