@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use showtell_core::bundle::{read_bundle, write_bundle_files};
+use serde_json::Value;
 use showtell_core::Manifest;
 
 pub const WALK: &str = "01JFBFIXTUREWALKTHROUGH000";
@@ -50,6 +51,18 @@ impl Lib {
         let (mut m, t) = read_bundle(&self.0.join("walkthrough.showtell")).unwrap();
         edit(&mut m);
         write_bundle_files(&self.0.join(name), &m, &t).unwrap();
+    }
+
+    /// Adds a recording with a drawing of a kind that this version does not know, as a newer
+    /// showtell might write.
+    pub fn add_unreadable(&self, name: &str, edit: impl FnOnce(&mut Manifest)) {
+        let folder = name.strip_suffix(".showtell").unwrap();
+        self.add(folder, edit);
+        let path = self.0.join(folder).join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["annotations"][0]["kind"] = "hologram".into();
+        std::fs::write(path, m.to_string()).unwrap();
+        std::fs::rename(self.0.join(folder), self.0.join(name)).unwrap();
     }
 }
 

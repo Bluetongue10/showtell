@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use showtell_core::library::{Filter, FrameRow, Library, Moment, QueryError, Recording};
+use showtell_core::library::{Filter, FrameRow, Library, Moment, Named, QueryError, Recording};
 use showtell_core::picture::png_within;
 use showtell_core::timecode::parse_span;
 use showtell_core::{Mode, Ms, Speaker, Word};
@@ -89,37 +89,37 @@ pub fn all() -> Vec<Tool> {
             "latest_recording",
             "Latest recording",
             "Returns the newest recording: its manifest (drawings, marks and key frames, each with its time and file) and its README, a table of what was said, drawn and shown. Start here when the user says they recorded or showed you something.",
-            |lib, a: LatestRecording| whole(&lib.latest(a.mode)?),
+            |lib, a: LatestRecording| about(lib.latest(a.mode)?, |rec, _| whole(rec)),
         ),
         Tool::new(
             "get_recording",
             "Get a recording",
             "Returns one recording: its manifest (drawings, marks and key frames, each with its time and file) and its README, a table of what was said, drawn and shown. With id@moment, returns only the frame, drawings and words at that moment.",
-            get_recording,
+            |lib, a: GetRecording| about(lib.resolve(&a.id)?, get_recording),
         ),
         Tool::new(
             "get_transcript",
             "Get what was said",
             "Returns what was said, with speakers and times. Give start_ms and end_ms, or id@moment for the 4 s either side of a moment, to read a part.",
-            get_transcript,
+            |lib, a: GetTranscript| about(lib.resolve(&a.id)?, |rec, at| get_transcript(rec, at, a)),
         ),
         Tool::new(
             "get_annotations",
             "Get drawings and marks",
             "Returns what the user drew and marked, each with its position, the words said around it and the key frame that shows it.",
-            get_annotations,
+            |lib, a: GetAnnotations| about(lib.resolve(&a.id)?, |rec, at| get_annotations(rec, at, a)),
         ),
         Tool::new(
             "get_frame",
             "See the screen at a moment",
             "Returns a picture of the screen at one moment, named by a frame_id, a t_ms or id@moment. It is the key frame that shows the drawing or is within 2 s of the time, and otherwise the exact frame from the video. Use crop to look closely at what a drawing or mark points at.",
-            get_frame,
+            |lib, a: GetFrame| about(lib.resolve(&a.id)?, |rec, at| get_frame(rec, at, a)),
         ),
         Tool::new(
             "get_frames_near",
             "See the screen around a moment",
             "Returns pictures of the key frames around a time, to see what changed. If none is within 2 s of the time, the exact frame is one of them.",
-            get_frames_near,
+            |lib, a: GetFramesNear| about(lib.resolve(&a.id)?, |rec, at| get_frames_near(rec, at, a)),
         ),
         Tool::new(
             "search_transcripts",
@@ -162,6 +162,20 @@ struct LatestRecording {
     mode: Option<Mode>,
 }
 
+/// An answer about one recording, and which newer ones were skipped.
+fn about(named: Named, answer: impl FnOnce(&Recording, Option<Moment>) -> Result<Content>) -> Result<Content> {
+    match answer(&named.rec, named.at) {
+        Ok(mut out) => {
+            out.extend(skipped(&named.skipped));
+            Ok(out)
+        }
+        Err(e) => Err(match e.downcast::<QueryError>() {
+            Ok(e) => e.noting(&named.skipped).into(),
+            Err(e) => e,
+        }),
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GetRecording {
@@ -169,10 +183,10 @@ struct GetRecording {
     id: String,
 }
 
-fn get_recording(lib: &Library, a: GetRecording) -> Result<Content> {
-    match lib.resolve(&a.id)? {
-        (rec, None) => whole(&rec),
-        (rec, Some(at)) => Ok(vec![text(serde_json::to_string(&moment_view(&rec, &at, &rec.transcript()?)?)?)]),
+fn get_recording(rec: &Recording, at: Option<Moment>) -> Result<Content> {
+    match at {
+        None => whole(rec),
+        Some(at) => Ok(vec![text(serde_json::to_string(&moment_view(rec, &at, &rec.transcript()?)?)?)]),
     }
 }
 
@@ -222,16 +236,15 @@ struct Words {
     words: Vec<Word>,
 }
 
-fn get_transcript(lib: &Library, a: GetTranscript) -> Result<Content> {
-    let (rec, at) = lib.resolve(&a.id)?;
-    let (from, to) = span(&rec, at.as_ref(), a.start_ms, a.end_ms)?;
+fn get_transcript(rec: &Recording, at: Option<Moment>, a: GetTranscript) -> Result<Content> {
+    let (from, to) = span(rec, at.as_ref(), a.start_ms, a.end_ms)?;
     let mut whole = rec.transcript()?;
     let tracks: Vec<String> = a.tracks.iter().flatten().map(name).collect();
     whole.segments.retain(|s| tracks.is_empty() || tracks.contains(&name(&s.track)));
-    let t = said(&rec, &whole, from, to, &a.speakers.unwrap_or_default())?;
+    let t = said(rec, &whole, from, to, &a.speakers.unwrap_or_default())?;
     let nothing = t.segments.is_empty();
     let mut out = vec![text(match a.format.unwrap_or(Format::Segments) {
-        Format::Segments => serde_json::to_string(&transcript_slice(&rec, t))?,
+        Format::Segments => serde_json::to_string(&transcript_slice(rec, t))?,
         Format::Words => serde_json::to_string(&Words { id: rec.manifest.id.clone(), speakers: t.speakers, words: t.words })?,
         Format::Text => transcript_text(&t),
     })];
@@ -264,8 +277,7 @@ struct GetAnnotations {
     end_ms: Option<Ms>,
 }
 
-fn get_annotations(lib: &Library, a: GetAnnotations) -> Result<Content> {
-    let (rec, at) = lib.resolve(&a.id)?;
+fn get_annotations(rec: &Recording, at: Option<Moment>, a: GetAnnotations) -> Result<Content> {
     let kinds: Vec<String> = a.kinds.iter().flatten().map(name).collect();
     let mut rows = rec.marks(&rec.transcript()?, &kinds, at.as_ref());
     rows.retain(|r| a.start_ms.is_none_or(|t| r.t_ms >= t) && a.end_ms.is_none_or(|t| r.t_ms <= t));
@@ -294,8 +306,7 @@ struct GetFrame {
     max_edge: Option<u32>,
 }
 
-fn get_frame(lib: &Library, a: GetFrame) -> Result<Content> {
-    let (rec, at) = lib.resolve(&a.id)?;
+fn get_frame(rec: &Recording, at: Option<Moment>, a: GetFrame) -> Result<Content> {
     let at = match (at, &a.frame_id, a.t_ms) {
         (Some(at), None, None) => at,
         (None, Some(id), None) => rec.moment(id)?,
@@ -304,9 +315,9 @@ fn get_frame(lib: &Library, a: GetFrame) -> Result<Content> {
     };
     let t = rec.transcript()?;
     let row = match (a.crop.unwrap_or(false), a.clean.unwrap_or(false)) {
-        (true, clean) => crop_at(&rec, Some(&at), &t, clean)?,
-        (false, true) => clean_frame_at(&rec, &at, &t)?,
-        (false, false) => frame_at(&rec, &at, &t, false)?,
+        (true, clean) => crop_at(rec, Some(&at), &t, clean)?,
+        (false, true) => clean_frame_at(rec, &at, &t)?,
+        (false, false) => frame_at(rec, &at, &t, false)?,
     };
     picture(&row, edge(a.max_edge)?)
 }
@@ -327,8 +338,7 @@ struct GetFramesNear {
     max_edge: Option<u32>,
 }
 
-fn get_frames_near(lib: &Library, a: GetFramesNear) -> Result<Content> {
-    let (rec, at) = lib.resolve(&a.id)?;
+fn get_frames_near(rec: &Recording, at: Option<Moment>, a: GetFramesNear) -> Result<Content> {
     let at: Moment = match (at, a.t_ms) {
         (Some(at), None) => at,
         (None, Some(t)) => rec.time(t)?,
@@ -336,7 +346,7 @@ fn get_frames_near(lib: &Library, a: GetFramesNear) -> Result<Content> {
     };
     let max_edge = edge(a.max_edge)?;
     let limit = a.limit.unwrap_or(FRAMES).max(1);
-    let mut rows = frames_near(&rec, &at, a.window_ms.unwrap_or(WINDOW_MS), &rec.transcript()?, false)?;
+    let mut rows = frames_near(rec, &at, a.window_ms.unwrap_or(WINDOW_MS), &rec.transcript()?, false)?;
     let all = rows.len();
     rows.sort_by_key(|r| r.t_ms.abs_diff(at.t_ms));
     rows.truncate(limit);

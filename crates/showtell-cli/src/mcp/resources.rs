@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
-use showtell_core::library::{Library, Recording};
+use showtell_core::library::{Library, Named, Recording};
 use showtell_core::timecode::format_time;
 
 use crate::query::name;
@@ -42,7 +42,10 @@ pub fn templates() -> Value {
 
 pub fn read(lib: &Library, uri: &str) -> Result<Value> {
     let (id, file) = uri.strip_prefix(ROOT).and_then(|rest| rest.split_once('/')).with_context(|| format!("a resource here is {ROOT}<id>/<file>"))?;
-    let rec = lib.find(id)?;
+    let Named { rec, skipped, .. } = lib.find(id)?;
+    if let Some(why) = skipped.first() {
+        bail!("{id} is not clear, as a newer recording was skipped: {why}. Name a recording by its id, such as {}", rec.manifest.id);
+    }
     let readable = readable(&rec);
     let Some(mime) = mime(file).filter(|_| readable.contains(&file)) else {
         bail!("{id} has no file {file:?} that can be read here. It has {}", readable.join(", "));

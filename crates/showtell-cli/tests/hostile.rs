@@ -46,7 +46,8 @@ fn attach_writes_only_inside_the_bundle() {
 }
 
 /// Every read command, and every MCP tool and resource, on the walkthrough.
-const READS: [&[&str]; 11] = [
+const READS: [&[&str]; 12] = [
+    &["latest", "--path"],
     &["show", "walkthrough"],
     &["show", "walkthrough", "--json"],
     &["show", "walkthrough@a1"],
@@ -63,6 +64,7 @@ const READS: [&[&str]; 11] = [
 fn mcp_reads() -> Vec<(&'static str, Value)> {
     let tool = |name: &str, arguments: Value| ("tools/call", json!({ "name": name, "arguments": arguments }));
     let mut all = vec![
+        tool("latest_recording", json!({})),
         tool("get_recording", json!({ "id": "walkthrough" })),
         tool("get_transcript", json!({ "id": "walkthrough" })),
         tool("get_annotations", json!({ "id": "walkthrough" })),

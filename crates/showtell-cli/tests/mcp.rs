@@ -245,6 +245,32 @@ fn a_broken_recording_is_named_and_does_not_hide_the_others() {
 }
 
 #[test]
+fn a_newest_recording_that_cannot_be_read_is_named_with_the_one_before() {
+    let lib = Lib::new();
+    lib.add_unreadable("newer.showtell", |m| (m.id, m.created_at) = ("NEWER".into(), "2026-12-20T00:00:00Z".into()));
+    let mut c = Client::current(&lib);
+    let named = |said: &str| said.contains("skipped a recording: ") && said.contains("newer.showtell") && said.contains("hologram");
+    for (tool, arguments) in [
+        ("latest_recording", json!({})),
+        ("get_recording", json!({ "id": "latest" })),
+        ("get_recording", json!({ "id": "latest@0:01" })),
+        ("get_transcript", json!({ "id": "latest" })),
+        ("get_annotations", json!({ "id": "latest" })),
+        ("get_frame", json!({ "id": "latest", "t_ms": 1000 })),
+        ("get_frames_near", json!({ "id": "latest", "t_ms": 1000 })),
+    ] {
+        let answer = c.ok(tool, arguments);
+        assert!(answer.len() > 1 && named(text(answer.last().unwrap())), "{tool}");
+    }
+    assert!(named(&c.turned_down("get_frame", json!({ "id": "latest", "frame_id": "a99" }))));
+    assert!(c.turned_down("get_recording", json!({ "id": "NEWER" })).contains("hologram"));
+    // A file has no room for a remark, and giving that of another recording would pass for the latest.
+    let error = c.request("resources/read", json!({ "uri": "showtell://recordings/latest/README.md" }))["error"]["message"].clone();
+    assert!(error.as_str().unwrap().contains("newer.showtell"), "{error}");
+    assert!(c.request("resources/read", json!({ "uri": format!("showtell://recordings/{WALK}/README.md") }))["result"].is_object());
+}
+
+#[test]
 fn words_and_drawings_come_in_parts() {
     let lib = Lib::new();
     let mut c = Client::current(&lib);

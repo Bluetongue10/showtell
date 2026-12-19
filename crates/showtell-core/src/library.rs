@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
@@ -34,6 +34,18 @@ pub enum QueryError {
 
 type Result<T> = std::result::Result<T, QueryError>;
 
+impl QueryError {
+    /// Adds the recordings that were left out, which may hold what was not found.
+    pub fn noting(self, skipped: &[QueryError]) -> QueryError {
+        let note = |m: String| skipped.iter().fold(m, |m, e| format!("{m}\nskipped a recording: {e}"));
+        match self {
+            QueryError::NotFound(m) => QueryError::NotFound(note(m)),
+            QueryError::Usage(m) => QueryError::Usage(note(m)),
+            QueryError::Invalid(m) => QueryError::Invalid(note(m)),
+        }
+    }
+}
+
 /// Where recordings are kept: `SHOWTELL_LIBRARY`, or `~/Recordings/showtell`.
 pub fn library_dir() -> PathBuf {
     std::env::var_os("SHOWTELL_LIBRARY")
@@ -49,7 +61,30 @@ pub struct Library {
 pub struct Listing {
     /// Newest first.
     pub recordings: Vec<Recording>,
-    /// Folders that hold a manifest that could not be used, and why.
+    /// Newest first.
+    pub skipped: Vec<Skipped>,
+}
+
+/// A folder that holds a manifest that could not be used.
+#[derive(Debug)]
+pub struct Skipped {
+    pub why: QueryError,
+    dir: PathBuf,
+    /// When its manifest came into the library.
+    came: Option<SystemTime>,
+    /// What can be told of the recording all the same.
+    id: Option<String>,
+    mode: Option<Mode>,
+    /// If the manifest does not tell, then when it came, which is later.
+    created_at: String,
+}
+
+/// The recording that a reference names.
+#[derive(Debug)]
+pub struct Named {
+    pub rec: Recording,
+    pub at: Option<Moment>,
+    /// For `latest`, why each recording that may be newer was skipped.
     pub skipped: Vec<QueryError>,
 }
 
@@ -183,16 +218,17 @@ impl Library {
     pub fn finished_since(&self, seen: &Finished) -> Listing {
         let mut out = Listing::default();
         let finished = self.finished().unwrap_or_else(|e| {
-            out.skipped.push(QueryError::Invalid(format!("reading {}: {e}", self.root.display())));
+            out.skipped.push(Skipped::new(&self.root, QueryError::Invalid(format!("reading {}: {e}", self.root.display()))));
             Finished::new()
         });
         for dir in finished.keys().filter(|dir| !seen.contains_key(*dir)) {
             match Recording::load(dir) {
                 Ok(r) => out.recordings.push(r),
-                Err(e) => out.skipped.push(e),
+                Err(e) => out.skipped.push(Skipped::new(dir, e)),
             }
         }
         out.recordings.sort_by(|a, b| b.age_key().cmp(&a.age_key()));
+        out.skipped.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         out
     }
 
@@ -227,7 +263,8 @@ impl Library {
     /// The newest `limit` recordings that match. One with a broken transcript is listed without its
     /// speakers, and named in `skipped`.
     pub fn summaries(&self, filter: &Filter, limit: usize) -> Summaries {
-        let Listing { recordings, mut skipped } = self.matching(filter);
+        let Listing { recordings, skipped } = self.matching(filter);
+        let mut skipped = reasons(skipped);
         let rows = recordings.iter().take(limit).map(|r| {
             let t = r.transcript().unwrap_or_else(|e| {
                 skipped.push(e);
@@ -244,7 +281,7 @@ impl Library {
             return Err(QueryError::Usage("the query has no words in it".into()));
         }
         let Listing { recordings, skipped } = self.matching(filter);
-        let mut out = Found { hits: vec![], searched: 0, skipped };
+        let mut out = Found { hits: vec![], searched: 0, skipped: reasons(skipped) };
         for rec in &recordings {
             match rec.transcript() {
                 Ok(t) => {
@@ -261,10 +298,14 @@ impl Library {
     }
 
     /// The newest recording, of one mode if given.
-    pub fn latest(&self, mode: Option<Mode>) -> Result<Recording> {
+    pub fn latest(&self, mode: Option<Mode>) -> Result<Named> {
         let mut all = self.recordings();
         all.keep(mode, None);
-        all.recordings.into_iter().next().ok_or_else(|| self.none_found(mode, None))
+        let Some(rec) = all.recordings.into_iter().next() else {
+            return Err(reasons(all.skipped).into_iter().next().unwrap_or_else(|| self.none_found(mode, None)));
+        };
+        all.skipped.retain(|s| s.created_at >= rec.manifest.created_at);
+        Ok(Named { rec, at: None, skipped: reasons(all.skipped) })
     }
 
     /// The error when there is no newest recording.
@@ -275,30 +316,38 @@ impl Library {
     }
 
     /// Finds a recording by `latest`, manifest id, folder name, path, or a unique start of its id.
-    pub fn find(&self, reference: &str) -> Result<Recording> {
+    pub fn find(&self, reference: &str) -> Result<Named> {
         match reference {
             "" => return Err(QueryError::Usage("the recording is empty; give `latest`, an id, a folder name or a path".into())),
             "latest" => return self.latest(None),
             _ => {}
         }
-        let all = self.recordings().recordings;
-        let mut found: Vec<&Recording> = all.iter().filter(|r| r.manifest.id == reference).collect();
+        let named = |rec: Result<Recording>| rec.map(|rec| Named { rec, at: None, skipped: vec![] });
+        let Listing { recordings, skipped } = self.recordings();
+        let readable = recordings.iter().map(|r| (r.manifest.id.as_str(), &r.dir, Ok(r)));
+        // An id may also mean a recording that cannot be read, and then the answer is why.
+        let unreadable = skipped.iter().filter_map(|s| Some((s.id.as_deref()?, &s.dir, Err(&s.why))));
+        let all: Vec<_> = readable.chain(unreadable.filter(|(id, ..)| recordings.iter().all(|r| r.manifest.id != *id))).collect();
+        let mut found: Vec<_> = all.iter().filter(|(id, ..)| *id == reference).collect();
         if found.is_empty() {
             let is_name = matches!(Path::new(reference).components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
             let in_library = [self.root.join(reference), self.root.join(format!("{reference}.{BUNDLE_EXT}"))];
             let by_name = in_library.iter().find(|d| is_name && d.is_dir());
             let path = Path::new(reference);
             if let Some(dir) = by_name.map(PathBuf::as_path).or_else(|| path.is_dir().then_some(path)) {
-                return Recording::load(dir);
+                return named(Recording::load(dir));
             }
             let start = reference.to_lowercase();
-            found = all.iter().filter(|r| r.manifest.id.to_lowercase().starts_with(&start)).collect();
+            found = all.iter().filter(|(id, ..)| id.to_lowercase().starts_with(&start)).collect();
         }
         match found[..] {
-            [one] => Ok(one.clone()),
-            [] => Err(QueryError::NotFound(format!("no recording matches {reference:?} in {}", self.root.display()))),
+            [(_, _, one)] => named(one.cloned().map_err(Clone::clone)),
+            [] => {
+                let nameless: Vec<QueryError> = skipped.iter().filter(|s| s.id.is_none()).map(|s| s.why.clone()).collect();
+                Err(QueryError::NotFound(format!("no recording matches {reference:?} in {}", self.root.display())).noting(&nameless))
+            }
             _ => {
-                let names: Vec<String> = found.iter().take(5).map(|r| format!("\n  {} {}", r.manifest.id, r.dir.display())).collect();
+                let names: Vec<String> = found.iter().take(5).map(|(id, dir, _)| format!("\n  {id} {}", dir.display())).collect();
                 let more = if found.len() > names.len() { "\n  …" } else { "" };
                 Err(QueryError::Usage(format!("{reference:?} matches {} recordings; use more of the id, or a path:{}{more}", found.len(), names.concat())))
             }
@@ -307,22 +356,48 @@ impl Library {
 
     /// Like `find`, and also takes `<recording>@<moment>`, where the moment is a time, an
     /// annotation id or a key frame id.
-    pub fn resolve(&self, reference: &str) -> Result<(Recording, Option<Moment>)> {
+    pub fn resolve(&self, reference: &str) -> Result<Named> {
         match (self.find(reference), reference.rsplit_once('@')) {
             (Err(QueryError::NotFound(_)), Some((rec, at))) => {
-                let rec = self.find(rec)?;
-                let moment = rec.moment(at)?;
-                Ok((rec, Some(moment)))
+                let found = self.find(rec)?;
+                let at = found.rec.moment(at).map_err(|e| e.noting(&found.skipped))?;
+                Ok(Named { at: Some(at), ..found })
             }
-            (found, _) => Ok((found?, None)),
+            (found, _) => found,
         }
     }
 }
 
+/// When a file was written here. A copy or an unpacked zip may keep an old time of writing, or one
+/// ahead of this clock, but is created when it comes.
+fn came(file: &Path) -> Option<SystemTime> {
+    let (now, file) = (SystemTime::now(), file.metadata().ok()?);
+    [file.created(), file.modified()].into_iter().flatten().filter(|t| *t <= now).max()
+}
+
+/// Why each was skipped.
+pub fn reasons(skipped: Vec<Skipped>) -> Vec<QueryError> {
+    skipped.into_iter().map(|s| s.why).collect()
+}
+
+impl Skipped {
+    fn new(dir: &Path, why: QueryError) -> Skipped {
+        let path = dir.join("manifest.json");
+        let bytes = kind_inside(dir, &path).and_then(|_| std::fs::read(&path)).unwrap_or_default();
+        let manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let text = |field: &str| manifest[field].as_str().map(str::to_owned);
+        let came = came(&path);
+        let came_at = || OffsetDateTime::from(came.unwrap_or_else(SystemTime::now)).format(&Rfc3339).unwrap_or_default();
+        Skipped { why, dir: dir.to_owned(), came, id: text("id"), mode: Mode::deserialize(&manifest["mode"]).ok(), created_at: text("created_at").unwrap_or_else(came_at) }
+    }
+}
+
 impl Listing {
-    /// Keeps the recordings of one mode if given, and those that finished after another if given.
+    /// Keeps the recordings of one mode if given, and those that finished after another if given. One
+    /// that was skipped stays if its mode is not known.
     pub fn keep(&mut self, mode: Option<Mode>, after: Option<&Recording>) {
         let after = after.map(Recording::finish_key);
+        self.skipped.retain(|s| mode.is_none_or(|m| s.mode.is_none_or(|its| its == m)) && after.is_none_or(|(finished, _)| s.came > finished));
         self.recordings.retain(|r| mode.is_none_or(|m| r.manifest.mode == m) && after.is_none_or(|a| r.finish_key() > a));
     }
 
@@ -362,12 +437,9 @@ impl Recording {
     }
 
     /// When the recording was finished, or came into the library. Its video is the last file written
-    /// before the manifest, and unlike the manifest no edit writes it again. A copy or an unpacked
-    /// zip may keep an old time of writing, or one ahead of this clock, but is created when it comes.
+    /// before the manifest, and unlike the manifest no edit writes it again.
     fn finished_at(&self) -> Option<SystemTime> {
-        let now = SystemTime::now();
-        let file = [self.manifest.video.file.as_str(), "manifest.json"].into_iter().find_map(|f| self.dir.join(f).metadata().ok())?;
-        [file.created(), file.modified()].into_iter().flatten().filter(|t| *t <= now).max()
+        [self.manifest.video.file.as_str(), "manifest.json"].into_iter().find_map(|f| came(&self.dir.join(f)))
     }
 
     /// Orders recordings by when they finished. That differs from when they were made if a long one
@@ -567,7 +639,7 @@ mod tests {
     }
 
     fn walk() -> Recording {
-        fixtures().find(WALK).unwrap()
+        fixtures().find(WALK).unwrap().rec
     }
 
     struct Scratch(PathBuf);
@@ -601,7 +673,7 @@ mod tests {
         let lib = fixtures();
         let dir = lib.root().join("walkthrough.showtell");
         for reference in [WALK, "01JFBFIXTUREW", "01jfbfixturew", "walkthrough.showtell", "walkthrough", dir.to_str().unwrap()] {
-            let r = lib.find(reference).unwrap_or_else(|e| panic!("{reference}: {e}"));
+            let r = lib.find(reference).unwrap_or_else(|e| panic!("{reference}: {e}")).rec;
             assert_eq!((r.manifest.id.as_str(), r.dir.as_path()), (WALK, dir.as_path()), "{reference}");
         }
         assert!(dir.is_absolute());
@@ -628,13 +700,13 @@ mod tests {
         let found = lib.recordings();
         let ids: Vec<&str> = found.recordings.iter().map(|r| r.manifest.id.as_str()).collect();
         assert_eq!(ids, ["NEW2", "NEW1", "OLD"]);
-        assert!(matches!(&found.skipped[..], [QueryError::Invalid(m)] if m.contains("broken.showtell")));
+        assert!(matches!(&found.skipped[..], [Skipped { why: QueryError::Invalid(m), .. }] if m.contains("broken.showtell")));
 
-        assert_eq!(lib.find("latest").unwrap().manifest.id, "NEW2");
-        assert_eq!(lib.latest(Some(Mode::Walkthrough)).unwrap().manifest.id, "NEW1");
+        assert_eq!(lib.find("latest").unwrap().rec.manifest.id, "NEW2");
+        assert_eq!(lib.latest(Some(Mode::Walkthrough)).unwrap().rec.manifest.id, "NEW1");
         let after = |id: &str| {
             let mut all = lib.recordings();
-            all.keep(None, Some(&lib.find(id).unwrap()));
+            all.keep(None, Some(&lib.find(id).unwrap().rec));
             all.recordings.into_iter().map(|r| r.manifest.id).collect::<Vec<_>>()
         };
         assert_eq!(after("OLD"), ["NEW2", "NEW1"]);
@@ -643,8 +715,8 @@ mod tests {
         assert!(matches!(lib.find("unfinished"), Err(QueryError::NotFound(_))));
         assert!(matches!(lib.find("broken"), Err(QueryError::Invalid(_))));
         // 2026-12-01T00:00:00Z
-        assert!(lib.find("OLD").unwrap().made_since(1_796_083_200_000));
-        assert!(!lib.find("OLD").unwrap().made_since(1_796_083_200_001));
+        assert!(lib.find("OLD").unwrap().rec.made_since(1_796_083_200_000));
+        assert!(!lib.find("OLD").unwrap().rec.made_since(1_796_083_200_001));
 
         let kept = |f: Filter| lib.matching(&f).recordings.into_iter().map(|r| r.manifest.id).collect::<Vec<_>>();
         assert_eq!(kept(Filter { mode: Some(Mode::Meeting), ..Filter::default() }), ["NEW2"]);
@@ -660,7 +732,7 @@ mod tests {
         let two = s.add("two.showtell", |_| {});
         let lib = Library::open(&s.0);
         assert!(matches!(lib.find(WALK), Err(QueryError::Usage(m)) if m.contains("one.showtell") && m.contains("two.showtell")));
-        assert_eq!(lib.find("two").unwrap().dir, two);
+        assert_eq!(lib.find("two").unwrap().rec.dir, two);
     }
 
     #[test]
@@ -673,7 +745,7 @@ mod tests {
     #[test]
     fn a_moment_is_a_time_a_drawing_or_a_frame() {
         let lib = fixtures();
-        let at = |r: &str| lib.resolve(r).map(|(_, m)| m.map(|m| (m.t_ms, m.annotation)));
+        let at = |r: &str| lib.resolve(r).map(|n| n.at.map(|m| (m.t_ms, m.annotation)));
         assert_eq!(at(WALK), Ok(None));
         assert_eq!(at("walkthrough@0:05.9"), Ok(Some((5900, None))));
         assert_eq!(at("walkthrough@5900"), Ok(Some((5900, None))));
@@ -689,8 +761,8 @@ mod tests {
         let s = Scratch::new();
         s.add("me@work.showtell", |_| {});
         let lib = Library::open(&s.0);
-        assert!(lib.resolve("me@work").unwrap().1.is_none());
-        assert_eq!(lib.resolve("me@work@a1").unwrap().1.unwrap().t_ms, 5900);
+        assert!(lib.resolve("me@work").unwrap().at.is_none());
+        assert_eq!(lib.resolve("me@work@a1").unwrap().at.unwrap().t_ms, 5900);
     }
 
     #[test]
@@ -739,8 +811,8 @@ mod tests {
         let [hit] = &hits[..] else { panic!("{hits:?}") };
         assert_eq!((hit.id.as_str(), hit.speaker.as_str()), (WALK, "you"));
         assert!(hit.text.contains("login button slides"), "{}", hit.text);
-        let (found, at) = lib.resolve(&format!("{}@{}", hit.id, format_time(hit.t_ms))).unwrap();
-        assert_eq!((found.dir, at.unwrap().t_ms), (r.dir, hit.t_ms));
+        let found = lib.resolve(&format!("{}@{}", hit.id, format_time(hit.t_ms))).unwrap();
+        assert_eq!((found.rec.dir, found.at.unwrap().t_ms), (r.dir, hit.t_ms));
     }
 
     #[test]

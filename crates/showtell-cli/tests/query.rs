@@ -429,3 +429,72 @@ fn a_wait_in_an_empty_library_can_be_resumed() {
     std::fs::rename(aside, lib.0.join("first.showtell")).unwrap();
     assert_eq!(run_path(&lib, &again), "first.showtell");
 }
+
+#[test]
+fn a_newest_recording_that_cannot_be_read_is_named() {
+    let lib = Lib::new();
+    let newest = lib.run(&["latest", "--path"]).out;
+    lib.add_unreadable("newer.showtell", |m| (m.id, m.created_at) = ("NEWER".into(), "2026-12-20T00:00:00Z".into()));
+    let named = |err: &str| err.starts_with("warning: skipped a recording: ") && err.contains("newer.showtell") && err.contains("hologram");
+
+    for args in [&["latest", "--path"][..], &["latest", "--mode", "walkthrough"], &["show", "latest"], &["show", "latest@0:01"], &["transcript", "latest"], &["marks", "latest"], &["frames", "latest"]] {
+        let o = lib.run(args);
+        assert!(o.code == 0 && !o.out.is_empty() && named(&o.err), "{args:?}: {} {}", o.code, o.err);
+    }
+    assert_eq!(lib.run(&["latest", "--path"]).out, newest);
+    let o = lib.run(&["show", "latest@a99"]);
+    assert!(o.code == 1 && o.err.contains("newer.showtell"), "the drawing may be in the one that was skipped: {}", o.err);
+    assert_eq!(lib.run(&["latest", "--mode", "meeting"]).err, "", "it is of another mode");
+
+    // It is there, so it is not `not found`.
+    for reference in ["NEWER", "newe", "newer.showtell", "newer@a1", "NEWER@a1"] {
+        let o = lib.run(&["show", reference]);
+        assert!(o.code == 3 && o.err.contains("hologram"), "{reference}: {} {}", o.code, o.err);
+    }
+
+    // One that is older than the latest is of no interest.
+    lib.add("newest.showtell", |m| (m.id, m.created_at) = ("NEWEST".into(), "2026-12-20T00:00:01Z".into()));
+    assert_eq!(lib.run(&["latest", "--path"]).err, "");
+    assert_eq!(lib.run(&["show", "NEWEST"]).err, "");
+
+    // With nothing else there, the answer is why.
+    for folder in ["newest", "walkthrough", "meeting"] {
+        std::fs::remove_dir_all(lib.0.join(folder).with_extension("showtell")).unwrap();
+    }
+    let o = lib.run(&["latest"]);
+    assert!(o.code == 3 && o.err.contains("hologram"), "{} {}", o.code, o.err);
+    assert_eq!(lib.run(&["latest", "--mode", "meeting"]).code, 1);
+}
+
+#[test]
+fn a_manifest_that_is_cut_short_is_named_too() {
+    let lib = Lib::new();
+    let dir = lib.0.join("short.showtell");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), "{\"id\": \"SHORT\", ").unwrap();
+    for (code, args) in [(0, ["latest", "--path"]), (1, ["show", "SHORT"])] {
+        let o = lib.run(&args);
+        assert!(o.code == code && o.err.contains("skipped a recording: ") && o.err.contains("short.showtell"), "{args:?}: {} {}", o.code, o.err);
+    }
+    // It was there before the next recording began, so it is not a newer one.
+    lib.add("next.showtell", |m| (m.id, m.created_at) = ("NEXT".into(), "2099-01-01T00:00:00Z".into()));
+    assert_eq!(lib.run(&["latest", "--path"]).err, "");
+}
+
+#[test]
+fn a_wait_ends_when_the_next_recording_cannot_be_read() {
+    let lib = Lib::new();
+    let (any, meeting) = (wait(&lib, &[]), wait(&lib, &["--mode", "meeting"]));
+    lib.add_unreadable("broken.showtell", |m| m.id = "BROKEN".into());
+    let o = any.wait_with_output().unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.code() == Some(3) && err.contains("broken.showtell") && err.contains("hologram"), "{err}");
+    let again: Vec<String> = err.trim().split("run: showtell ").nth(1).unwrap().split(' ').map(str::to_owned).collect();
+
+    // The command that resumes it does not end at the same recording, but still names it.
+    let o = lib.run(&[&again.iter().map(String::as_str).collect::<Vec<_>>()[..], &["--timeout", "2500ms"]].concat());
+    assert!(o.code == 1 && o.err.starts_with("warning: skipped a recording: ") && o.err.contains("broken.showtell"), "{} {}", o.code, o.err);
+    lib.add("good.showtell", |m| (m.id, m.mode) = ("GOOD".into(), showtell_core::Mode::Meeting));
+    assert_eq!(run_path(&lib, &again), "good.showtell");
+    assert_eq!(waited(meeting), ("good.showtell".into(), String::new()), "a walkthrough does not end a wait for a meeting");
+}

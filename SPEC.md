@@ -362,6 +362,8 @@ Every path a command prints is absolute. For a whole recording, `show` and `late
 
 `<id>` is `latest`, a manifest id or a unique start of one, a folder name, or a path. `<id>@<moment>` names one moment in a recording. The moment is a time, or the id of a drawing, mark or key frame: `latest@0:09.6`, `latest@a1`, `latest@f03`. `search` and `marks` print this form, and `show`, `transcript`, `marks` and `frames` take it. Printed times keep their milliseconds, so they read back exactly.
 
+A newer recording than the one `latest` gives may exist that cannot be read, such as one written by a newer showtell. It is then named on stderr, or in a last piece of text from the MCP server, so an older recording never passes for the newest. Its own id gives exit code 3. `latest --wait` ends with that code when the recording it waited for cannot be read.
+
 | Command | Does |
 |---|---|
 | `showtell list [--mode M] [--since 7d] [--limit N] [--json]` | Lists recordings, newest first |

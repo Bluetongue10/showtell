@@ -12,7 +12,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
-use showtell_core::library::{library_dir, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, QueryError, Recording};
+use showtell_core::library::{library_dir, reasons, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, Named, QueryError, Recording};
 use showtell_core::readme::{clock, describe_annotation};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
@@ -263,43 +263,60 @@ fn list(lib: &Library, a: ListArgs) -> Result<String> {
 }
 
 fn latest(lib: &Library, a: LatestArgs) -> Result<String> {
+    let mode = a.mode.map(Mode::from);
+    let rec = if a.wait || a.after.is_some() { next(lib, &a, mode)? } else { read(lib.latest(mode)?).0 };
+    if a.path {
+        return Ok(format!("{}\n", rec.dir.display()));
+    }
+    show_whole(&rec, a.json)
+}
+
+/// The newest of the recordings that finished after one, or that finish while it waits.
+fn next(lib: &Library, a: &LatestArgs, mode: Option<Mode>) -> Result<Recording> {
     // Looked at first, so that whatever finishes from here on is new.
     let seen = lib.finished()?;
-    let mode = a.mode.map(Mode::from);
     let after = match a.after.as_deref() {
         None | Some(NONE) => None,
-        Some(r) => Some(lib.find(r)?),
+        Some(r) => Some(read(lib.find(r)?).0),
     };
-    let mut found = if a.wait && a.after.is_none() { Listing::default() } else { lib.recordings() };
+    let mut found = if a.after.is_some() { lib.recordings() } else { Listing::default() };
     found.keep(mode, after.as_ref());
+    if found.recordings.is_empty() && !a.wait {
+        return Err(reasons(found.skipped).into_iter().next().unwrap_or_else(|| lib.none_found(mode, after.as_ref())).into());
+    }
+    // These do not end the wait, or the command that resumes one would end at them every time.
+    warn_skipped(&reasons(std::mem::take(&mut found.skipped)));
     let deadline = Instant::now() + Duration::from_millis(a.timeout);
+    let mut unreadable = false;
     while found.recordings.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !a.wait {
-            return Err(lib.none_found(mode, after.as_ref()).into());
-        }
-        if left.is_zero() {
+        let broken = !found.skipped.is_empty();
+        // One that is being copied into the library may be whole a moment later.
+        if left.is_zero() || broken && unreadable {
             let all = lib.recordings();
             let mode = mode.map(|m| format!(" --mode {}", name(&m))).unwrap_or_default();
             let last = all.last_finished().map_or(NONE, |r| &r.manifest.id);
-            return Err(QueryError::NotFound(format!(
-                "no new recording after waiting {}; to keep waiting without missing one, run: showtell latest --wait{mode} --after {last}",
-                clock(a.timeout)
-            ))
+            let again = format!("to keep waiting without missing one, run: showtell latest --wait{mode} --after {last}");
+            return Err(match reasons(found.skipped).first() {
+                Some(why) => QueryError::Invalid(format!("the next recording cannot be read: {why}; {again}")),
+                None => QueryError::NotFound(format!("no new recording after waiting {}; {again}", clock(a.timeout))),
+            }
             .into());
         }
+        unreadable = broken;
         std::thread::sleep(left.min(POLL));
         found = lib.finished_since(&seen);
         found.keep(mode, None);
     }
-    let rec = &found.recordings[0];
-    if a.wait || a.after.is_some() {
-        also_new(&found.recordings[1..]);
-    }
-    if a.path {
-        return Ok(format!("{}\n", rec.dir.display()));
-    }
-    show_whole(rec, a.json)
+    warn_skipped(&reasons(found.skipped));
+    also_new(&found.recordings[1..]);
+    Ok(found.recordings.remove(0))
+}
+
+/// Takes what a reference named, once it has said which newer recordings were skipped.
+fn read(named: Named) -> (Recording, Option<Moment>) {
+    warn_skipped(&named.skipped);
+    (named.rec, named.at)
 }
 
 /// Names the recordings that are as new as the one shown.
@@ -312,7 +329,7 @@ fn also_new(others: &[Recording]) {
 }
 
 fn show(lib: &Library, of: &Of, json: bool) -> Result<String> {
-    match lib.resolve(&of.recording)? {
+    match read(lib.resolve(&of.recording)?) {
         (rec, None) => show_whole(&rec, json),
         (rec, Some(at)) => show_moment(&rec, &at, json),
     }
@@ -385,7 +402,7 @@ fn timeline(marks: &[Annotation], frames: &[FrameRow], frame_text: impl Fn(&Fram
 }
 
 fn transcript(lib: &Library, a: TranscriptArgs) -> Result<String> {
-    let (rec, at) = lib.resolve(&a.of.recording)?;
+    let (rec, at) = read(lib.resolve(&a.of.recording)?);
     let (from, to) = span(&rec, at.as_ref(), a.from, a.to)?;
     let t = said(&rec, &rec.transcript()?, from, to, &a.speaker)?;
     if t.segments.is_empty() {
@@ -435,7 +452,7 @@ pub fn transcript_slice(rec: &Recording, t: Transcript) -> TranscriptSlice {
 }
 
 fn marks(lib: &Library, a: MarksArgs) -> Result<String> {
-    let (rec, at) = lib.resolve(&a.of.recording)?;
+    let (rec, at) = read(lib.resolve(&a.of.recording)?);
     let t = rec.transcript()?;
     let rows: Vec<MarkRow> = rec.marks(&t, &a.kind, at.as_ref());
     if rows.is_empty() {
@@ -458,7 +475,7 @@ fn marks(lib: &Library, a: MarksArgs) -> Result<String> {
 }
 
 fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
-    let (rec, moment) = lib.resolve(&a.of.recording)?;
+    let (rec, moment) = read(lib.resolve(&a.of.recording)?);
     let at = match (moment, a.near) {
         (Some(_), Some(_)) => return Err(usage("give a moment after the @, or --near, not both")),
         (None, Some(t)) => Some(rec.time(t)?),
