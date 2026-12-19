@@ -176,12 +176,17 @@ impl Library {
     /// Every finished recording. A folder without a `manifest.json` is still being written, or is
     /// not a recording, and is left out.
     pub fn recordings(&self) -> Listing {
+        self.finished_since(&Finished::new())
+    }
+
+    /// The finished recordings whose folders are not in `seen`.
+    pub fn finished_since(&self, seen: &Finished) -> Listing {
         let mut out = Listing::default();
         let finished = self.finished().unwrap_or_else(|e| {
             out.skipped.push(QueryError::Invalid(format!("reading {}: {e}", self.root.display())));
             Finished::new()
         });
-        for dir in finished.keys() {
+        for dir in finished.keys().filter(|dir| !seen.contains_key(*dir)) {
             match Recording::load(dir) {
                 Ok(r) => out.recordings.push(r),
                 Err(e) => out.skipped.push(e),
@@ -255,25 +260,25 @@ impl Library {
         Ok(out)
     }
 
-    /// The newest recording, of one mode if given, and made after `after` if given.
-    pub fn latest(&self, mode: Option<Mode>, after: Option<&Recording>) -> Result<Recording> {
-        self.recordings()
-            .recordings
-            .into_iter()
-            .filter(|r| mode.is_none_or(|m| r.manifest.mode == m))
-            .find(|r| after.is_none_or(|a| r.age_key() > a.age_key()))
-            .ok_or_else(|| {
-                let kind = if mode.is_some() { " of that mode" } else { "" };
-                let newer = after.map(|a| format!(" newer than {}", a.manifest.id)).unwrap_or_default();
-                QueryError::NotFound(format!("no recording{kind}{newer} in {}", self.root.display()))
-            })
+    /// The newest recording, of one mode if given.
+    pub fn latest(&self, mode: Option<Mode>) -> Result<Recording> {
+        let mut all = self.recordings();
+        all.keep(mode, None);
+        all.recordings.into_iter().next().ok_or_else(|| self.none_found(mode, None))
+    }
+
+    /// The error when there is no newest recording.
+    pub fn none_found(&self, mode: Option<Mode>, after: Option<&Recording>) -> QueryError {
+        let kind = if mode.is_some() { " of that mode" } else { "" };
+        let newer = after.map(|a| format!(" that finished after {}", a.manifest.id)).unwrap_or_default();
+        QueryError::NotFound(format!("no recording{kind}{newer} in {}", self.root.display()))
     }
 
     /// Finds a recording by `latest`, manifest id, folder name, path, or a unique start of its id.
     pub fn find(&self, reference: &str) -> Result<Recording> {
         match reference {
             "" => return Err(QueryError::Usage("the recording is empty; give `latest`, an id, a folder name or a path".into())),
-            "latest" => return self.latest(None, None),
+            "latest" => return self.latest(None),
             _ => {}
         }
         let all = self.recordings().recordings;
@@ -314,6 +319,19 @@ impl Library {
     }
 }
 
+impl Listing {
+    /// Keeps the recordings of one mode if given, and those that finished after another if given.
+    pub fn keep(&mut self, mode: Option<Mode>, after: Option<&Recording>) {
+        let after = after.map(Recording::finish_key);
+        self.recordings.retain(|r| mode.is_none_or(|m| r.manifest.mode == m) && after.is_none_or(|a| r.finish_key() > a));
+    }
+
+    /// The recording to wait after, so that none that finishes from now on is missed.
+    pub fn last_finished(&self) -> Option<&Recording> {
+        self.recordings.iter().max_by_key(|r| r.finish_key())
+    }
+}
+
 impl Recording {
     pub fn load(dir: &Path) -> Result<Recording> {
         let dir = absolute(dir);
@@ -341,6 +359,21 @@ impl Recording {
     /// settles two made in the same second.
     fn age_key(&self) -> (&str, &str) {
         (&self.manifest.created_at, &self.manifest.id)
+    }
+
+    /// When the recording was finished, or came into the library. Its video is the last file written
+    /// before the manifest, and unlike the manifest no edit writes it again. A copy or an unpacked
+    /// zip may keep an old time of writing, or one ahead of this clock, but is created when it comes.
+    fn finished_at(&self) -> Option<SystemTime> {
+        let now = SystemTime::now();
+        let file = [self.manifest.video.file.as_str(), "manifest.json"].into_iter().find_map(|f| self.dir.join(f).metadata().ok())?;
+        [file.created(), file.modified()].into_iter().flatten().filter(|t| *t <= now).max()
+    }
+
+    /// Orders recordings by when they finished. That differs from when they were made if a long one
+    /// overlaps a short one, or an old capture is processed again.
+    fn finish_key(&self) -> (Option<SystemTime>, (&str, &str)) {
+        (self.finished_at(), self.age_key())
     }
 
     /// Whether the recording was made at or after a Unix time in ms.
@@ -583,6 +616,8 @@ mod tests {
         let s = Scratch::new();
         s.add("a.showtell", |m| (m.id, m.created_at) = ("OLD".into(), "2026-12-01T00:00:00Z".into()));
         s.add("b.showtell", |m| (m.id, m.created_at, m.mode) = ("NEW2".into(), "2026-12-02T00:00:00Z".into(), Mode::Meeting));
+        // File times go up in steps of a few ms.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         s.add("c.showtell", |m| (m.id, m.created_at) = ("NEW1".into(), "2026-12-02T00:00:00Z".into()));
         s.add("not-a-bundle", |_| {});
         std::fs::create_dir_all(s.0.join("unfinished.showtell")).unwrap();
@@ -596,10 +631,15 @@ mod tests {
         assert!(matches!(&found.skipped[..], [QueryError::Invalid(m)] if m.contains("broken.showtell")));
 
         assert_eq!(lib.find("latest").unwrap().manifest.id, "NEW2");
-        assert_eq!(lib.latest(Some(Mode::Walkthrough), None).unwrap().manifest.id, "NEW1");
-        let newest = lib.find("NEW2").unwrap();
-        assert!(lib.latest(None, Some(&newest)).is_err());
-        assert_eq!(lib.latest(None, Some(&lib.find("NEW1").unwrap())).unwrap().manifest.id, "NEW2");
+        assert_eq!(lib.latest(Some(Mode::Walkthrough)).unwrap().manifest.id, "NEW1");
+        let after = |id: &str| {
+            let mut all = lib.recordings();
+            all.keep(None, Some(&lib.find(id).unwrap()));
+            all.recordings.into_iter().map(|r| r.manifest.id).collect::<Vec<_>>()
+        };
+        assert_eq!(after("OLD"), ["NEW2", "NEW1"]);
+        assert_eq!(after("NEW2"), ["NEW1"], "made earlier in the same second, and finished later");
+        assert!(after("NEW1").is_empty());
         assert!(matches!(lib.find("unfinished"), Err(QueryError::NotFound(_))));
         assert!(matches!(lib.find("broken"), Err(QueryError::Invalid(_))));
         // 2026-12-01T00:00:00Z

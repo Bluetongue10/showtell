@@ -89,7 +89,7 @@ pub fn all() -> Vec<Tool> {
             "latest_recording",
             "Latest recording",
             "Returns the newest recording: its manifest (drawings, marks and key frames, each with its time and file) and its README, a table of what was said, drawn and shown. Start here when the user says they recorded or showed you something.",
-            |lib, a: LatestRecording| whole(&lib.latest(a.mode, None)?),
+            |lib, a: LatestRecording| whole(&lib.latest(a.mode)?),
         ),
         Tool::new(
             "get_recording",

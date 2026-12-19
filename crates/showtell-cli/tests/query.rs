@@ -322,26 +322,110 @@ fn exit_codes_tell_not_found_from_bad_usage_from_a_broken_bundle() {
     assert!(o.out.contains(WALK) && o.err.contains("warning: ") && o.err.contains("meeting.showtell"), "{}", o.err);
 }
 
+/// A `latest --wait` that has begun, so that what is added from here on is new.
+fn wait(lib: &Lib, args: &[&str]) -> std::process::Child {
+    let mut c = lib.command(&[&["latest", "--wait", "--timeout", "30s", "--path"], args].concat());
+    let waiting = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    waiting
+}
+
+/// The folder it printed, and what it said besides.
+fn waited(child: std::process::Child) -> (String, String) {
+    let o = child.wait_with_output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (Path::new(text(o.stdout).trim()).file_name().unwrap_or_default().to_str().unwrap().to_owned(), text(o.stderr))
+}
+
+/// The command that a wait which timed out says to run next.
+fn resume(lib: &Lib, args: &[&str]) -> Vec<String> {
+    let o = lib.run(&[&["latest", "--wait", "--timeout", "100ms"], args].concat());
+    assert_eq!((o.code, o.out.as_str()), (1, ""));
+    let again = o.err.trim().split("run: showtell ").nth(1).unwrap_or_else(|| panic!("{}", o.err));
+    again.split(' ').map(str::to_owned).collect()
+}
+
+fn run_path(lib: &Lib, args: &[String]) -> String {
+    let args: Vec<&str> = args.iter().map(String::as_str).chain(["--timeout", "100ms", "--path"]).collect();
+    let o = lib.run(&args);
+    Path::new(o.out.trim()).file_name().unwrap_or_default().to_str().unwrap().to_owned()
+}
+
 #[test]
-fn latest_waits_for_the_next_recording() {
+fn latest_waits_for_the_next_recording_to_finish() {
     let lib = Lib::new();
-    let mut wait = lib.command(&["latest", "--wait", "--timeout", "60s", "--path"]);
-    let waiting = wait.stdout(std::process::Stdio::piped()).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
+    let waiting = wait(&lib, &[]);
     // Still being processed: the folder is there, its manifest is not.
     std::fs::create_dir_all(lib.0.join("next.showtell")).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     lib.add("next.showtell", |m| (m.id, m.created_at) = ("NEXT".into(), "2026-12-20T00:00:00Z".into()));
-    let done = waiting.wait_with_output().unwrap();
-    assert_eq!(String::from_utf8(done.stdout).unwrap().trim(), lib.0.join("next.showtell").to_str().unwrap());
+    assert_eq!(waited(waiting).0, "next.showtell");
+}
 
-    let o = lib.run(&["latest", "--wait", "--timeout", "100ms"]);
-    assert_eq!((o.code, o.out.as_str()), (1, ""));
-    let again = o.err.trim().split("run: showtell ").nth(1).unwrap_or_else(|| panic!("{}", o.err));
-    assert_eq!(again, "latest --wait --after NEXT");
-    // A recording that lands between two waits is not missed.
-    lib.add("later.showtell", |m| (m.id, m.created_at) = ("LATER".into(), "2026-12-20T00:10:00Z".into()));
-    let mut args: Vec<&str> = again.split(' ').collect();
-    args.push("--path");
-    assert_eq!(lib.ok(&args), "LIB/later.showtell\n");
+#[test]
+fn a_wait_ends_with_whatever_finishes_whenever_it_was_made() {
+    let lib = Lib::new();
+    lib.add("future.showtell", |m| (m.id, m.created_at) = ("FUTURE".into(), "2099-01-01T00:00:00Z".into()));
+    let (any, walkthrough, meeting) = (wait(&lib, &[]), wait(&lib, &["--mode", "walkthrough"]), wait(&lib, &["--mode", "meeting"]));
+    // It started before both fixtures did, and took longer.
+    lib.add("long.showtell", |m| (m.id, m.created_at) = ("LONG".into(), "2026-12-16T10:00:00Z".into()));
+    assert_eq!((waited(any).0.as_str(), waited(walkthrough).0.as_str()), ("long.showtell", "long.showtell"));
+    lib.add("meet.showtell", |m| (m.id, m.created_at, m.mode) = ("MEET".into(), "2026-12-16T09:00:00Z".into(), showtell_core::Mode::Meeting));
+    assert_eq!(waited(meeting).0, "meet.showtell");
+}
+
+#[test]
+fn a_wait_names_every_recording_that_finished_with_the_newest() {
+    let lib = Lib::new();
+    for (folder, id, day) in [("one", "ONE", 20), ("two", "TWO", 21)] {
+        lib.add(folder, |m| (m.id, m.created_at) = (id.into(), format!("2026-12-{day}T00:00:00Z")));
+    }
+    let waiting = wait(&lib, &[]);
+    for folder in ["one", "two"] {
+        std::fs::rename(lib.0.join(folder), lib.0.join(folder).with_extension("showtell")).unwrap();
+    }
+    let (folder, said) = waited(waiting);
+    assert_eq!(folder, "two.showtell");
+    assert_eq!(said, "also new: ONE\n");
+}
+
+#[test]
+fn the_command_that_resumes_a_wait_misses_nothing_and_repeats_nothing() {
+    let lib = Lib::new();
+    lib.add("future.showtell", |m| (m.id, m.created_at) = ("FUTURE".into(), "2099-01-01T00:00:00Z".into()));
+    // File times go up in steps of a few ms.
+    std::thread::sleep(Duration::from_millis(50));
+    lib.add("last.showtell", |m| m.id = "LAST".into());
+    let again = resume(&lib, &["--mode", "walkthrough"]);
+    assert_eq!(again.join(" "), "latest --wait --mode walkthrough --after LAST");
+    assert_eq!(run_path(&lib, &again), "");
+
+    // A new title writes the manifest again, which does not make the recording new.
+    let dir = lib.0.join("walkthrough.showtell");
+    let (mut m, t) = read_bundle(&dir).unwrap();
+    m.title = "Renamed".into();
+    write_bundle_files(&dir, &m, &t).unwrap();
+    assert_eq!(run_path(&lib, &again), "");
+
+    // What finishes between two waits is found, whenever it was made, and with an old file time, as
+    // from a zip, too.
+    lib.add("long.showtell", |m| (m.id, m.created_at) = ("LONG".into(), "2026-12-16T10:00:00Z".into()));
+    std::fs::File::create(lib.0.join("long.showtell/video.mp4")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(run_path(&lib, &again), "long.showtell");
+    assert_eq!(resume(&lib, &["--after", "LONG"]).join(" "), "latest --wait --after LONG");
+    assert_eq!(lib.run(&["latest", "--after", "LAST", "--path"]).out.trim(), lib.0.join("long.showtell").to_str().unwrap());
+    assert_eq!(lib.run(&["latest", "--after", "LONG", "--path"]).code, 1);
+}
+
+#[test]
+fn a_wait_in_an_empty_library_can_be_resumed() {
+    let lib = Lib::new();
+    let aside = lib.0.join("aside");
+    std::fs::rename(lib.0.join("meeting.showtell"), &aside).unwrap();
+    std::fs::remove_dir_all(lib.0.join("walkthrough.showtell")).unwrap();
+    let again = resume(&lib, &[]);
+    assert_eq!(again.join(" "), "latest --wait --after none");
+    assert_eq!(run_path(&lib, &again), "");
+    std::fs::rename(aside, lib.0.join("first.showtell")).unwrap();
+    assert_eq!(run_path(&lib, &again), "first.showtell");
 }

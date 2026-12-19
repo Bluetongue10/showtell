@@ -12,7 +12,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
-use showtell_core::library::{library_dir, said_around, Filter, FrameRow, Library, MarkRow, Moment, QueryError, Recording};
+use showtell_core::library::{library_dir, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, QueryError, Recording};
 use showtell_core::readme::{clock, describe_annotation};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
@@ -21,6 +21,10 @@ use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Spea
 use crate::exact_frame::{crop_at, frame_at, frames_near};
 
 const POLL: Duration = Duration::from_secs(1);
+/// Takes the place of a recording in `--after` when there was none yet.
+const NONE: &str = "none";
+/// How many more new recordings `latest` names.
+const NAMED: usize = 5;
 /// About ten minutes of talk. Past this, `show` leaves out speech with no drawing, mark or frame.
 const SHOW_ALL_WORDS: usize = 1500;
 
@@ -80,13 +84,14 @@ pub struct LatestArgs {
     /// Print only the path of the recording's folder.
     #[arg(long)]
     path: bool,
-    /// Wait until a recording newer than the current newest one is ready.
+    /// Wait for the next recording to be ready.
     #[arg(long)]
     wait: bool,
     /// How long to wait.
     #[arg(long, value_name = "LENGTH", value_parser = parse_span, default_value = "10m", requires = "wait")]
     timeout: u64,
-    /// Only a recording newer than this one. With `--wait`, one that is already there counts.
+    /// Only a recording that finished after this one, or `none` for any. With `--wait`, one that is
+    /// already there counts.
     #[arg(long, value_name = "RECORDING")]
     after: Option<String>,
 }
@@ -258,32 +263,52 @@ fn list(lib: &Library, a: ListArgs) -> Result<String> {
 }
 
 fn latest(lib: &Library, a: LatestArgs) -> Result<String> {
+    // Looked at first, so that whatever finishes from here on is new.
+    let seen = lib.finished()?;
     let mode = a.mode.map(Mode::from);
-    let after = match &a.after {
+    let after = match a.after.as_deref() {
+        None | Some(NONE) => None,
         Some(r) => Some(lib.find(r)?),
-        None if a.wait => lib.latest(None, None).ok(),
-        None => None,
     };
+    let mut found = if a.wait && a.after.is_none() { Listing::default() } else { lib.recordings() };
+    found.keep(mode, after.as_ref());
     let deadline = Instant::now() + Duration::from_millis(a.timeout);
-    let rec = loop {
-        match lib.latest(mode, after.as_ref()) {
-            Ok(r) => break r,
-            Err(e) if !a.wait => return Err(e.into()),
-            Err(e) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    let again = after.as_ref().map(|r| format!(" --after {}", r.manifest.id)).unwrap_or_default();
-                    let again = format!("to keep waiting without missing one, run: showtell latest --wait{again}");
-                    return Err(QueryError::NotFound(format!("{e} after waiting {}; {again}", clock(a.timeout))).into());
-                }
-                std::thread::sleep(left.min(POLL));
-            }
+    while found.recordings.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if !a.wait {
+            return Err(lib.none_found(mode, after.as_ref()).into());
         }
-    };
+        if left.is_zero() {
+            let all = lib.recordings();
+            let mode = mode.map(|m| format!(" --mode {}", name(&m))).unwrap_or_default();
+            let last = all.last_finished().map_or(NONE, |r| &r.manifest.id);
+            return Err(QueryError::NotFound(format!(
+                "no new recording after waiting {}; to keep waiting without missing one, run: showtell latest --wait{mode} --after {last}",
+                clock(a.timeout)
+            ))
+            .into());
+        }
+        std::thread::sleep(left.min(POLL));
+        found = lib.finished_since(&seen);
+        found.keep(mode, None);
+    }
+    let rec = &found.recordings[0];
+    if a.wait || a.after.is_some() {
+        also_new(&found.recordings[1..]);
+    }
     if a.path {
         return Ok(format!("{}\n", rec.dir.display()));
     }
-    show_whole(&rec, a.json)
+    show_whole(rec, a.json)
+}
+
+/// Names the recordings that are as new as the one shown.
+fn also_new(others: &[Recording]) {
+    let ids: Vec<&str> = others.iter().take(NAMED).map(|r| r.manifest.id.as_str()).collect();
+    let more = others.len() - ids.len();
+    if !ids.is_empty() {
+        eprintln!("also new: {}{}", ids.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() });
+    }
 }
 
 fn show(lib: &Library, of: &Of, json: bool) -> Result<String> {
