@@ -450,7 +450,8 @@ pub fn attach_transcript(app: AppHandle, path: String, file: String) -> R<Value>
 
 #[tauri::command]
 pub fn import_media(app: AppHandle, video: String, transcript: String) -> R<String> {
-    let dir = showtell_media::importer::import_media(&repo_path(&video), &repo_path(&transcript), &library_dir(), None, Default::default()).map_err(e)?;
+    let cadence = core(&app).lock().unwrap().settings.screenshot_cadence;
+    let dir = showtell_media::importer::import_media(&repo_path(&video), &repo_path(&transcript), &library_dir(), None, cadence).map_err(e)?;
     let _ = app.emit("library", ());
     Ok(dir.to_string_lossy().into_owned())
 }

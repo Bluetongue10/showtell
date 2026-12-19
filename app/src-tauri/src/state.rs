@@ -1,4 +1,4 @@
-use showtell_core::Mode;
+use showtell_core::{Cadence, Mode};
 use showtell_media::capture::{FfmpegCapture, Resolution, SegmentFiles};
 use showtell_media::live::{LiveHandle, LiveSource};
 use showtell_media::pipeline::Progress;
@@ -19,6 +19,9 @@ pub struct Settings {
     pub resolution: Resolution,
     #[serde(default)]
     pub source: SourceSelection,
+    /// How often processing looks for a changed screen.
+    #[serde(default)]
+    pub screenshot_cadence: Cadence,
 }
 
 impl Default for Settings {
@@ -30,6 +33,7 @@ impl Default for Settings {
             overlay_layout: "side".into(),
             resolution: Resolution::default(),
             source: SourceSelection::default(),
+            screenshot_cadence: Cadence::default(),
         }
     }
 }
@@ -186,5 +190,19 @@ mod tests {
         let json = serde_json::to_string(&next).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.source, next.source);
+    }
+
+    #[test]
+    fn settings_round_trip_the_cadence_and_old_files_load_as_balanced() {
+        let old = r#"{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"bar","resolution":"720p"}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!((s.screenshot_cadence, s.mode, s.system_audio), (Cadence::Balanced, Mode::Meeting, true));
+        for (text, json) in [("heavy", r#""heavy""#), ("1.5", r#""1.5""#)] {
+            s.screenshot_cadence = text.parse().unwrap();
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(v["screenshot_cadence"].to_string(), json);
+            let back: Settings = serde_json::from_value(v).unwrap();
+            assert_eq!(back.screenshot_cadence, s.screenshot_cadence);
+        }
     }
 }

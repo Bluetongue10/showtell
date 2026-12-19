@@ -300,7 +300,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         created_at,
         local_stamp: stamp,
         cfg: cfg.clone(),
-        screenshot_cadence: Default::default(),
+        screenshot_cadence: c.settings.screenshot_cadence,
         work_dir: work_dir.clone(),
         segments: vec![],
         annotations: vec![],
