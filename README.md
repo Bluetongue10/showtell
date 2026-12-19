@@ -19,6 +19,37 @@ The CLI does not fall back: an unknown `--display` or `--window` is an error.
 
 The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, plus `app` and `title` for windows).
 
+## Use recordings from a coding agent
+
+The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths.
+
+```
+showtell list --since 7d                 # recordings, newest first
+showtell latest                          # the newest one: speech, drawings and key frames in time order
+showtell search "pay button"             # where it was said, in every recording
+showtell show latest@a1                  # one moment: its frame, the drawings and the words around it
+showtell marks latest                    # each drawing and mark, with its words and its frame
+showtell transcript latest --from 1:20 --to 2:00
+showtell frames latest --near 1:20       # the nearest key frame, or the exact frame if none is within 2 s
+showtell latest --wait                   # block until the next recording is ready
+```
+
+**Name a recording** with `latest`, its id or the start of the id, its folder name, or a path. **Name a moment** by adding `@` and a time, or the id of a drawing, mark or key frame: `latest@1:20`, `latest@a1`, `latest@f03`. `search` and `marks` print moments in this form, so you can paste one straight into `show`, `transcript`, `marks` or `frames`. Times are `m:ss`, `h:mm:ss` or milliseconds.
+
+- Every command takes `--json`. `transcript` also takes `--format vtt` and `--format srt`.
+- `frames --exact` takes the frame at that very time from the video, even when a key frame is near. Extracting needs `ffmpeg`, and the PNG is kept in the recording's `.cache/` folder. Nothing else in a recording is changed.
+- `latest --wait` gives up after 10 minutes, or after `--timeout 30m`. It then prints the command that resumes the wait without missing a recording.
+- The exit code is 0 for an answer, 1 when nothing was found, 2 for a mistake in the command and 3 for a broken recording.
+- Set `SHOWTELL_LIBRARY` to read recordings from another folder than `~/Recordings/showtell`.
+
+Tell your agent about these commands once:
+
+```
+showtell integrate claude-code           # or codex; add --dry-run to see the file first, --remove to undo
+```
+
+This writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
+
 ## Run on Linux X11
 
 See [the build notes](BUILD-NOTES.md) for dependencies, fixture audio, and test results. Start the app with `./scripts/run-linux.sh`. Playing recordings in Review needs two GStreamer packages that Ubuntu and Debian ship separately: `sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad` (the H.264 and AAC decoders, and the WebVTT encoder WebKitGTK needs for the subtitle track in `video.mp4`). Without it, Review steps through key frames instead. On first use, the app downloads the transcription model. Recordings stay in `~/Recordings/showtell`. Monitor discovery uses `xrandr --listmonitors` and window discovery uses `xprop` and `xwininfo`. Capture uses `ffmpeg -f x11grab` on an area of the screen. The live preview uses the same grab for one small JPEG still of the chosen monitor or window about once a second, and for the other monitors' thumbnails every 15 s, only while the panel shows the setup screen; it stops while recording and while the panel is hidden or minimised.

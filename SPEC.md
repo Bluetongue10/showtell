@@ -298,17 +298,21 @@ Resources expose bundle files as `showtell://recordings/{id}/{file}`, for `manif
 
 ### CLI
 
-The CLI and the MCP server call the same `Library` query module, so `--json` output and tool results have the same shape. Times accept `m:ss`, `h:mm:ss` or milliseconds. Exit codes are 0 for success, 1 for not found, 2 for bad usage and 3 for an invalid bundle.
+The CLI and the MCP server call the same `Library` query module, so `--json` output and tool results have the same shape. Times accept `m:ss`, `h:mm:ss` or milliseconds, with up to three decimals on the seconds, or a number with a unit such as `5s`. Exit codes are 0 for success, 1 for not found, 2 for bad usage and 3 for an invalid bundle. An empty list is a success. A search with no match is not found.
+
+Every path a command prints is absolute. Text output is for an agent's context, so it is short, and `--json` has the rest.
+
+`<id>` is `latest`, a manifest id or a unique start of one, a folder name, or a path. `<id>@<moment>` names one moment in a recording. The moment is a time, or the id of a drawing, mark or key frame: `latest@0:09.6`, `latest@a1`, `latest@f03`. `search` and `marks` print this form, and `show`, `transcript`, `marks` and `frames` take it. Printed times keep their milliseconds, so they read back exactly.
 
 | Command | Does |
 |---|---|
 | `showtell list [--mode M] [--since 7d] [--limit N] [--json]` | Lists recordings, newest first |
-| `showtell latest [--mode M] [--json \| --path]` | Shows the newest recording, or prints only its path |
-| `showtell show <id> [--json]` | Prints README.md, or the manifest with `--json` |
-| `showtell transcript <id> [--from T] [--to T] [--speaker S] [--format text\|json\|vtt\|srt]` | Prints a transcript slice |
-| `showtell marks <id> [--kind K] [--json]` | Lists annotations and marks |
-| `showtell frames <id> [--near T] [--window 5s] [--json]` | Prints frame paths, with times and annotations under `--json` |
-| `showtell search <query> [--speaker S] [--json]` | Searches every transcript |
+| `showtell latest [--mode M] [--json \| --path] [--wait [--timeout 10m]] [--after <id>]` | Shows the newest recording as `show` does, or prints only its path. `--wait` blocks until one newer than the current newest is ready, and exits 1 at the timeout with the `--after` command that resumes the wait without missing one |
+| `showtell show <id>[@<moment>] [--json]` | Prints speech, drawings and key frames as one timeline, or the manifest with absolute paths and the folder as `path` with `--json`. Over 1,500 words, only speech with a drawing, mark or frame is shown. With a moment, prints its frame, the drawings and the words within 4 s. It does not print README.md, because that file's paths are relative, and its table puts everything drawn during one long sentence in a single row |
+| `showtell transcript <id>[@<moment>] [--from T] [--to T] [--speaker S] [--format text\|json\|vtt\|srt] [--json]` | Prints a transcript slice, cut at words. JSON has segments, and the path of `transcript.json` for word times |
+| `showtell marks <id>[@<moment>] [--kind K] [--json]` | Lists annotations and marks, each with the words around it and the key frame that shows it |
+| `showtell frames <id>[@<moment>] [--near T] [--window 5s] [--exact] [--path \| --json]` | Prints frame paths with their times and annotations, or only paths with `--path`. `--near` gives the nearest key frame, or the exact frame when none is within 2 s. `--exact` always extracts. `--window` adds the key frames around the time |
+| `showtell search <query> [--speaker S] [--limit N] [--json]` | Searches every transcript for a word or phrase, ignoring case and punctuation |
 | `showtell export <id> --to <dir> [--zip] [--no-video] [--no-audio]` | Copies a bundle into a folder or a zip for the user to share by hand. It never uploads |
 | `showtell watch [--json]` | Streams one line per event (`bundle_ready`, `processing_failed`, `bundle_removed`) until interrupted |
 | `showtell integrate <app> [--dry-run] [--remove] [--project <dir>]`, or `showtell integrate --list` | Runs one app's installer, or shows the status of every app |
