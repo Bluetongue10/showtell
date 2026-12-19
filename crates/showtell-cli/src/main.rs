@@ -1,3 +1,6 @@
+mod exact_frame;
+mod query;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -17,6 +20,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Query(query::Query),
     /// Check a bundle against the schema and its own references.
     Validate { bundle: PathBuf },
     /// Print the JSON Schema generated from the bundle types.
@@ -90,6 +95,7 @@ enum SchemaKind {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
+        Command::Query(q) => query::run(q),
         Command::Validate { bundle } => cmd_validate(&bundle),
         Command::Schema { kind } => cmd_schema(kind),
         Command::Attach { bundle, file } => cmd_attach(&bundle, &file),

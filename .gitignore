@@ -3,3 +3,4 @@
 *.part
 /.audit
 /app/src-tauri/binaries/
+/fixtures/bundles/*/.cache/
