@@ -53,6 +53,9 @@ pub struct Manifest {
     pub annotations: Vec<Annotation>,
     #[serde(default)]
     pub frames: Vec<Frame>,
+    /// Absent when nothing looked for scene changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot_cadence: Option<ScreenshotCadence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_sheet: Option<String>,
     pub readme: String,
@@ -309,6 +312,19 @@ pub enum FrameReason {
     End,
 }
 
+impl FrameReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            FrameReason::Annotation => "annotation",
+            FrameReason::Mark => "mark",
+            FrameReason::SpeechCue => "speech cue",
+            FrameReason::SceneChange => "scene change",
+            FrameReason::Start => "start",
+            FrameReason::End => "end",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CadenceName {
@@ -316,6 +332,16 @@ pub enum CadenceName {
     Balanced,
     Heavy,
     Custom,
+}
+
+/// How closely processing looked for scene changes, so a reader knows how dense `frames` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ScreenshotCadence {
+    pub name: CadenceName,
+    /// The video was checked for a changed screen this often.
+    pub interval_ms: Ms,
+    /// Scene changes found. `frames` holds fewer of them when they did not all fit.
+    pub changes_found: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

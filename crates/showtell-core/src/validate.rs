@@ -178,3 +178,20 @@ pub(crate) fn safe_rel(rel: &str) -> bool {
     let p = Path::new(rel);
     !rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundles_from_before_the_screenshot_cadence_load_validate_and_stay_as_they_were() {
+        for name in ["meeting", "walkthrough"] {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles").join(format!("{name}.showtell"));
+            let report = validate_bundle(&dir);
+            assert!(report.ok(), "{name}: {:?}", report.errors);
+            let (m, _) = crate::bundle::read_bundle(&dir).unwrap();
+            assert_eq!(m.screenshot_cadence, None);
+            assert!(!serde_json::to_string(&m).unwrap().contains("screenshot_cadence"));
+        }
+    }
+}

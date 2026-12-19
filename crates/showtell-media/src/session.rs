@@ -3,7 +3,7 @@
 //! rerun processing after a crash or a failed step.
 
 use crate::capture::{CaptureConfig, SegmentFiles};
-use showtell_core::{Annotation, Mode};
+use showtell_core::{Annotation, Cadence, Mode};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +31,8 @@ pub struct RecordingSession {
     pub created_at: String,
     pub local_stamp: String,
     pub cfg: CaptureConfig,
+    #[serde(default)]
+    pub screenshot_cadence: Cadence,
     pub work_dir: PathBuf,
     pub segments: Vec<SegmentRecord>,
     pub annotations: Vec<WallAnnotation>,
@@ -120,4 +122,17 @@ pub fn to_annotations(list: &[WallAnnotation], tl: &Timeline) -> Result<Vec<Anno
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_kept_from_before_the_cadence_still_loads() {
+        let old = r#"{"id":"1","title":"t","mode":"walkthrough","created_at":"","local_stamp":"","work_dir":"/w","segments":[],"annotations":[],
+            "cfg":{"display":":1","width":1280,"height":720,"fps":30,"mic":"","mic_label":"","system":null}}"#;
+        let s: RecordingSession = serde_json::from_str(old).unwrap();
+        assert_eq!(s.screenshot_cadence, Cadence::Balanced);
+    }
 }

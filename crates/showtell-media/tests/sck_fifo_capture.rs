@@ -120,6 +120,7 @@ fn screencapturekit_segment_processes_into_a_bundle_with_inked_frames() {
         created_at: "2026-12-17T00:00:00Z".into(),
         local_stamp: "2026-12-17_0000".into(),
         cfg,
+        screenshot_cadence: Default::default(),
         work_dir: dir.clone(),
         segments: vec![SegmentRecord { files, spawn_wall_us: start, stop_wall_us: stop }],
         annotations: vec![WallAnnotation::Drawn {

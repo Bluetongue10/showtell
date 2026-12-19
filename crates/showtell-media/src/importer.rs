@@ -1,5 +1,5 @@
 use crate::ffmpeg;
-use crate::pipeline::{os_name, render_and_write};
+use crate::pipeline::{os_name, pick_frames, render_and_write};
 use showtell_core::*;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ pub fn new_id() -> String {
 }
 
 /// Any video plus a transcript file becomes a new `import` bundle.
-pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title: Option<&str>) -> Result<PathBuf> {
+pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title: Option<&str>, cadence: Cadence) -> Result<PathBuf> {
     let probe = ffmpeg::probe(video)?;
     let bytes = std::fs::read(transcript_file).with_context(|| format!("read {}", transcript_file.display()))?;
     let fname = transcript_file.file_name().context("transcript path has no file name")?.to_string_lossy().into_owned();
@@ -44,6 +44,8 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         "-i", &video.to_string_lossy(), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-c:a", ffmpeg::AAC, "-movflags", "+faststart", &video_in.to_string_lossy(),
     ])?;
+    let grid = scenes::Grid::for_video(probe.width, probe.height);
+    let (frames, screenshot_cadence) = pick_frames(&video_in, grid, cadence, &[], &t.words, probe.duration_ms)?;
     let mut m = Manifest {
         schema: BUNDLE_SCHEMA.into(),
         id: crate::importer::new_id(),
@@ -68,7 +70,8 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         imports: vec![Import { file: import_rel, format: imported.format.clone(), offset_ms: 0, matched_words: 0, confidence: Confidence::High }],
         pauses: vec![],
         annotations: vec![],
-        frames: keyframes::select_frames(&[], &t.words, probe.duration_ms, 20),
+        frames,
+        screenshot_cadence: Some(screenshot_cadence),
         contact_sheet: None,
         readme: "README.md".into(),
         extra: Default::default(),

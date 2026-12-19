@@ -72,6 +72,7 @@ fn manifest(id: &str, title: &str, mode: Mode, duration_ms: Ms, tracks: Vec<Audi
         pauses: vec![],
         annotations,
         frames,
+        screenshot_cadence: None,
         contact_sheet: Some("contact-sheet.png".into()),
         readme: "README.md".into(),
         extra: Default::default(),
@@ -191,7 +192,7 @@ fn walkthrough(fix: &Path) -> anyhow::Result<PathBuf> {
         },
         Annotation::Mark { id: "m1".into(), t: 9600, label: Some("login under search".into()), at: Some([1180, 36]) },
     ];
-    let frames_ = select_frames(&annotations, &t.words, duration_ms, 20);
+    let frames_ = select_frames(&annotations, &t.words, duration_ms, &[], 20);
     let tracks = vec![audio_track(TrackId::Mic, "audio/mic.wav", "mic")];
     let m = manifest("01JFBFIXTUREWALKTHROUGH000", "Login button misaligned on narrow windows", Mode::Walkthrough, duration_ms, tracks, annotations, frames_);
     let mic = fix.join("audio/narration.wav");
@@ -225,7 +226,7 @@ fn meeting(fix: &Path) -> anyhow::Result<PathBuf> {
         Annotation::Mark { id: "m1".into(), t: 11_200, label: Some("which step fails".into()), at: None },
         Annotation::Mark { id: "m2".into(), t: 23_500, label: Some("narrow window".into()), at: Some([640, 400]) },
     ];
-    let frames_ = select_frames(&annotations, &t.words, duration_ms, 20);
+    let frames_ = select_frames(&annotations, &t.words, duration_ms, &[], 20);
     let tracks = vec![audio_track(TrackId::Mic, "audio/mic.wav", "mic"), audio_track(TrackId::System, "audio/system.wav", "speakers.monitor")];
     let m = manifest("01JFBFIXTUREMEETING0000000", "Checkout sync", Mode::Meeting, duration_ms, tracks, annotations, frames_);
     let d = format!("{:.3}", duration_ms as f64 / 1000.0);

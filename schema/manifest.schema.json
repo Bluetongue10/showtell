@@ -82,6 +82,17 @@
     "schema": {
       "type": "string"
     },
+    "screenshot_cadence": {
+      "description": "Absent when nothing looked for scene changes.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ScreenshotCadence"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "source": {
       "anyOf": [
         {
@@ -465,6 +476,15 @@
         }
       }
     },
+    "CadenceName": {
+      "type": "string",
+      "enum": [
+        "lite",
+        "balanced",
+        "heavy",
+        "custom"
+      ]
+    },
     "Confidence": {
       "type": "string",
       "enum": [
@@ -636,6 +656,32 @@
         },
         "version": {
           "type": "string"
+        }
+      }
+    },
+    "ScreenshotCadence": {
+      "description": "How closely processing looked for scene changes, so a reader knows how dense `frames` is.",
+      "type": "object",
+      "required": [
+        "changes_found",
+        "interval_ms",
+        "name"
+      ],
+      "properties": {
+        "changes_found": {
+          "description": "Scene changes found. `frames` holds fewer of them when they did not all fit.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "interval_ms": {
+          "description": "The video was checked for a changed screen this often.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "name": {
+          "$ref": "#/definitions/CadenceName"
         }
       }
     },

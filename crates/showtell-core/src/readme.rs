@@ -1,7 +1,8 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use crate::model::{Annotation, Frame, Manifest, Transcript};
+use crate::cadence::seconds;
+use crate::model::{Annotation, Frame, FrameReason, Manifest, Transcript};
 
 /// `m:ss`, or `h:mm:ss` from one hour.
 pub fn clock(ms: u64) -> String {
@@ -90,6 +91,16 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         m.video.file
     );
 
+    if let Some(c) = &m.screenshot_cadence {
+        let name = serde_json::to_value(c.name).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        let kept = m.frames.iter().filter(|f| f.reason == FrameReason::SceneChange).count();
+        let _ = write!(out, "Screenshot cadence: {name}, checked every {} s. ", seconds(c.interval_ms));
+        let _ = match (kept, c.changes_found) {
+            (_, 0) => writeln!(out, "No scene changes found.\n"),
+            (k, n) if k as u32 == n => writeln!(out, "Every scene change found has a frame ({n}).\n"),
+            (k, n) => writeln!(out, "{k} of {n} scene changes {} a frame. The others are only in {}.\n", if k == 1 { "has" } else { "have" }, m.video.file),
+        };
+    }
     if !t.speakers.is_empty() {
         let who: Vec<String> = t.speakers.iter().map(|s| format!("{} (`{}`)", s.label, s.id)).collect();
         let _ = writeln!(out, "Speakers: {}.", who.join(", "));
@@ -175,5 +186,24 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
 }
 
 fn frame_label(f: &Frame) -> String {
-    f.file.clone()
+    format!("{} ({} at {}, {} ms)", f.file, f.reason.label(), clock(f.t), f.t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{CadenceName, FrameReason, ScreenshotCadence};
+
+    #[test]
+    fn scene_changes_are_listed_with_their_time_and_reason() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/walkthrough.showtell");
+        let (mut m, t) = crate::bundle::read_bundle(&dir).unwrap();
+        assert!(!render_readme(&m, &t, &dir).contains("scene change"), "a bundle from before the cadence says nothing about it");
+        m.frames[2].reason = FrameReason::SceneChange;
+        m.frames[2].t = 12_500;
+        m.screenshot_cadence = Some(ScreenshotCadence { name: CadenceName::Balanced, interval_ms: 500, changes_found: 7 });
+        let readme = render_readme(&m, &t, &dir);
+        assert!(readme.contains("frames/f03.png (scene change at 0:12, 12500 ms)"), "{readme}");
+        assert!(readme.contains("Screenshot cadence: balanced, checked every 0.5 s. 1 of 7 scene changes has a frame."), "{readme}");
+    }
 }

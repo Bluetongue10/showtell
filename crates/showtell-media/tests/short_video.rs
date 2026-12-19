@@ -51,6 +51,7 @@ fn session(name: &str) -> RecordingSession {
         created_at: "2026-12-19T00:00:00Z".into(),
         local_stamp: "2026-12-19_0000".into(),
         cfg,
+        screenshot_cadence: Default::default(),
         work_dir: dir,
         segments: vec![SegmentRecord { files, spawn_wall_us: EPOCH_US, stop_wall_us: EPOCH_US + STOP_MS * 1000 }],
         annotations: vec![WallAnnotation::Mark { id: "m1".into(), wall_us: EPOCH_US + 6_000_000, at: Some([160, 120]), label: None }],

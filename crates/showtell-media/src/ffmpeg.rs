@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -83,6 +84,48 @@ pub fn stream_span(file: &Path, stream: &str) -> Result<Option<(f64, f64)>> {
 pub fn extract_frame(video: &Path, t_ms: u64, out_png: &Path) -> Result<()> {
     let t = format!("{:.3}", t_ms as f64 / 1000.0);
     run(&["-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()])
+}
+
+/// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every
+/// multiple of `interval_ms`, row by row.
+///
+/// Frames that no other frame depends on are skipped, which takes less than half the CPU time
+/// of a full decode and leaves a probe at most a few frames old. The deblocking filter stays
+/// on: without it, the error after a fade grows to look like a changed screen.
+pub fn probe_screen(video: &Path, (cols, rows): (usize, usize), interval_ms: u64, mut each: impl FnMut(&[u8])) -> Result<()> {
+    let mut child = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-skip_frame", "noref", "-i"])
+        .arg(video)
+        // `round=up` makes the picture at t the last one shown by t, never a later one.
+        .args(["-map", "0:v:0", "-vf"])
+        .arg(format!("fps=1000/{interval_ms}:round=up:start_time=0,scale={cols}:{rows}:flags=area,format=gray"))
+        .args(["-f", "rawvideo", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("ffmpeg not found on PATH")?;
+    let mut stdout = child.stdout.take().context("ffmpeg has no stdout")?;
+    let mut stderr = child.stderr.take().context("ffmpeg has no stderr")?;
+    let errors = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s);
+        s
+    });
+    let mut picture = vec![0u8; cols * rows];
+    let read = loop {
+        match stdout.read_exact(&mut picture) {
+            Ok(()) => each(&picture),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break Ok(()),
+            Err(e) => break Err(e),
+        }
+    };
+    let status = child.wait()?;
+    let errors = errors.join().unwrap_or_default();
+    if !status.success() {
+        bail!("ffmpeg could not probe {}: {}", video.display(), errors.trim());
+    }
+    read.context("read probes from ffmpeg")
 }
 
 /// Build an ffmpeg timeline `enable` expression for a list of half-open `[start_ms, end_ms)`
