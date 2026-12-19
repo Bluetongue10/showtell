@@ -182,9 +182,11 @@ The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `recor
 
 - At least 144 cells changed, which is about 20,000 square UI pixels, or 2.5% of a small window. A dialog or an open menu passes. A cursor, a clock or a spinner does not.
 - The change holds still until the next picture. A fade, a scroll or a window animation is pictured once, when it ends.
-- The change is not in a spot that changed five times in the last 30 s. A video in a corner or a running transcript drops out after a few seconds. A change across at least a third of the screen always counts, so clicking quickly through pages does not drop out.
+- The change is not in a spot that changed five times in the last 30 s. A video in a corner drops out after a few seconds. A change across at least a third of the screen always counts, so clicking quickly through pages does not drop out.
 
 A screen that keeps moving over at least a third of its area, such as a full-screen video, is pictured once every 20 intervals.
+
+**showtell's own windows do not count.** On X11 the live transcript, the capsule and the draw surface are in the video. While recording, the app notes where each of them is four times a second, in `own_windows` in the kept capture's `session.json`. Processing leaves out the cells under them, plus one cell and one second on each side. When such a window moves or goes away, what was under it is compared with what the last key frame showed there, so a page that changed behind it is still found. On macOS these windows are not in the video and nothing is noted. A kept capture from before this has no `own_windows`, and its whole picture counts, as before.
 
 **What fits.** Every annotation group, every mark, the start and the end get a key frame, even when that goes over the maximum. Scene changes take the places that are left. When there are more changes than places, showtell drops them one at a time, always the one whose neighbouring key frames are closest together. The rest stay spread over the whole recording, and a burst of clicks does not push out later screens. Agents read at most 20 images per turn, which is why only a cadence faster than Balanced goes above 20.
 

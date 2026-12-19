@@ -296,7 +296,7 @@ fn cmd_record(
     std::fs::create_dir_all(&work_dir)?;
     let mode = if meeting { Mode::Meeting } else { Mode::Walkthrough };
     let title = format!("{} from the CLI", if meeting { "Meeting" } else { "Walkthrough" });
-    let mut session = RecordingSession { id, title, mode, created_at, local_stamp, cfg: cfg.clone(), screenshot_cadence, work_dir: work_dir.clone(), segments: vec![], annotations: vec![] };
+    let mut session = RecordingSession { id, title, mode, created_at, local_stamp, cfg: cfg.clone(), screenshot_cadence, work_dir: work_dir.clone(), segments: vec![], annotations: vec![], own_windows: vec![] };
     let mut capture = FfmpegCapture::new(cfg.clone(), work_dir.join("ffmpeg.log"));
     let mut files = SegmentFiles::in_dir(&work_dir, 1, cfg.system.is_some());
     eprintln!("recording {} at {}x{} for {seconds} s ({})", cfg.source_name(), cfg.width, cfg.height, cfg.backend.label());

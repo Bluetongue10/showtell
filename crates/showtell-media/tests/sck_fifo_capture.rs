@@ -130,6 +130,7 @@ fn screencapturekit_segment_processes_into_a_bundle_with_inked_frames() {
             end_us: mid,
             cleared_us: None,
         }],
+        own_windows: vec![],
     };
     let bundle = showtell_media::pipeline::process(&showtell_media::transcribe::Engine::load, &session, &dir, |_| {})
         .unwrap_or_else(|f| panic!("{}: {:#}", f.step, f.error));

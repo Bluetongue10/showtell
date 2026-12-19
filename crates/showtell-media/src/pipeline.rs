@@ -399,17 +399,31 @@ fn write_composited_captioned(dir: &Path, m: &mut Manifest, t: &Transcript, vide
     bundle::write_bundle_files(dir, m, t)
 }
 
+/// How long before and after a look at one of showtell's windows it may have been on screen. It
+/// covers the time between two looks and a desktop's fade.
+const OWN_WINDOW_SLACK_MS: u64 = 1000;
+
+/// Where showtell's own windows hide the user's screen in the video.
+pub fn own_window_covers(s: &RecordingSession, tl: &Timeline, grid: scenes::Grid) -> Vec<scenes::Cover> {
+    let covers = s.own_windows.iter().map(|w| {
+        let span = (tl.to_ms(w.from_us).saturating_sub(OWN_WINDOW_SLACK_MS), tl.to_ms(w.to_us) + OWN_WINDOW_SLACK_MS);
+        grid.cover(w.area, s.cfg.logical_bounds(), span)
+    });
+    covers.collect()
+}
+
 /// Look through the finished video for scene changes and pick the key frames.
 pub fn pick_frames(
     video: &Path,
     grid: scenes::Grid,
+    covers: Vec<scenes::Cover>,
     cadence: Cadence,
     annotations: &[Annotation],
     words: &[Word],
     duration_ms: u64,
 ) -> Result<(Vec<Frame>, ScreenshotCadence)> {
     let interval_ms = cadence.interval_ms();
-    let mut scenes = scenes::SceneDetector::new(grid, interval_ms, keyframes::fixed_times(annotations, duration_ms));
+    let mut scenes = scenes::SceneDetector::new(grid, interval_ms, keyframes::fixed_times(annotations, duration_ms), covers);
     ffmpeg::probe_screen(video, (grid.cols, grid.rows), interval_ms, |probe| scenes.push(probe))?;
     let changes = scenes.finish();
     let frames = keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames());
@@ -503,7 +517,7 @@ pub fn process(
         let annotations = to_annotations(&s.annotations, &tl)?;
         let [_, _, w, h] = s.cfg.logical_bounds();
         let grid = scenes::Grid::for_screen(w.max(0) as u32, h.max(0) as u32);
-        let picked = pick_frames(&video_in, grid, s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms())?;
+        let picked = pick_frames(&video_in, grid, own_window_covers(s, &tl, grid), s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms())?;
         Ok((annotations, picked))
     })());
     p.steps[3].detail = format!("{} frames · {} scene changes found", frames.len(), screenshot_cadence.changes_found);

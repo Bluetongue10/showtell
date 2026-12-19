@@ -1,6 +1,7 @@
 //! Probing a real video finds its cuts, and the frames picked show the new screens.
 
 use showtell_core::{scenes::Grid, Annotation, Cadence, FrameReason};
+use showtell_media::session::{RecordingSession, Timeline};
 use showtell_media::{ffmpeg, pipeline};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ fn a_faster_cadence_finds_the_cuts_sooner_and_pictures_the_new_screens() {
     let expected: [(&str, &[u64]); 4] = [("lite", &[]), ("balanced", &[2_500, 5_000]), ("heavy", &[2_500, 4_750]), ("0.2", &[2_400, 4_600])];
     for (cadence, expected) in expected {
         let cadence: Cadence = cadence.parse().unwrap();
-        let (frames, used) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), cadence, &[], &[], DURATION_MS).unwrap();
+        let (frames, used) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], cadence, &[], &[], DURATION_MS).unwrap();
         let scenes: Vec<u64> = frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect();
         assert_eq!(scenes, expected, "{cadence}");
         assert_eq!((used.name, used.interval_ms, used.changes_found), (cadence.name(), cadence.interval_ms(), expected.len() as u32));
@@ -57,14 +58,66 @@ fn a_faster_cadence_finds_the_cuts_sooner_and_pictures_the_new_screens() {
 fn a_marked_screen_gets_no_second_frame() {
     let (dir, video) = video("scene-marked");
     let mark = Annotation::Mark { id: "m1".into(), t: 2_800, label: None, at: None };
-    let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), Cadence::Balanced, &[mark], &[], DURATION_MS).unwrap();
+    let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], Cadence::Balanced, &[mark], &[], DURATION_MS).unwrap();
     let got: Vec<_> = frames.iter().map(|f| (f.t, f.reason)).collect();
     assert_eq!(got, [(500, FrameReason::Start), (2_800, FrameReason::Mark), (5_000, FrameReason::SceneChange), (7_500, FrameReason::End)]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 40 s of a 1280x720 screen that changes at 12 s and 25 s, under a 240x592 panel at (960, 64)
+/// that shows more text every second, as the live transcript does.
+fn video_with_a_live_transcript(name: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("showtell-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ink = |i: usize| if (i.wrapping_mul(0x9E37_79B9) >> 13) % 5 < 2 { 190 } else { 20 };
+    let mut raw: Vec<u8> = vec![];
+    for second in 0..40usize {
+        let screen = [210, 130, 60][(second >= 12) as usize + (second >= 25) as usize];
+        // The newest line is at the bottom and gains a word a second. A full one pushes the others up.
+        let (lines, words) = (12 + second / 5 + second / 11, second % 5);
+        let mut picture = vec![screen; 160 * 90];
+        for (row, col) in (8..82usize).flat_map(|row| (120..150usize).map(move |col| (row, col))) {
+            let (up, across) = ((81 - row) / 3, col - 120);
+            let blank = row % 3 == 0 || up > lines || (up == 0 && across >= words * 6);
+            picture[row * 160 + col] = if blank { 14 } else { ink((lines + 100 - up) * 1000 + across) };
+        }
+        raw.extend(picture);
+    }
+    std::fs::write(dir.join("screen.gray"), raw).unwrap();
+    let out = dir.join("video.mp4");
+    ffmpeg::run(&[
+        "-f", "rawvideo", "-pix_fmt", "gray", "-s", "160x90", "-r", "1", "-i", &dir.join("screen.gray").to_string_lossy(),
+        "-vf", "scale=1280:720:flags=neighbor,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", &out.to_string_lossy(),
+    ])
+    .unwrap();
+    (dir, out)
+}
+
+#[test]
+fn text_in_showtells_own_window_makes_no_frames() {
+    let (dir, video) = video_with_a_live_transcript("scene-own-window");
+    // The recorded monitor is the right one of two, so the window's place on the desktop is not its place in the video.
+    let s: RecordingSession = serde_json::from_value(serde_json::json!({
+        "id": "1", "title": "t", "mode": "meeting", "created_at": "", "local_stamp": "", "work_dir": dir, "segments": [], "annotations": [],
+        "cfg": { "display": ":1", "source_bounds": [1920, 0, 1280, 720], "width": 1280, "height": 720, "fps": 30, "mic": "", "mic_label": "", "system": null },
+        "own_windows": [{ "area": [1920 + 960, 64, 240, 592], "from_us": 5_300_000, "to_us": 44_900_000 }],
+    }))
+    .unwrap();
+    let tl = Timeline { spans: vec![(5_000_000, 45_000_000, 0)], video_short_ms: 0 };
+    let grid = Grid::for_screen(1280, 720);
+    let scenes = |covers| -> Vec<u64> {
+        let (frames, _) = pipeline::pick_frames(&video, grid, covers, Cadence::Balanced, &[], &[], 40_000).unwrap();
+        frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect()
+    };
+    let without = scenes(vec![]);
+    assert!(without.len() > 4, "the text alone makes frames when the window is not known: {without:?}");
+    assert_eq!(scenes(pipeline::own_window_covers(&s, &tl, grid)), [12_000, 25_000]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_video_that_cannot_be_read_is_an_error() {
-    let err = pipeline::pick_frames(Path::new("/nonexistent.mp4"), Grid::for_video(1280, 720), Cadence::Lite, &[], &[], 1_000).unwrap_err();
+    let err = pipeline::pick_frames(Path::new("/nonexistent.mp4"), Grid::for_video(1280, 720), vec![], Cadence::Lite, &[], &[], 1_000).unwrap_err();
     assert!(err.to_string().contains("could not probe /nonexistent.mp4"), "{err:#}");
 }

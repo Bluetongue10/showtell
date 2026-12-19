@@ -46,7 +46,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         "-pix_fmt", "yuv420p", "-c:a", ffmpeg::AAC, "-movflags", "+faststart", &video_in.to_string_lossy(),
     ])?;
     let grid = scenes::Grid::for_video(probe.width, probe.height);
-    let (frames, screenshot_cadence) = pick_frames(&video_in, grid, cadence, &[], &t.words, probe.duration_ms)?;
+    let (frames, screenshot_cadence) = pick_frames(&video_in, grid, vec![], cadence, &[], &t.words, probe.duration_ms)?;
     let mut m = Manifest {
         schema: BUNDLE_SCHEMA.into(),
         id,

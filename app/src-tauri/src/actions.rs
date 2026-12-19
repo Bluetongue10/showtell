@@ -1,5 +1,5 @@
 use crate::state::*;
-use showtell_core::{Mode, SourceKind};
+use showtell_core::{Mode, Overlay, SourceKind};
 use showtell_media::capture::{self, tail_raw, wall_us, Backend, Capture, CaptureConfig, FfmpegCapture, Probe, SegmentFiles};
 use showtell_media::ffmpeg::rms_db;
 use showtell_media::importer::{new_id, now_stamps};
@@ -304,6 +304,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         work_dir: work_dir.clone(),
         segments: vec![],
         annotations: vec![],
+        own_windows: vec![],
     };
     let capture = FfmpegCapture::new(cfg, work_dir.join("ffmpeg.log"));
     let mut rec = Recording {
@@ -658,11 +659,28 @@ pub fn open_bundle(app: &AppHandle, path: PathBuf) -> bool {
     dispatch(app, Input::Open)
 }
 
-/// Meters and the "No call audio" watch, four times a second.
+/// Where the windows that float over the recorded screen are, in physical pixels. Asking waits for
+/// the main thread, so call it without holding the core lock.
+fn floating_areas(app: &AppHandle) -> Vec<[i32; 4]> {
+    let area = |label| {
+        let w = win(app, label).filter(|w| w.is_visible().unwrap_or(false))?;
+        let (at, size) = (w.inner_position().ok()?, w.inner_size().ok()?);
+        Some([at.x, at.y, size.width as i32, size.height as i32])
+    };
+    ["capsule", "overlay", "draw"].into_iter().filter_map(area).collect()
+}
+
+/// Meters, the "No call audio" watch and where showtell's own windows are in the video, four times
+/// a second.
 pub fn spawn_ticker(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(250));
         let shared = core(&app);
+        let in_video = {
+            let c = shared.lock().unwrap();
+            is_capturing(c.phase) && c.rec.as_ref().is_some_and(|r| r.session.cfg.backend.overlay() == Overlay::Burned)
+        };
+        let own_windows = if in_video { floating_areas(&app) } else { vec![] };
         let mut c = shared.lock().unwrap();
         if !is_capturing(c.phase) {
             continue;
@@ -670,6 +688,7 @@ pub fn spawn_ticker(app: AppHandle) {
         let meeting_like = c.rec.as_ref().map(|r| r.session.cfg.system.is_some()).unwrap_or(false);
         let level = |p: &Option<PathBuf>| p.as_ref().map(|p| ((rms_db(&tail_raw(p, 150)) + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
         let Some(rec) = c.rec.as_mut() else { continue };
+        rec.session.saw_own_windows(&own_windows, wall_us());
         let (mic, sys) = match &rec.current {
             Some((f, _)) => (level(&Some(f.live_mic.clone())), level(&f.live_system)),
             None => (0.0, 0.0),

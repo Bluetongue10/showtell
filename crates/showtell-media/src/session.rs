@@ -23,6 +23,18 @@ pub enum WallAnnotation {
     Mark { id: String, wall_us: u64, at: Option<[i32; 2]>, label: Option<String> },
 }
 
+/// One of showtell's own windows on top of the screen that X11 records, and while it was there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnWindow {
+    /// `[x, y, width, height]` in X11 pixels.
+    pub area: [i32; 4],
+    pub from_us: u64,
+    pub to_us: u64,
+}
+
+/// Looks at the windows may be this far apart, as when the app is busy, and still count as one stay.
+const SAME_STAY_US: u64 = 10_000_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordingSession {
     pub id: String,
@@ -36,6 +48,9 @@ pub struct RecordingSession {
     pub work_dir: PathBuf,
     pub segments: Vec<SegmentRecord>,
     pub annotations: Vec<WallAnnotation>,
+    /// Empty when the capture leaves showtell's windows out of the video.
+    #[serde(default)]
+    pub own_windows: Vec<OwnWindow>,
 }
 
 impl RecordingSession {
@@ -50,6 +65,16 @@ impl RecordingSession {
     pub fn load(work_dir: &Path) -> Result<Self> {
         let p = work_dir.join("session.json");
         Ok(serde_json::from_slice(&std::fs::read(&p).with_context(|| format!("read {}", p.display()))?)?)
+    }
+
+    /// Note where showtell's own windows are now. The app calls this several times a second.
+    pub fn saw_own_windows(&mut self, areas: &[[i32; 4]], now_us: u64) {
+        for &area in areas {
+            match self.own_windows.iter_mut().rev().find(|w| w.area == area && now_us.saturating_sub(w.to_us) < SAME_STAY_US) {
+                Some(w) => w.to_us = now_us,
+                None => self.own_windows.push(OwnWindow { area, from_us: now_us, to_us: now_us }),
+            }
+        }
     }
 
     pub fn next_annotation_id(&self, prefix: &str) -> String {
@@ -134,5 +159,21 @@ mod tests {
             "cfg":{"display":":1","width":1280,"height":720,"fps":30,"mic":"","mic_label":"","system":null}}"#;
         let s: RecordingSession = serde_json::from_str(old).unwrap();
         assert_eq!(s.screenshot_cadence, Cadence::Balanced);
+        assert!(s.own_windows.is_empty());
+    }
+
+    #[test]
+    fn own_windows_are_kept_as_stays() {
+        let mut s: RecordingSession = serde_json::from_str(
+            r#"{"id":"1","title":"t","mode":"meeting","created_at":"","local_stamp":"","work_dir":"/w","segments":[],"annotations":[],
+            "cfg":{"display":":1","width":1280,"height":720,"fps":30,"mic":"","mic_label":"","system":null}}"#,
+        )
+        .unwrap();
+        let (capsule, moved, panel) = ([580, 16, 760, 64], [600, 16, 760, 64], [1544, 96, 360, 940]);
+        for (ms, areas) in [(0, &[capsule][..]), (250, &[capsule, panel]), (500, &[moved, panel]), (4000, &[moved]), (30_000, &[moved, panel])] {
+            s.saw_own_windows(areas, ms * 1000);
+        }
+        let got: Vec<_> = s.own_windows.iter().map(|w| (w.area, w.from_us / 1000, w.to_us / 1000)).collect();
+        assert_eq!(got, [(capsule, 0, 250), (panel, 250, 500), (moved, 500, 4000), (moved, 30_000, 30_000), (panel, 30_000, 30_000)]);
     }
 }

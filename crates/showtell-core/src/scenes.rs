@@ -5,9 +5,12 @@
 //! until the next probe, and is not in a spot that keeps moving. That leaves out a
 //! blinking cursor, a spinner, a clock and a video in a corner, and it waits for a fade
 //! or a scroll to finish. SPEC.md, "Screenshot cadence", states the rule for readers.
+//!
+//! Where showtell's own windows are in the video, a [`Cover`] leaves their cells out.
 
 use crate::model::Ms;
 use std::collections::VecDeque;
+use std::ops::Range;
 
 /// A cell is this many UI pixels wide, so a dialog covers as many cells on a 4K monitor
 /// at 100% scale as on a laptop.
@@ -51,6 +54,20 @@ impl Grid {
         Grid::for_screen((w as f64 * k) as u32, (h as f64 * k) as u32)
     }
 
+    /// Leaves out the cells that a window at `area` touches, from `from` to `to`. Both `area` and
+    /// the recorded `screen` are `[x, y, width, height]` on the same desktop. The cells around the
+    /// window are left out too, for its shadow and for the blur of the compressed video.
+    pub fn cover(self, area: [i32; 4], screen: [i32; 4], (from, to): (Ms, Ms)) -> Cover {
+        let span = |at: i32, len: i32, screen_at: i32, screen_len: i32, cells: usize| {
+            let per_px = cells as f64 / screen_len.max(1) as f64;
+            let cell = |px: i32| (px - screen_at) as f64 * per_px;
+            let first = (cell(at).floor() - 1.0).clamp(0.0, cells as f64) as usize;
+            let last = (cell(at + len).ceil() + 1.0).clamp(0.0, cells as f64) as usize;
+            first..last
+        };
+        Cover { from, to, cols: span(area[0], area[2], screen[0], screen[2], self.cols), rows: span(area[1], area[3], screen[1], screen[3], self.rows) }
+    }
+
     pub fn cells(self) -> usize {
         self.cols * self.rows
     }
@@ -71,14 +88,27 @@ impl Grid {
     }
 }
 
+/// A block of cells that does not show the user's screen for a while. What was under it is
+/// compared with its last picture once the cover is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    pub from: Ms,
+    pub to: Ms,
+    pub cols: Range<usize>,
+    pub rows: Range<usize>,
+}
+
 /// Feed it every probe in order with [`push`](Self::push), then take the changes.
 pub struct SceneDetector {
     grid: Grid,
     interval_ms: Ms,
+    covers: Vec<Cover>,
     /// Times of the key frames already picked for other reasons, in order.
     pictured: Vec<Ms>,
-    /// The probe closest to the last picture.
+    /// The probe closest to the last picture. A covered cell keeps what it showed before.
     last_picture: Vec<u8>,
+    /// Which cells have shown the user's screen so far.
+    seen: Vec<bool>,
     /// Each cell's grey level when it last changed.
     level: Vec<u8>,
     /// Which cells changed at each recent probe, and how often each did in total.
@@ -91,13 +121,15 @@ pub struct SceneDetector {
 }
 
 impl SceneDetector {
-    pub fn new(grid: Grid, interval_ms: Ms, mut pictured: Vec<Ms>) -> Self {
+    pub fn new(grid: Grid, interval_ms: Ms, mut pictured: Vec<Ms>, covers: Vec<Cover>) -> Self {
         pictured.sort_unstable();
         SceneDetector {
             grid,
             interval_ms,
+            covers,
             pictured,
             last_picture: vec![],
+            seen: vec![false; grid.cells()],
             level: vec![],
             recent: VecDeque::new(),
             change_count: vec![0; grid.cells()],
@@ -129,9 +161,26 @@ impl SceneDetector {
         self.changes
     }
 
+    /// The cells that are covered at `t` or at the next probe.
+    fn covered(&self, t: Ms) -> Vec<bool> {
+        let mut covered = vec![false; self.grid.cells()];
+        for c in self.covers.iter().filter(|c| c.from <= t + self.interval_ms && t <= c.to) {
+            for row in c.rows.clone() {
+                covered[row * self.grid.cols..][c.cols.clone()].fill(true);
+            }
+        }
+        covered
+    }
+
     fn judge(&mut self, t: Ms, now: &[u8], next: &[u8]) {
+        let covered = self.covered(t);
+        for i in (0..now.len()).filter(|&i| !covered[i]) {
+            if !std::mem::replace(&mut self.seen[i], true) {
+                (self.last_picture[i], self.level[i]) = (now[i], now[i]);
+            }
+        }
         let holds = |i: usize| now[i].abs_diff(next[i]) <= STEADY;
-        let moved: Vec<bool> = now.iter().zip(&self.level).map(|(a, b)| a.abs_diff(*b) > CHANGED).collect();
+        let moved: Vec<bool> = (0..now.len()).map(|i| !covered[i] && now[i].abs_diff(self.level[i]) > CHANGED).collect();
         for i in (0..now.len()).filter(|&i| moved[i]) {
             self.level[i] = now[i];
         }
@@ -142,23 +191,29 @@ impl SceneDetector {
 
         // A picture taken while this probe holds shows the same screen.
         if self.pictured.iter().any(|&p| (t..=t + self.interval_ms).contains(&p)) {
-            self.last_picture = now.to_vec();
+            self.keep_picture(now, &covered);
             self.restless = 0;
             return;
         }
-        let differs = |i: usize| now[i].abs_diff(self.last_picture[i]) > CHANGED;
+        let differs = |i: usize| !covered[i] && now[i].abs_diff(self.last_picture[i]) > CHANGED;
         let counts = |i: usize| differs(i) && (page_change || self.change_count[i] < BUSY_CHANGES);
         let settled = count(now.len(), |i| counts(i) && holds(i));
         let new_screen = settled >= self.grid.enough() && settled * 2 >= count(now.len(), counts);
         self.restless = if !new_screen && self.grid.is_wide(differs) { self.restless + 1 } else { 0 };
         if new_screen || self.restless == RESTLESS_PROBES {
-            self.last_picture = now.to_vec();
+            self.keep_picture(now, &covered);
             self.restless = 0;
             let after_first = self.pictured.first().is_none_or(|&p| p < t);
             let before_last = self.pictured.last().is_none_or(|&p| t < p);
             if after_first && before_last {
                 self.changes.push(t);
             }
+        }
+    }
+
+    fn keep_picture(&mut self, now: &[u8], covered: &[bool]) {
+        for i in (0..now.len()).filter(|&i| !covered[i]) {
+            self.last_picture[i] = now[i];
         }
     }
 
@@ -212,7 +267,11 @@ mod tests {
     }
 
     fn changes_around(probes: &[Vec<u8>], pictured: &[Ms]) -> Vec<Ms> {
-        let mut d = SceneDetector::new(HD, 500, pictured.to_vec());
+        changes_under(probes, pictured, &[])
+    }
+
+    fn changes_under(probes: &[Vec<u8>], pictured: &[Ms], covers: &[Cover]) -> Vec<Ms> {
+        let mut d = SceneDetector::new(HD, 500, pictured.to_vec(), covers.to_vec());
         probes.iter().for_each(|p| d.push(p));
         d.finish()
     }
@@ -285,6 +344,50 @@ mod tests {
         assert_eq!(changes_around(&probes, &[500, 10_500]), [3000, 8000]);
         assert_eq!(changes_around(&probes, &[500, 3200, 10_500]), [8000], "a mark at 3.2 s shows page 2");
         assert_eq!(changes_around(&probes, &[500, 2800, 10_500]), [3000, 8000], "a mark at 2.8 s shows page 1");
+    }
+
+    /// The side panel: 360 px at the right edge of a 1920x1080 screen, from 96 px down.
+    const PANEL: [i32; 4] = [1544, 96, 360, 940];
+    const SCREEN: [i32; 4] = [0, 0, 1920, 1080];
+
+    /// A live transcript in the panel that gains a line and scrolls every few probes.
+    fn with_panel(p: Vec<u8>, n: usize) -> Vec<u8> {
+        let lines = n / 5;
+        with_rect(p, [129, 8, 29, 78], |i| if (i / COLS + lines * 4) % 4 < 2 { 20 + noise(i % COLS + i / COLS * 1000 + lines * 4000, 1) % 120 } else { 14 })
+    }
+
+    #[test]
+    fn a_covered_window_is_not_part_of_the_screen() {
+        let probes: Vec<_> = (0..240).map(|n| with_panel(page(if n < 80 { 1 } else if n < 160 { 2 } else { 3 }), n)).collect();
+        let ends = [500, 119_500];
+        let bare = changes_under(&probes, &ends, &[]);
+        assert!(bare.len() > 4, "the panel's text alone makes frames: {bare:?}");
+        let cover = HD.cover(PANEL, SCREEN, (0, 120_000));
+        assert_eq!(changes_under(&probes, &ends, &[cover.clone()]), [40_000, 80_000]);
+
+        // The panel is there from 20 s to 60 s only.
+        let shown = |n: usize, p: Vec<u8>| if (40..120).contains(&n) { with_panel(p, n) } else { p };
+        let brief = Cover { from: 19_000, to: 61_000, ..cover };
+        let probes: Vec<_> = (0..240).map(|n| shown(n, page(1))).collect();
+        assert_eq!(changes_under(&probes, &ends, &[brief.clone()]), [] as [Ms; 0], "it comes and goes over a page that stays");
+        let probes: Vec<_> = (0..240).map(|n| shown(n, page(if n < 80 { 1 } else { 2 }))).collect();
+        assert_eq!(changes_under(&probes, &ends, &[brief]), [40_000, 61_500], "the part of page 2 it hid is new when it goes");
+    }
+
+    #[test]
+    fn a_page_that_changed_behind_a_full_cover_is_pictured_after_it() {
+        let cover = HD.cover(SCREEN, SCREEN, (5_000, 15_000));
+        let probes: Vec<_> = (0..60).map(|n| if (12..28).contains(&n) { (0..HD.cells()).map(|i| noise(i, n / 4)).collect() } else { page(if n < 20 { 1 } else { 2 }) }).collect();
+        assert_eq!(changes_under(&probes, &[500, 29_500], &[cover]), [15_500]);
+    }
+
+    #[test]
+    fn a_cover_takes_the_cells_a_window_touches_and_one_more_each_way() {
+        let of = |area, screen| { let c = HD.cover(area, screen, (0, 1)); (c.cols, c.rows) };
+        assert_eq!(of(PANEL, SCREEN), (127..160, 7..88));
+        assert_eq!(of([580, 16, 760, 64], SCREEN), (47..113, 0..8));
+        assert_eq!(of([5464, 2256, 360, 940], [3840, 2160, 1920, 1080]), (134..160, 7..88), "a second monitor");
+        assert_eq!(of([0, 0, 360, 940], [3840, 0, 1920, 1080]).0, 0..0, "a window on another monitor");
     }
 
     #[test]
