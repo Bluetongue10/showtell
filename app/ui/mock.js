@@ -88,6 +88,14 @@ function parseCadence(value) {
 	return String(ms / 1000);
 }
 
+/** Settings as the backend reads them: the whole object, with a default for a missing size, source or cadence only. */
+function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced" }) {
+	for (const [name, value] of Object.entries({ mode, system_audio, live, overlay_layout })) {
+		if (value === undefined) throw `invalid args \`settings\` for command \`set_settings\`: missing field \`${name}\``;
+	}
+	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence) };
+}
+
 const sources = {
 	displays: [
 		{ id: "1", name: "Built-in Retina Display", main: true, x: 0, y: 0, width: 1440, height: 900, pixel_width: 2880, pixel_height: 1800 },
@@ -213,13 +221,22 @@ const state = {
 	error: phase === "error" ? { step: "screen capture", message: "ffmpeg x11grab exited with status 1: Cannot open display :0." } : null,
 };
 
-/** Every still the UI asked for: the area, and when the request started and ended, so checks can count and time them. */
+/** Every still the UI asked for: the area, when the request started and ended, and whether it was refused, so checks can count and time them. */
 export const stills = [];
 const PREVIEW = params.get("preview");
+/** The backend grabs this many stills at once and refuses any more on the spot. */
+const MAX_GRABS = 2;
+let grabs = 0;
 async function previewSource({ area, maxEdge, known }) {
-	const entry = { area: area.join(","), maxEdge, known, start: performance.now(), end: null };
+	const entry = { area: area.join(","), maxEdge, known, start: performance.now(), end: null, refused: grabs >= MAX_GRABS };
 	stills.push(entry);
+	if (entry.refused) {
+		entry.end = entry.start;
+		throw { kind: "paused", message: "Other stills are being grabbed." };
+	}
+	grabs++;
 	await new Promise((r) => setTimeout(r, 120));
+	grabs--;
 	entry.end = performance.now();
 	if (PREVIEW === "off") throw { kind: "unsupported", message: "Live preview is not available on this system yet." };
 	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
@@ -266,9 +283,7 @@ const handlers = {
 	list_sources: () => sources,
 	preview_source: previewSource,
 	set_settings: ({ settings: s }) => {
-		// Settings without a cadence are saved as Balanced.
-		const screenshot_cadence = parseCadence("screenshot_cadence" in s ? s.screenshot_cadence : "balanced");
-		Object.assign(settings, s, { screenshot_cadence });
+		Object.assign(settings, parseSettings(s));
 		if (params.has("keep")) sessionStorage.setItem("settings", JSON.stringify(settings));
 		state.mode = settings.mode;
 		emit("state", state);
@@ -298,7 +313,13 @@ const handlers = {
 	set_title: ({ title }) => { manifest.title = title; },
 	set_mark_label: ({ id, label }) => { const m = manifest.annotations.find((a) => a.id === id); if (m) m.label = label; },
 	attach_transcript: ({ file }) => ({ offset_ms: 1800, matched_words: 2875, confidence: "high", file }),
-	import_media: () => BUNDLE,
+	import_media: ({ video, transcript }) => {
+		for (const [name, path] of Object.entries({ video, transcript })) {
+			if (typeof path !== "string") throw `invalid args \`${name}\` for command \`import_media\`: invalid type: ${JSON.stringify(path) ?? "missing"}, expected a string`;
+			if (!path) throw `${name}: No such file or directory`;
+		}
+		return BUNDLE;
+	},
 };
 
 /** Every command the UI sent, in order, so checks can assert what was saved and when discovery ran. */

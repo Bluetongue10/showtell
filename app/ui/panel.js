@@ -479,23 +479,29 @@ export function openDialog({ title, body, actions, onAction }) {
 		const act = e.target.closest("[data-act]")?.dataset.act;
 		if (!act) return;
 		if (act === "cancel") return close();
+		const blank = [...modal.querySelectorAll("input[required]")].find((i) => !i.value.trim());
+		if (blank) {
+			blank.setAttribute("aria-invalid", "true");
+			return blank.focus();
+		}
 		const values = Object.fromEntries([...modal.querySelectorAll("input[name]")].map((i) => [i.name, i.value.trim()]));
 		for (const b of modal.querySelectorAll("button")) b.disabled = true;
 		try { await onAction(act, values); close(); } catch { for (const b of modal.querySelectorAll("button")) b.disabled = false; }
 	};
 	modal.onkeydown = (e) => { if (e.key === "Escape") close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
+	modal.oninput = (e) => e.target.removeAttribute("aria-invalid");
 	modal.querySelector("input")?.focus();
 }
 
 function importDialog() {
 	openDialog({
 		title: "showtell · import",
-		body: `Make a bundle from a recording you already have. Either field may be empty.
-			<label class="rlabel">Video file<input class="rfield" name="video" placeholder="/path/to/call.mp4"></label>
-			<label class="rlabel">Transcript (.vtt, .srt, .txt)<input class="rfield" name="transcript" placeholder="/path/to/call.zoom.vtt"></label>`,
+		body: `Make a bundle from a recording you already have and its transcript. Both files are needed.
+			<label class="rlabel">Video file<input class="rfield" name="video" placeholder="/path/to/call.mp4" required></label>
+			<label class="rlabel">Transcript (.vtt, .srt, .txt)<input class="rfield" name="transcript" placeholder="/path/to/call.zoom.vtt" required></label>`,
 		actions: [{ act: "cancel", label: "Cancel" }, { act: "import", label: "Import", def: true }],
 		onAction: async (_, v) => {
-			const path = await call("import_media", { video: v.video || null, transcript: v.transcript || null });
+			const path = await call("import_media", v);
 			await call("open_bundle", { path });
 			refreshLibrary();
 		},

@@ -318,8 +318,8 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(pv.shown && pv.ph && pv.badge === "Live preview" && pv.thumb, `preview: the stage shows the still, badged "Live preview", and the other card has its thumbnail (${JSON.stringify(pv)})`);
 	check(!live[0].known && live.slice(1).every((s) => s.known === live[1].known && s.known), "preview: each request names the still it already has, and an answer without an image keeps the picture");
 	await shot("preview-live.png");
-	await click('[data-pick-display="2"]');
 	let t0 = await evaluate("performance.now()");
+	await click('[data-pick-display="2"]');
 	await sleep(2200);
 	log = (await stills()).filter((s) => s.start > t0);
 	check(log.filter((s) => s.area === AREA.d2 && s.maxEdge > 240).length >= 2, `preview: picking another display moves the live refresh to it (${log.map((s) => s.area + "@" + s.maxEdge)})`);
@@ -385,15 +385,28 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await click('[data-act="toggle-library"]');
 	lb = await lib();
 	check(lb.open && lb.expanded === "true" && lb.items === 5 && lb.focus === "item", `library: the button opens the drawer with focus on the first recording (${lb.items} items, focus ${lb.focus})`);
-	check(lb.importInside, "library: Import video or transcript sits inside the drawer, in view");
+	check(lb.importInside, "library: Import video and transcript sits inside the drawer, in view");
 	await shot("library-open.png");
 	await press("Escape");
 	lb = await lib();
 	check(!lb.open && lb.focus === "toggle-library", `library: Escape closes the drawer and returns focus to its button (${lb.focus})`);
 	await click('[data-act="toggle-library"]');
 	await click('#library-drawer [data-act="import"]');
-	check(await evaluate(`!!document.querySelector("#modal.open input[name=video]")`), "library: Import opens the import dialog");
-	await evaluate(`document.querySelector('#modal [data-act="cancel"]').click(), true`);
+	const dialog = () => evaluate(`({ open: !!document.querySelector("#modal.open input[name=video]"), says: document.querySelector("#modal .body")?.innerText.split("\\n")[0], focus: document.activeElement.name, bad: [...document.querySelectorAll('#modal [aria-invalid="true"]')].map((i) => i.name).join(), toast: document.querySelector(".toast")?.textContent ?? null })`);
+	const imports = () => mock(`m.calls.filter((c) => c.cmd === "import_media").map((c) => c.args)`);
+	let dlg = await dialog();
+	check(dlg.open && dlg.focus === "video", "library: Import opens the import dialog");
+	await send("Input.insertText", { text: "/tmp/call.mp4" });
+	await press("Enter");
+	dlg = await dialog();
+	check(dlg.open && dlg.bad === "transcript" && dlg.focus === "transcript" && dlg.toast === null && /Both files are needed/.test(dlg.says) && (await imports()).length === 0, `import: with one file missing it asks for that file and sends nothing (${JSON.stringify(dlg)}, ${JSON.stringify(await imports())})`);
+	await send("Input.insertText", { text: "/tmp/call.vtt" });
+	dlg = await dialog();
+	check(dlg.bad === "", "import: typing the missing file clears its mark");
+	await press("Enter");
+	await waitFor(`!!document.querySelector(".rv-title")`, "the imported bundle to open in review");
+	check(JSON.stringify(await imports()) === `[{"video":"/tmp/call.mp4","transcript":"/tmp/call.vtt"}]`, `import: both files go to the backend as text, and the new bundle opens (${JSON.stringify(await imports())})`);
+	await open("index.html?phase=idle", SETUP);
 	await click('[data-act="toggle-library"]');
 	await click(".rec-item");
 	await settle();
@@ -523,6 +536,16 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(answers.join() === "refused,refused,refused,refused,refused,refused,saved,saved", `the mock refuses a number, a value outside 0.2 to 10 and an unknown name, as the backend does (${answers})`);
 	const dropped = await mock(`m.invoke("get_setup").then(({ settings: { screenshot_cadence, ...rest } }) => m.invoke("set_settings", { settings: rest })).then(() => m.invoke("get_setup")).then((s) => s.settings.screenshot_cadence)`);
 	check(dropped === "balanced", `the mock saves settings without a cadence as Balanced, as the backend does (${dropped})`);
+	const partial = await mock(`(async () => {
+		const { settings } = await m.invoke("get_setup"), out = [];
+		for (const name of ["mode", "system_audio", "live", "overlay_layout", "resolution", "source"]) {
+			await m.invoke("set_settings", { settings: { ...settings, resolution: "720p", source: { kind: "display", id: "2" } } });
+			const { [name]: _, ...rest } = (await m.invoke("get_setup")).settings;
+			out.push(await m.invoke("set_settings", { settings: rest }).then(() => m.invoke("get_setup")).then((s) => JSON.stringify(s.settings[name]), (e) => e.split(": ").pop()));
+		}
+		return out.join(" | ");
+	})()`);
+	check(partial === 'missing field `mode` | missing field `system_audio` | missing field `live` | missing field `overlay_layout` | "1080p" | {"kind":"display"}', `the mock replaces all settings at once, as the backend does: it refuses a write without a mode or a switch and resets a size or source left out (${partial})`);
 
 	await open("index.html?phase=idle", SETUP);
 	await click('#cad-seg [data-value="heavy"]');
@@ -531,6 +554,10 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await settle();
 	}
 	const writes = await saved();
+	await click("#cad-custom");
+	const FIELDS = "live,mode,overlay_layout,resolution,screenshot_cadence,source,system_audio";
+	const short = (await saved()).filter((w) => Object.keys(w).sort().join() !== FIELDS || Object.values(w).some((x) => x == null));
+	check(short.length === 0 && (await saved()).length === 10, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
 	check(writes.length === 9 && writes.every((w) => w.screenshot_cadence === "heavy"), `cadence Heavy: it goes along with all ${writes.length} settings writes, from the mode to the picked window (${writes.map((w) => w.screenshot_cadence)})`);
 
 	// Start and the summary stay whole in view in every state, and the hint line shows only where it fits.
