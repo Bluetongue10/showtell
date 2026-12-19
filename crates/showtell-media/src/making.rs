@@ -2,7 +2,7 @@
 //! work. A process that has to leave in the middle gives both up, so no ffmpeg goes on without it and
 //! no folder stays that the library does not list.
 
-use crate::process::spawn_tied;
+use crate::process::{say, spawn_tied};
 use anyhow::{bail, Result};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -101,5 +101,5 @@ fn remove_unfinished(dir: &Path) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    eprintln!("showtell: the unfinished {} could not be removed", dir.display());
+    say(&format!("showtell: the unfinished {} could not be removed", dir.display()));
 }

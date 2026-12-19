@@ -6,7 +6,7 @@ use showtell_media::importer::{new_id, now_stamps};
 use showtell_media::live::{self, LiveSource};
 use showtell_media::making;
 use showtell_media::pipeline::{self, library_dir};
-use showtell_media::process::end_now;
+use showtell_media::process::{end_now, say};
 use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
 use showtell_media::sources::{self, DiscoveredSources};
@@ -492,16 +492,16 @@ pub fn leave(app: &AppHandle) {
     c.phase = Phase::Idle;
     if let Some(mut rec) = c.rec.take() {
         if let Err(e) = stop_segment(&mut rec) {
-            eprintln!("showtell: stopping the capture failed: {e:#}");
+            say(&format!("showtell: stopping the capture failed: {e:#}"));
         }
-        eprintln!("showtell: recording stopped. Make its bundle with: showtell process {}", rec.session.work_dir.display());
+        say(&format!("showtell: recording stopped. Make its bundle with: showtell process {}", rec.session.work_dir.display()));
     }
     making::give_up();
     if let Some(dir) = kept {
-        eprintln!("showtell: closed before the bundle was made. Make it with: showtell process {}", dir.display());
+        say(&format!("showtell: closed before the bundle was made. Make it with: showtell process {}", dir.display()));
     }
     if c.imports > 0 {
-        eprintln!("showtell: closed before an import was done. Import the video again.");
+        say("showtell: closed before an import was done. Import the video again.");
     }
     // The lock is still held, so the thread that made the bundle cannot report that it failed.
     end_now(0);

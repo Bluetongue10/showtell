@@ -2,7 +2,7 @@
 //! capture first, and one that dies takes it along.
 
 use std::ffi::c_int;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::IntoRawFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command};
@@ -58,6 +58,12 @@ fn spawn_here(mut cmd: Command) -> io::Result<Child> {
 #[cfg(not(target_os = "linux"))]
 pub fn spawn_tied(mut cmd: Command) -> io::Result<Child> {
     cmd.spawn()
+}
+
+/// Write a line to stderr. `eprintln!` panics when the terminal is gone, and a process that leaves
+/// because its terminal was closed must still get to the end.
+pub fn say(line: &str) {
+    let _ = writeln!(io::stderr(), "{line}");
 }
 
 /// End this process at once. `std::process::exit` takes the transcriber apart first, which crashes when
