@@ -409,3 +409,13 @@ fn age(since: Option<String>) -> Result<Option<Ms>> {
 fn skipped(errors: &[QueryError]) -> Vec<Value> {
     errors.iter().map(|e| text(format!("skipped a recording: {e}"))).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_skill_file_names_every_tool() {
+        for tool in super::all() {
+            assert!(showtell_core::integrations::MCP_SKILL.contains(&format!("`{}`", tool.name)), "{}", tool.name);
+        }
+    }
+}

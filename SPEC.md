@@ -265,7 +265,7 @@ One registry in `showtell-core` describes every app: its id, how to detect it, i
 
 The Claude Code and Codex commands were checked against `claude mcp add --help` (Claude Code 2.1.325) and `codex mcp add --help` (codex-cli 0.177.4) on this machine. The other paths come from memory, because web search was not available for this update. B12 confirms each one on a real install. Until an app's path is confirmed, its installer prints the snippet and does not write the file.
 
-The skill file and the marked rules blocks all carry the same short text. It tells the agent that showtell recordings exist, to call `latest_recording` or `search_transcripts` when the user mentions a recording or meeting, and to read `README.md` first when it gets a path. Without MCP, the text points at `showtell latest --json`.
+The skill file and the marked rules blocks all carry the same short text. It tells the agent that showtell recordings exist, to call `latest_recording` or `search_transcripts` when the user mentions a recording or meeting, and to read `README.md` first when it gets a path. As built for Claude Code and Codex, the text names the commands, which print short text, and names the MCP tools too when the server is registered.
 
 ### Installer rules
 
@@ -274,6 +274,9 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 - **Reversible.** `showtell integrate <app> --remove` deletes only showtell's entry and block.
 - **The app's own CLI wins.** When an app ships an `mcp add` command (Claude Code, Codex, Gemini CLI), the installer calls it. Otherwise it edits the file.
 - **Absolute paths.** Config entries name the absolute path of the installed `showtell` binary, so they work without `PATH`.
+- **The library folder goes along.** If `SHOWTELL_LIBRARY` is set, the installer adds `--env SHOWTELL_LIBRARY=<dir>`, because Codex starts a server without the user's variables.
+
+**Built so far: Claude Code and Codex.** The skill file follows the rules above. The app's command writes its own settings, so showtell makes no backup of those. An entry that differs from the wanted one is removed and added again, with its variables kept and any other setting on it lost. To see the current entry, showtell reads `mcpServers.showtell` in `.claude.json`, because `claude mcp get` would start the server, and runs `codex mcp get showtell --json`. If `claude` or `codex` is not on `PATH`, only the skill file is written, and the installer says so. If the app's command fails, the skill file is still written, without the tools, and the exit code is 1. If the skill file is not showtell's, nothing is changed at all.
 
 ## MCP server and CLI
 

@@ -44,21 +44,23 @@ showtell latest --wait                   # block until the next recording is rea
 - The exit code is 0 for an answer, 1 when nothing was found, 2 for a mistake in the command and 3 for a broken recording.
 - Set `SHOWTELL_LIBRARY` to read recordings from another folder than `~/Recordings/showtell`.
 
-Tell your agent about these commands once:
+Tell your agent about showtell once:
 
 ```
-showtell integrate claude-code           # or codex; add --dry-run to see the file first, --remove to undo
+showtell integrate claude-code           # or codex; add --dry-run to see the changes first, --remove to undo
 ```
 
-This writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
+This does two things, and running it again changes nothing:
 
-### Agents without a shell
+- It registers the [MCP server](#mcp-server) with the app's own command, `claude mcp add` or `codex mcp add`. If `showtell` has moved since, the old entry is replaced and keeps its variables. If `claude` or `codex` is not on `PATH`, it says so and skips this part.
+- It writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
 
-`showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, opens no network port, and needs no setup beyond the command. Register it with the full path of the binary:
+### MCP server
 
-```
-claude mcp add -s user showtell -- /full/path/to/showtell mcp
-codex mcp add showtell -- /full/path/to/showtell mcp
+`showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, and opens no network port. `showtell integrate` registers it with Claude Code and Codex. For another app, give it the full path of the binary and the argument `mcp`:
+
+```json
+{ "mcpServers": { "showtell": { "command": "/full/path/to/showtell", "args": ["mcp"] } } }
 ```
 
 | Tool | Returns |
@@ -68,7 +70,7 @@ codex mcp add showtell -- /full/path/to/showtell mcp
 | `get_annotations` | Each drawing and mark, with its words and its frame |
 | `get_frame`, `get_frames_near` | The picture itself and its path. `crop` returns only what a drawing or mark points at, and `max_edge` (1920) scales a large picture down |
 
-`id` takes everything the commands take, such as `latest` and `latest@a1`. Codex starts servers without your shell's variables, so to read another library there, add `--env SHOWTELL_LIBRARY=/that/folder` before the `--`.
+`id` takes everything the commands take, such as `latest` and `latest@a1`. If `SHOWTELL_LIBRARY` is set when you run `showtell integrate`, the entry carries it, because Codex starts servers without your shell's variables.
 
 ## Run on Linux X11
 

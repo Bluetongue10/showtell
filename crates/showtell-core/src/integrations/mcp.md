@@ -1,0 +1,2 @@
+
+The showtell MCP server is registered with this app and gives the same answers. Its tools are `latest_recording`, `list_recordings`, `get_recording`, `get_transcript`, `get_annotations`, `get_frame`, `get_frames_near` and `search_transcripts`. Call `latest_recording` when the user says they recorded or showed you something, and `search_transcripts` to find where something was said. `get_frame` returns the picture itself, and `crop` gives only what a drawing points at. Use the commands when the tools are not loaded, and to wait for a new recording, which no tool does.

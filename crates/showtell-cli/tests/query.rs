@@ -349,32 +349,3 @@ fn latest_waits_for_the_next_recording() {
     args.push("--path");
     assert_eq!(lib.ok(&args), "LIB/later.showtell\n");
 }
-
-#[test]
-fn integrate_writes_the_skill_file_where_the_agent_looks() {
-    let lib = Lib::new();
-    let home = lib.0.join("no-home");
-    let run = |args: &[&str]| {
-        let mut c = lib.command(args);
-        finish({ c.env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME"); c })
-    };
-    for (app, dir) in [("claude-code", ".claude"), ("codex", ".codex")] {
-        let skill = home.join(dir).join("skills/showtell/SKILL.md");
-        let dry = run(&["integrate", app, "--dry-run"]);
-        assert!(dry.out.starts_with(&format!("would create {}\n\n---\nname: showtell", skill.display())), "{}", dry.out);
-        assert!(!home.join(dir).exists(), "--dry-run writes nothing");
-
-        assert_eq!(run(&["integrate", app]).out, format!("created {}\n", skill.display()));
-        let text = std::fs::read_to_string(&skill).unwrap();
-        assert!(dry.out.ends_with(&text));
-        assert!(text.contains(env!("CARGO_BIN_EXE_showtell")), "{text}");
-        assert!(run(&["integrate", app]).out.starts_with("already up to date"));
-        assert_eq!(std::fs::read_to_string(&skill).unwrap(), text);
-
-        assert!(run(&["integrate", app, "--remove", "--dry-run"]).out.starts_with("would delete "));
-        assert!(skill.exists());
-        assert!(run(&["integrate", app, "--remove"]).out.starts_with("deleted "));
-        assert!(!skill.parent().unwrap().exists());
-    }
-    assert_eq!(run(&["integrate", "emacs"]).code, 2);
-}

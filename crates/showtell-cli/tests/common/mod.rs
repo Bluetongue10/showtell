@@ -1,4 +1,6 @@
 //! What the tests of the commands and of the MCP server share.
+//! Each test file uses only a part of it.
+#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

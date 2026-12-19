@@ -1,27 +1,57 @@
-//! The coding agents showtell can tell about itself, and the skill file it writes for each.
+//! The coding agents showtell can tell about itself: the MCP server it registers with each, and the
+//! skill file it writes.
 //!
-//! An install touches only the text between the showtell markers, so a user's own edits around it
+//! Writing the skill file touches only the text between the showtell markers, so a user's own edits around it
 //! survive an update and a removal.
+
+mod server;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+
+use server::Servers;
+pub use server::Registration;
 
 const BEGIN: &str = "<!-- showtell:begin -->";
 const END: &str = "<!-- showtell:end -->";
 // Frontmatter has to start the file, so it sits outside the block and is only written once.
 const FRONTMATTER: &str = "---\nname: showtell\ndescription: Read the user's showtell screen recordings and meetings, with what was said, drawn, marked and on screen at any moment. Use when the user mentions a recording, a walkthrough, a screen capture, a meeting or something they showed you, or gives a .showtell path.\n---\n\n";
 
+/// What the skill file says more when the app has showtell's MCP server.
+pub const MCP_SKILL: &str = include_str!("integrations/mcp.md");
+
 pub struct App {
     pub id: &'static str,
     /// The variable that moves the app's folder, and the folder's usual name in the home folder.
     home_var: &'static str,
     home_dir: &'static str,
+    servers: Servers,
 }
 
 pub const APPS: [App; 2] = [
-    App { id: "claude-code", home_var: "CLAUDE_CONFIG_DIR", home_dir: ".claude" },
-    App { id: "codex", home_var: "CODEX_HOME", home_dir: ".codex" },
+    App {
+        id: "claude-code",
+        home_var: "CLAUDE_CONFIG_DIR",
+        home_dir: ".claude",
+        servers: Servers {
+            program: "claude",
+            entry: server::claude_entry,
+            add: &["mcp", "add", "-s", "user", "showtell"],
+            remove: &["mcp", "remove", "-s", "user", "showtell"],
+        },
+    },
+    App {
+        id: "codex",
+        home_var: "CODEX_HOME",
+        home_dir: ".codex",
+        servers: Servers {
+            program: "codex",
+            entry: server::codex_entry,
+            add: &["mcp", "add", "showtell"],
+            remove: &["mcp", "remove", "showtell"],
+        },
+    },
 ];
 
 /// One file to change. Nothing is written until `apply`.
@@ -34,6 +64,11 @@ pub struct Change {
 }
 
 impl App {
+    /// The app's own command.
+    pub fn program(&self) -> &'static str {
+        self.servers.program
+    }
+
     /// The skill file, given how to look up an environment variable.
     pub fn skill_path(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
         let set = |name: &str| var(name).filter(|p| !p.as_os_str().is_empty());
@@ -45,9 +80,11 @@ impl App {
     }
 }
 
-/// The change that puts the current skill text in `path`. `exe` is the installed `showtell`.
-pub fn install(path: &Path, exe: &Path) -> Result<Change> {
-    let block = format!("{BEGIN}\n{}\nIf `showtell` is not on PATH, run `{}`.\n{END}", include_str!("skill.md"), exe.display());
+/// The change that puts the current skill text in `path`. `exe` is the installed `showtell`, and
+/// `mcp` says that the app has its server.
+pub fn install(path: &Path, exe: &Path, mcp: bool) -> Result<Change> {
+    let (skill, more) = (include_str!("skill.md"), if mcp { MCP_SKILL } else { "" });
+    let block = format!("{BEGIN}\n{skill}{more}\nIf `showtell` is not on PATH, run `{}`.\n{END}", exe.display());
     let before = read(path)?;
     let after = match &before {
         None => format!("{FRONTMATTER}{block}\n"),
@@ -180,10 +217,10 @@ mod tests {
     fn installing_twice_changes_nothing_and_removing_leaves_nothing() {
         let home = Home::new("twice");
         let path = home.skill();
-        install(&path, &exe("a")).unwrap().apply().unwrap();
+        install(&path, &exe("a"), false).unwrap().apply().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("---\nname: showtell\n") && text.contains("run `/opt/a/showtell`"), "{text}");
-        assert!(!install(&path, &exe("a")).unwrap().is_needed());
+        assert!(!install(&path, &exe("a"), false).unwrap().is_needed());
 
         remove(&path).unwrap().apply().unwrap();
         assert!(!path.parent().unwrap().exists());
@@ -194,15 +231,15 @@ mod tests {
     fn text_around_the_block_survives_an_update_and_a_removal() {
         let home = Home::new("edits");
         let path = home.skill();
-        install(&path, &exe("a")).unwrap().apply().unwrap();
+        install(&path, &exe("a"), false).unwrap().apply().unwrap();
         let mine = std::fs::read_to_string(&path).unwrap().replace("name: showtell\n", "name: showtell\nmodel: opus\n") + "\nMy own note.\n";
         std::fs::write(&path, &mine).unwrap();
 
-        let backup = install(&path, &exe("b")).unwrap().apply().unwrap().unwrap();
+        let backup = install(&path, &exe("b"), false).unwrap().apply().unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), mine.replace("/opt/a/", "/opt/b/"));
         // The backup stays the file as it was before showtell first changed it.
-        assert_eq!(install(&path, &exe("c")).unwrap().apply().unwrap(), None);
+        assert_eq!(install(&path, &exe("c"), false).unwrap().apply().unwrap(), None);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
 
         remove(&path).unwrap().apply().unwrap();
@@ -217,7 +254,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         for text in ["another tool's skill", "<!-- showtell:begin -->\nno end", "<!-- showtell:end --> <!-- showtell:begin -->"] {
             std::fs::write(&path, text).unwrap();
-            assert!(install(&path, &exe("a")).is_err() && remove(&path).is_err(), "{text}");
+            assert!(install(&path, &exe("a"), false).is_err() && remove(&path).is_err(), "{text}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
     }
@@ -227,10 +264,10 @@ mod tests {
     fn a_linked_skill_file_stays_a_link() {
         let home = Home::new("link");
         let (path, real) = (home.skill(), home.0.join("dotfiles.md"));
-        install(&path, &exe("a")).unwrap().apply().unwrap();
+        install(&path, &exe("a"), false).unwrap().apply().unwrap();
         std::fs::rename(&path, &real).unwrap();
         std::os::unix::fs::symlink(&real, &path).unwrap();
-        install(&path, &exe("b")).unwrap().apply().unwrap();
+        install(&path, &exe("b"), false).unwrap().apply().unwrap();
         assert!(path.is_symlink());
         assert!(std::fs::read_to_string(&real).unwrap().contains("/opt/b/"));
     }
