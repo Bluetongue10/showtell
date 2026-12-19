@@ -86,7 +86,7 @@ An unknown format fails with a message that quotes the first three lines of the 
 
 ## Control panel
 
-The control panel is a Tauri 2 window, 1280x800 by default and 960x640 at minimum. It has a Library sidebar and a main area that shows setup, processing or review. During a recording, the panel hides itself and three floating windows take over: the capsule, the drawing toolbar and the transcript overlay. A tray or menu-bar item offers Start, Stop, Show panel and the five newest recordings.
+The control panel is a Tauri 2 window, 1280x800 by default and 960x640 at minimum. It has a header with the logo, an "On device" badge and a Library button, and a main area that shows setup, processing or review. During a recording, the panel hides itself and three floating windows take over: the capsule, the drawing toolbar and the transcript overlay. A tray or menu-bar item offers Start, Stop, Show panel and the five newest recordings.
 
 ### States
 
@@ -107,17 +107,16 @@ Meeting mode is not a separate state. It is a setting that holds through Recordi
 
 ### Idle setup and the library
 
-![Control panel, idle, with Walkthrough selected](design/mockups/png/a-idle.png)
+![Control panel, idle: the stage shows what will record and the rail holds the settings](design/refs/b2-side-rail.png)
 
-The setup area is a diagram, borrowed from Treg's hero. Inputs sit on the left, the record mark in the centre, and the bundle the agent will read on the right, with thin lines joining them. The inputs are:
+The setup screen answers "what will be recorded" first. The design picture above is the reference; it shows macOS, and the app follows it on every system with the differences noted here.
 
-- **Mode.** Walkthrough is screen, mic and drawing, transcribed after stop. Meeting is screen, mic and system audio, with a live overlay and speakers.
-- **Screen.** Display, Window or Region. macOS and Wayland use the system picker. X11 and Windows use showtell's own picker. The card shows a thumbnail, the resolution, 30 fps and a cursor toggle.
-- **Microphone.** Device menu and a live level meter.
-- **System audio.** A toggle and a level meter. It is off in Walkthrough and on in Meeting, and you can change it in either mode.
-- **Transcript.** Engine and model, language (auto by default), the live toggle, and "Import video or transcript…".
+- **Stage.** The chosen monitor or window is the title, in the serif, with its size and aspect ratio. Below it is a live preview of exactly that source. A row of cards follows: one per monitor (number, name, size and a live thumbnail), then **Window**, which opens a list of open windows above it, then **Region**, disabled with "Not yet". The chosen card is the one with the coral border. A saved monitor or window that is gone keeps its card and name, tagged "Not connected" or "Closed", with a sentence that says what records instead. When the cards do not fit one row, they first drop their thumbnails, then wrap.
+- **Live preview.** On Linux X11 the panel asks the backend (`preview_source`) for a JPEG still of the source that would record about once a second, sized to the preview, and for each other monitor's thumbnail every 15 s. One request per source is in flight at a time, at most two grabs run at once, and nothing is grabbed unless the panel is visible, idle and on the setup screen. Elsewhere the command answers "not available" and the stage shows a still card with the source's name and the reason. The enlarge button gives the preview the rail's room; Escape puts it back.
+- **Rail.** "Recording mode" with Walkthrough and Meeting and one line on what each does. Then a row each for the microphone (always recorded, with its device), System audio (a switch) and Live transcript (a switch, "On this device", with its Side panel or Caption bar layout when on). Then option rows, each a label over a segmented control; Resolution is the last one, and a new option row goes directly above it (`.opt` before `#res-opt`). The Start button sits at the bottom with the real start shortcut in keycaps, and two summary lines say what will record, at what size, and with which audio and transcript.
+- **Library.** The header's Library button shows how many recordings there are and opens a drawer with the bundles in `~/Recordings/showtell`, newest first, each with a thumbnail, title, mode and duration, and "Import video or transcript…" at its foot.
 
-The Library lists bundles in `~/Recordings/showtell`, newest first, each with a thumbnail, title, mode and duration. The record button sits under the mark, with the shortcut shown in keycaps. A shortcut bar along the bottom lists every global key.
+Everything needed to start shows without scrolling at 1280x800 and at 960x640. The window list, the drawer and the enlarged preview close with Escape and return focus to the button that opened them.
 
 ### Recording and draw mode
 
@@ -415,41 +414,46 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 
 ## Visual design system
 
-`design/mockups/src/system.css` is the source of truth for tokens and components. The app copies it. The split is simple. App windows use the light Treg base. Things that float over the user's screen are dark. Jev supplies the window chrome, the retro dialogs and the dither art.
+`app/ui/system.css` holds the tokens and shared components, and `design/refs/b2-side-rail.png` is the reference for the main window. The mockups in `design/mockups` predate this look. App windows are warm cream paper with a faint grain. Things that float over the user's screen stay dark. There is one accent, coral red: the chosen card, switches that are on, the Start button and the record dot.
 
 | Token | Value | Use |
 |---|---|---|
-| `paper` | `#F3F3EF` | Window background, with a 1 px dot every 14 px |
-| `paper-2` | `#EAEAE4` | Sidebar, inset areas |
-| `ink` | `#0E1012` | Text, primary buttons, window border |
-| `ink-2` | `#1A1C1F` | Title bars |
-| `graphite` | `#575C63` | Secondary text |
-| `mint` | `#52EEBF` | Live, on and selected, on dark surfaces |
-| `mint-ink` | `#0A8A66` | Mint text on light surfaces, the YOU speaker |
-| `rec` | `#FF514D` | Record, stop, default ink colour |
-| `amber`, `cyan` | `#FFC53D`, `#22B8F0` | Second and third ink colours. Amber also marks Paused |
+| `paper` | `#F8F5EB` | Window background, under a faint SVG grain |
+| `paper-2` | `#EEEADD` | Inset wells such as the preview, with a dot grid |
+| `paper-3` | `#EAE6DA` | Segmented control tracks |
+| `card` | `#FCFAF2` | Cards, buttons and the rail |
+| `rule` | `#D1CBBD` | Card borders and dividers |
+| `ink` | `#25221C` | Text, and the pressed Resolution segment |
+| `ink-2` | `#1A1C1F` | Title bars of the dark floating windows |
+| `graphite`, `muted` | `#686357`, `#8E8A7E` | Secondary and disabled text |
+| `rec` | `#CE381B` | The accent |
+| `rec-ink`, `rec-soft` | `#B83017`, `#FFF2E8` | Accent text and the chosen card's fill on paper |
+| `rec-hi` | `#FF9480` | Accent text on dark floating windows |
+| `mint-ink` | `#24644D` | "On device" and the live preview badge |
+| `mint` | `#52EEBF` | Live and on, on dark surfaces |
+| `ink-coral`, `ink-amber`, `ink-cyan` | `#FF514D`, `#FFC53D`, `#22B8F0` | Drawing ink colours. Amber also marks Paused |
+| `spk-you` | `#0A8A66` | The YOU speaker |
 | `magenta`, `pink`, `violet`, `sky` | `#E5489A`, `#F287BF`, `#9A7BEA`, `#5EB4E6` | Dither art, and speaker colours for named speakers |
 
-**Type.** All three faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
+**Type.** Every face is bundled in `app/ui/fonts` with its licence, so nothing loads from the network.
 
-- Geist Pixel Square is for headlines (30 to 46 px) and timers, never below 18 px.
-- Geist is for UI text at 12 to 15 px, weights 400 to 600.
-- Geist Mono is for labels (10.5 px, uppercase, 0.16em tracking), data, paths and the terminal panel.
+- Newsreader, a variable serif from github.com/productiontype/Newsreader under the SIL Open Font License, is for titles: the source title (32 px), rail and drawer headings (22 px), the recording and processing headlines (52 px) and the review title (40 px).
+- Geist is for controls and UI text at 12 to 16 px, weights 400 to 600.
+- Geist Mono is for data: sizes, the summary, paths, timers and keycaps.
+- Geist Pixel Square stays on the capsule's timer. The three Geist faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
 - The report uses Geist 600 at -0.045em tracking for its large headlines, which is the Jev headline treatment.
 
-**Chrome.** App windows have a 1 px ink border and a 30 px `ink-2` title bar with a mono caption such as `showtell / review` and square window controls. System messages use the retro dialog, modelled on Jev's news box. It has a grey `#D7D7D2` body, a one-pixel bevel and a 3 px hard shadow. Cards are white with a 14 px radius, a hairline border and a soft shadow. The agent hand-off is Treg's terminal panel: `#050607` outside with an 18 px radius, `#17191C` inside, and a white copy button. Floating overlays are near-black at 94% opacity with a 14 px radius.
+**Chrome.** The main window has no dark title bar. A 56 px cream header carries the logo and wordmark on the left, then "On device", the Library button and the window controls on the right; on macOS the traffic lights sit on the left and Library is the rightmost item. Cards have a 12 px radius, a 1 px `rule` border and a soft shadow. Retro dialogs are cream cards with a light 34 px title bar. The agent hand-off keeps Treg's dark terminal panel. The capsule, the live transcript and the draw toolbar stay near-black at 94% opacity with a 14 px radius.
 
 **Motifs.**
 
-- The dot grid on the main area.
-- A mint glow behind the mark.
-- Ordered-dither clouds (4x4 Bayer, 3 px pixels, a nine-colour palette). They appear only in the wallpaper, thumbnails and report headers.
-- 12x12 pixel icons drawn at 1x, 2x or 3x.
-- 1 px connector lines at 26% ink.
-- Pixel level meters made of 4x10 px segments.
+- The paper grain on every app window, and the dot grid in the preview well.
+- Line icons on a 24 px grid on the setup screen, header and drawer (`app/ui/icons.js`); 12x12 pixel icons remain in the floating windows, the recording screen and the review.
+- Ordered-dither clouds (4x4 Bayer, 3 px pixels, a nine-colour palette) in thumbnails and report headers.
+- Pixel level meters made of 4x10 px segments in the capsule.
 - The app mark is the One stroke tile from `assets/logo/logo.svg`: a mint line that circles a coral record dot and ends in a speech-bubble tail.
 
-There are no fabric, textile, woven or stitched textures. The only motion in v1 is the record dot blinking at 1 Hz and draft words fading in. Text contrast is at least 4.5:1, which is why mint text on light surfaces uses `mint-ink`.
+There are no fabric, textile, woven or stitched textures. The only motion in v1 is the record dot blinking at 1 Hz and draft words fading in. Body text and labels reach at least 4.5:1, which is why accent text on paper uses `rec-ink` and mint text uses `mint-ink`. `muted` reaches about 3.2:1 on paper and is kept for disabled controls and small secondary marks such as timestamps.
 
 ## First reviewable build (overnight, 16 to 17 Dec)
 
