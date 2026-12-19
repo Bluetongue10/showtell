@@ -83,7 +83,8 @@ pub fn stream_span(file: &Path, stream: &str) -> Result<Option<(f64, f64)>> {
 
 pub fn extract_frame(video: &Path, t_ms: u64, out_png: &Path) -> Result<()> {
     let t = format!("{:.3}", t_ms as f64 / 1000.0);
-    run(&["-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()])
+    // Frames are extracted several at a time, and every decoder thread holds its own pictures.
+    run(&["-threads", "2", "-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()])
 }
 
 /// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every

@@ -9,6 +9,7 @@ use showtell_core::*;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,6 +263,19 @@ pub fn merge_and_dedupe(tracks: Vec<TrackWords>, language: &str) -> (Transcript,
     (t, dropped)
 }
 
+/// Run `f` on every item, four at a time. Each call here starts its own ffmpeg.
+fn in_parallel<T: Send>(items: impl Iterator<Item = T> + Send, f: impl Fn(T) -> Result<()> + Sync) -> Result<()> {
+    let items = Mutex::new(items);
+    let work = || loop {
+        let Some(item) = items.lock().unwrap().next() else { return Ok(()) };
+        f(item)?;
+    };
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        workers.into_iter().map(|w| w.join().expect("a worker panicked")).collect()
+    })
+}
+
 pub fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<()> {
     if frames.is_empty() {
         return Ok(());
@@ -271,7 +285,7 @@ pub fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<
     let font = ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "/System/Library/Fonts/Menlo.ttc"]
         .into_iter()
         .find(|f| Path::new(f).exists());
-    for (i, f) in frames.iter().enumerate() {
+    in_parallel(frames.iter().enumerate(), |(i, f)| {
         let label = format!("{}  {}  {}", f.id, fmt_mss(f.t), f.reason.label());
         let label_file = tmp.join(format!("t{:02}.txt", i + 1));
         std::fs::write(&label_file, &label)?;
@@ -288,7 +302,8 @@ pub fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<
         } else {
             labelled?;
         }
-    }
+        Ok(())
+    })?;
     let cols = frames.len().min(4);
     let rows = frames.len().div_ceil(cols);
     ffmpeg::run(&[
@@ -332,9 +347,7 @@ pub fn os_name() -> String {
 /// video.mp4, and write README and manifest.json last.
 pub fn render_and_write(dir: &Path, m: &mut Manifest, t: &Transcript, video_in: &Path) -> Result<()> {
     std::fs::create_dir_all(dir.join("frames"))?;
-    for f in &m.frames {
-        ffmpeg::extract_frame(video_in, f.t, &dir.join(&f.file))?;
-    }
+    in_parallel(m.frames.iter(), |f| ffmpeg::extract_frame(video_in, f.t, &dir.join(&f.file)))?;
     contact_sheet(dir, &m.frames, &dir.join("contact-sheet.png"))?;
     m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
     write_captioned(dir, m, t, video_in)
@@ -526,7 +539,7 @@ pub fn process(
     step!(4, (|| {
         std::fs::create_dir_all(dir.join("frames"))?;
         let ink_in_video = m.video.overlay == Overlay::Burned;
-        for f in m.frames.iter_mut() {
+        in_parallel(m.frames.iter_mut(), |f| {
             if ink_in_video {
                 ffmpeg::extract_frame(&video_in, f.t, &dir.join(&f.file))?;
             } else {
@@ -535,7 +548,8 @@ pub fn process(
                 ink::render_frame(&dir.join(&clean), &dir.join(&f.file), &m.annotations, f.t)?;
                 f.clean_file = Some(clean);
             }
-        }
+            Ok(())
+        })?;
         contact_sheet(&dir, &m.frames, &dir.join("contact-sheet.png"))?;
         m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
         Ok(())
