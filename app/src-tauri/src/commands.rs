@@ -373,32 +373,6 @@ pub fn set_clipboard(text: &str) -> R<()> {
     Ok(())
 }
 
-pub fn agent_prompt(bundle: &str, target: &str, task: &str) -> String {
-    let prompt = format!(
-        "Read {bundle}/README.md first. It turns a screen recording into text and images:\nwhat was said and by whom, what was drawn and marked, and key frames.\nTimes are ms into video.mp4. Coordinates are pixels in the frame images.\n\n{task}"
-    );
-    let quoted = || prompt.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`");
-    match target {
-        "claude" => format!("claude \"{}\"", quoted()),
-        "codex" => format!("codex \"{}\"", quoted()),
-        _ => prompt,
-    }
-}
-
-#[tauri::command]
-pub fn copy_for_agent(app: AppHandle, path: String, target: String, task: String) -> R<String> {
-    let task = if task.trim().is_empty() { "Fix the issues marked in the recording.".to_string() } else { task };
-    let text = agent_prompt(&path, &target, &task);
-    set_clipboard(&text)?;
-    let name = match target.as_str() {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        _ => "Cursor",
-    };
-    let _ = (&app, name);
-    Ok(text)
-}
-
 #[tauri::command]
 pub fn copy_text(app: AppHandle, text: String) -> R<()> {
     set_clipboard(&text)?;

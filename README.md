@@ -1,6 +1,6 @@
 # <img src="assets/logo/logo.svg" width="44" alt=""> showtell
 
-Record a monitor or an open application window, narrate a walkthrough, or capture both sides of a meeting. Draw on the screen and mark moments while recording. Review the video, transcript, and key frames together, then use **Copy for agent** to share a local bundle path and task.
+Record a monitor or an open application window, narrate a walkthrough, or capture both sides of a meeting. Draw on the screen and mark moments while recording. Review the video, transcript, and key frames together, then use **Copy for agent** to copy a prompt with your task, and paste it into the chat of any coding agent.
 
 ## Choose a monitor or window
 
@@ -29,6 +29,8 @@ After you stop, showtell looks through the video and adds a key frame each time 
 On the command line, pass `--cadence balanced` for Full or `--cadence lite` for Light to `showtell record`, `process` or `import`. It also takes `heavy` (every 0.25 s) and a number of seconds from 0.2 to 10. A bundle holds up to 20 key frames, or 40 when it looks more often than every 0.5 s. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
 
 ## Use recordings from a coding agent
+
+**Copy for agent** in Review copies one prompt that works in any agent. It holds your task and the `showtell` commands below for that recording, and no speech or pictures. An agent that does not find `showtell` reads the recording's `README.md` instead.
 
 The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths. `latest` and `show` print the folder that holds the frames once, then one short line for each frame with its time, its file name and the drawing or the reason it was taken for. A bundle can have 40 frames, so this keeps the text small. `--json` and `frames --path` print the full path of every frame.
 

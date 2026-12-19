@@ -1,17 +1,25 @@
 import { invoke, fileUrl, mediaUrl, joinPath, fmtTime, esc } from "./api.js";
 
-const TARGETS = { claude: "Claude Code", codex: "Codex", cursor: "Cursor" };
 const DEFAULT_TASK = "Fix the issues marked in the recording.";
 const NAMED_COLORS = ["var(--spk-a)", "var(--spk-b)", "var(--violet)", "var(--sky)", "var(--pink)"];
 const KIND_ICON = { ink: "pen", box: "box", arrow: "arrow", spotlight: "spotlight", mark: "flag" };
 
-export function agentPrompt(path, task) {
-	return `Read ${path}/README.md first. It turns a screen recording into text and images:\nwhat was said and by whom, what was drawn and marked, and key frames.\nTimes are ms into video.mp4. Coordinates are pixels in the frame images.\n\n${task}`;
-}
+/**
+ * What the user pastes into an agent's chat: their task, then how to read this recording with the CLI. It names
+ * the recording by its id, which the CLI finds from any folder, and holds no speech or labels from it.
+ */
+export function agentPrompt(path, { id, annotations = [] }, task) {
+	const placed = annotations.find((a) => a.kind !== "mark" || a.at);
+	const commands = [[`show ${id}`, "what was said, drawn and on screen, in time order"]];
+	if (annotations.length) commands.push([`marks ${id}`, "each drawing and mark, with its words and picture"]);
+	if (placed) commands.push([`frames ${id}@${placed.id} --crop`, `a close-up of ${placed.id}, if it is hard to read`]);
+	return `${task}
 
-export function clipboardText(path, target, task) {
-	const p = agentPrompt(path, task);
-	return target === "cursor" ? p : `${target} "${p}"`;
+Read the recording with these commands, starting with the first. To see the screen, open the pictures ${annotations.length ? "of what was drawn or marked, and others only if you need them" : "you need"}.
+
+${commands.map(([command, prints]) => `showtell ${command}\n  ${prints}`).join("\n")}
+
+If showtell or the recording is not found, read ${path}/README.md`;
 }
 
 /**
@@ -99,7 +107,7 @@ export async function renderReview(main, path, ctx) {
 	}
 	const marks = anns.filter((a) => a.kind === "mark");
 	const imp = (m.imports || [])[0];
-	const view = { tab: "transcript", q: "", target: "claude", task: DEFAULT_TASK, videoOk: true, now: 0 };
+	const view = { tab: "transcript", q: "", task: DEFAULT_TASK, videoOk: true, now: 0 };
 
 	const speakerTag = (id) => {
 		const s = spk[id] || { cls: "", color: "var(--graphite)", label: id };
@@ -164,11 +172,10 @@ export async function renderReview(main, path, ctx) {
 				<div class="list" id="rv-list"></div>
 			</div>
 			<div class="terminal agent">
-				<div class="head"><span class="i i-agent" style="color:var(--mint)"></span>Give this to your agent<span class="grow"></span><span class="label" style="color:#7E848C">paths only</span></div>
-				<div class="targets">${Object.entries(TARGETS).map(([k, v]) => `<button class="target" data-target="${k}"><span class="i i-agent"></span>${v}</button>`).join("")}</div>
+				<div class="head"><span class="i i-agent" style="color:var(--mint)"></span>Give this to your agent<span class="grow"></span><span class="label" style="color:#7E848C" title="The prompt names the recording. It holds none of its speech, labels or pictures.">paths only</span></div>
 				<div class="task"><span class="k">task ›</span><input id="rv-task" value="${esc(DEFAULT_TASK)}" spellcheck="false"></div>
 				<div class="inner"><pre id="rv-preview"></pre></div>
-				<div class="foot"><span id="rv-foot"></span><button class="btn white sm" id="rv-copy"><span class="i i-copy"></span>Copy for agent</button></div>
+				<div class="foot"><span>Paste it into your agent's chat</span><button class="btn white sm" id="rv-copy"><span class="i i-copy"></span>Copy for agent</button></div>
 			</div>
 		</div>
 	</div>`;
@@ -244,9 +251,7 @@ export async function renderReview(main, path, ctx) {
 	}
 
 	function renderAgent() {
-		for (const b of main.querySelectorAll("[data-target]")) b.classList.toggle("on", b.dataset.target === view.target);
-		$("rv-preview").textContent = clipboardText(path, view.target, view.task);
-		$("rv-foot").textContent = view.target === "cursor" ? "paste into Cursor chat" : `paste into a terminal in your repo`;
+		$("rv-preview").textContent = agentPrompt(path, m, view.task);
 	}
 
 	list.addEventListener("click", (e) => {
@@ -280,14 +285,10 @@ export async function renderReview(main, path, ctx) {
 		ctx.refreshLibrary();
 	});
 
-	main.querySelector(".targets").addEventListener("click", (e) => {
-		const t = e.target.closest("[data-target]");
-		if (t) { view.target = t.dataset.target; renderAgent(); }
-	});
 	$("rv-task").addEventListener("input", (e) => { view.task = e.target.value.trim() || DEFAULT_TASK; renderAgent(); });
 	$("rv-copy").addEventListener("click", async () => {
-		await ctx.call("copy_for_agent", { path, target: view.target, task: view.task });
-		ctx.toast({ text: `Copied for ${TARGETS[view.target]}`, detail: "README path and prompt" });
+		await ctx.call("copy_text", { text: $("rv-preview").textContent });
+		ctx.toast({ text: "Copied the prompt", detail: "paste it into your agent's chat" });
 	});
 
 	main.querySelector(".actions-row").addEventListener("click", async (e) => {

@@ -9,10 +9,10 @@
 - The control panel is one light window. It holds setup, the library, processing and review. While you record, a dark capsule floats on screen with the timer and controls. The drawing toolbar and the transcript overlay float beside it.
 - Global shortcuts use one chord per OS plus a letter. The chord is `⌥⇧` on macOS and `Ctrl+Alt+Shift` on Windows and Linux. Space starts and stops a recording. D toggles draw mode, P pauses, M marks a moment, T toggles the transcript overlay, and A shows the panel.
 - When processing finishes, a native OS notification says the transcript is ready. It offers Open review, Copy for agent and Send to the user's chosen app. If processing fails, the notification says so and offers Retry. An in-app toast covers systems where notifications are off or unavailable.
-- The user picks which LLM apps showtell integrates with: Claude Code, Codex, Cursor, Claude Desktop, ChatGPT desktop, Gemini CLI, Antigravity, any MCP client, or clipboard only. The choice sets the default target for Copy for agent and the notification, and decides which MCP and skill installers run.
+- The user picks which LLM apps showtell integrates with: Claude Code, Codex, Cursor, Claude Desktop, ChatGPT desktop, Gemini CLI, Antigravity, any MCP client, or clipboard only. The choice sets where the notification's Send to goes, and decides which MCP and skill installers run. Copy for agent does not depend on it: it copies one prompt that works in any agent.
 - `showtell mcp` is a local stdio MCP server with read-only tools over the library: list, fetch, transcript ranges, annotations, frames near a time, search. The CLI gets matching scriptable commands with `--json`, a `watch` stream, and `showtell integrate <app>`. Nothing listens on a network port and nothing is uploaded.
 - The first reviewable build targets Linux X11, because that is the machine the owner tests on. It records with ffmpeg, draws with freeze-and-mark (this desktop has no compositor), and transcribes on CPU. It also imports transcripts and has the full review and "copy for agent" flow.
-- The look is a light Treg base (off-white dot grid, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). All text but the command for the agent is set in one typeface, Geist. The app mark is `assets/logo/logo.svg`.
+- The look is a light Treg base (off-white dot grid, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). All text but the prompt for the agent is set in one typeface, Geist. The app mark is `assets/logo/logo.svg`.
 
 ## Goals
 
@@ -224,19 +224,26 @@ Review shows the following:
 - **Timeline.** One lane per speaker, plus lanes for annotations and frames. Click to seek.
 - **Tabs.** Transcript, Annotations and Frames, with search. Transcript rows show inline tags for the marks and drawings made during that line. Click a row to seek.
 - **Actions.** Copy path, Reveal in folder, Export captions .vtt, and Attach transcript….
-- **The "Give this to your agent" panel.** It has a target chip, a task line you can edit, a preview, and **Copy for agent**. The chips list the apps enabled in Settings › Integrations, and the default target is preselected.
+- **The "Give this to your agent" panel.** It has a task line you can edit, the prompt that will be copied, and **Copy for agent**. The prompt shows whole when the window has room for it, and scrolls when it does not.
 
-"Copy for agent" copies this prompt. Paths are absolute, and the task line defaults to "Fix the issues marked in the recording.":
+"Copy for agent" copies the prompt exactly as shown. It is the same for every agent, and the user pastes it into the chat they have open. The task line defaults to "Fix the issues marked in the recording.":
 
 ```
-Read <bundle>/README.md first. It turns a screen recording into text and images:
-what was said and by whom, what was drawn and marked, and key frames.
-Times are ms into video.mp4. Coordinates are pixels in the frame images.
-
 <task line>
+
+Read the recording with these commands, starting with the first. To see the screen, open the pictures of what was drawn or marked, and others only if you need them.
+
+showtell show <id>
+  what was said, drawn and on screen, in time order
+showtell marks <id>
+  each drawing and mark, with its words and picture
+showtell frames <id>@a1 --crop
+  a close-up of a1, if it is hard to read
+
+If showtell or the recording is not found, read <bundle>/README.md
 ```
 
-The target chip chooses the clipboard form, which the [integrations registry](#llm-app-integrations) defines per app. Claude Code gets `claude "<prompt>"` and Codex gets `codex "<prompt>"`, each ready to paste into a terminal in the user's repo. Chat apps get the prompt text. Apps that cannot read local files, such as ChatGPT desktop, get the README text itself. When the target has the showtell MCP server installed, the prompt names the recording id and the `get_recording` tool instead of a path. A toast confirms the copy. The clipboard never holds media.
+The id is the one in the manifest, which the [CLI](#cli) finds from any folder. The last command names the first drawing or mark that has a place on screen. It is left out when there is none, and so is `marks` when nothing was drawn or marked. The path in the last line is absolute, for an agent without `showtell` on its `PATH`, or one whose `SHOWTELL_LIBRARY` is another folder. The prompt holds no speech, mark labels or pictures from the recording. A toast confirms the copy.
 
 ### Transcript-ready notification
 
@@ -247,8 +254,8 @@ When a recording leaves Processing, showtell tells the user. This covers Meeting
 | Bundle written | Transcript ready | `<title> · <duration>`, for example "Checkout sync with Priya and Sam · 23:41" | **Open review** (also the click action), **Copy for agent**, **Send to** followed by the default app's name |
 | A processing step failed | Processing failed at `<step>` | `<title> · the recording is saved` | **Retry** (also the click action), **Open** |
 
-- **Copy for agent** copies the default target's clipboard form, exactly as the Review button does.
-- **Send to** does the same copy, then brings that app to the front: `open -b` on macOS, the app's executable or AUMID on Windows, and its `.desktop` file through `gtk-launch` on Linux. For a CLI app, it opens nothing and the toast says "Paste in a terminal in your repo". showtell never types into another app.
+- **Copy for agent** copies the prompt with the default task, as the Review button does.
+- **Send to** does the same copy, then brings that app to the front: `open -b` on macOS, the app's executable or AUMID on Windows, and its `.desktop` file through `gtk-launch` on Linux. For a CLI app, it opens nothing and the toast says "Paste it into your agent's chat". showtell never types into another app.
 - **Retry** resumes from the failed step, because the raw capture is kept. A failure never writes `manifest.json`, so agents and the MCP server never see a half-written bundle. The Library shows the recording as "needs retry".
 - Cancelled recordings send nothing.
 
@@ -281,7 +288,7 @@ Kaito asked on 17 Dec 2026 at 7:40 AM that the user can "choose which llm app to
 - **First run.** After permissions, onboarding shows the integrations grid. Detected apps are ticked, and the user picks a default target. Skip leaves clipboard only.
 - **Settings › Integrations.** The same grid at any time. **Preview changes** shows each file or command the installer would touch, as a diff. **Apply** runs the installers for every ticked app.
 
-Each app card shows whether the app was detected, what showtell installs there, and the clipboard form. Detection checks a binary on `PATH`, an app bundle or install folder, and the app's config folder. Detection only decides the starting tick. A user can tick an app showtell did not detect.
+Each app card shows whether the app was detected and what showtell installs there. Detection checks a binary on `PATH`, an app bundle or install folder, and the app's config folder. Detection only decides the starting tick. A user can tick an app showtell did not detect.
 
 The choice is stored in `~/.config/showtell/settings.json`, or the OS equivalent:
 
@@ -298,19 +305,19 @@ The choice is stored in `~/.config/showtell/settings.json`, or the OS equivalent
 
 ### What integration means for each app
 
-One registry in `showtell-core` describes every app: its id, how to detect it, its MCP installer, its instruction file, and its clipboard form. The settings grid, `showtell integrate`, Copy for agent and the notification's Send action all read it. Adding an app means adding one registry entry.
+One registry in `showtell-core` describes every app: its id, how to detect it, its MCP installer, and its instruction file. The settings grid, `showtell integrate` and the notification's Send action all read it. Adding an app means adding one registry entry.
 
-| App | MCP entry | Skill or rules file | Clipboard form |
-|---|---|---|---|
-| Claude Code | `claude mcp add -s user showtell -- <abs>/showtell mcp` | `~/.claude/skills/showtell/SKILL.md` | `claude "<prompt>"` |
-| Codex | `codex mcp add showtell -- <abs>/showtell mcp`, which writes `~/.codex/config.toml` | `~/.codex/skills/showtell/SKILL.md` | `codex "<prompt>"`, adding `-i` for up to 4 key frames |
-| Cursor (renamed Grok Build on 2026-11-30, per PLAN.md) | `mcpServers.showtell` in `~/.cursor/mcp.json` | `.cursor/rules/showtell.mdc` in a repo, only with `--project <dir>` | Prompt text |
-| Claude Desktop | `mcpServers.showtell` in `claude_desktop_config.json`, under `~/Library/Application Support/Claude/` or `%APPDATA%\Claude\` | None | Prompt text. Not offered on Linux, which has no official build |
-| ChatGPT desktop | None. Its connectors take remote servers, and showtell does not open a network port | None | The README text inline, then Reveal frames so the user can attach images |
-| Gemini CLI | `mcpServers.showtell` in `~/.gemini/settings.json` | A marked block in `~/.gemini/GEMINI.md` | `gemini -i "<prompt>"` |
-| Antigravity | Its MCP config file. The path is confirmed on a real install before the writer is enabled | None | Prompt text |
-| Any MCP client | Prints the stdio command and a `{"mcpServers": {...}}` snippet to copy | None | Prompt text |
-| Clipboard only | None | None | Prompt text with absolute paths |
+| App | MCP entry | Skill or rules file |
+|---|---|---|
+| Claude Code | `claude mcp add -s user showtell -- <abs>/showtell mcp` | `~/.claude/skills/showtell/SKILL.md` |
+| Codex | `codex mcp add showtell -- <abs>/showtell mcp`, which writes `~/.codex/config.toml` | `~/.codex/skills/showtell/SKILL.md` |
+| Cursor (renamed Grok Build on 2026-11-30, per PLAN.md) | `mcpServers.showtell` in `~/.cursor/mcp.json` | `.cursor/rules/showtell.mdc` in a repo, only with `--project <dir>` |
+| Claude Desktop | `mcpServers.showtell` in `claude_desktop_config.json`, under `~/Library/Application Support/Claude/` or `%APPDATA%\Claude\` | None |
+| ChatGPT desktop | None. Its connectors take remote servers, and showtell does not open a network port | None |
+| Gemini CLI | `mcpServers.showtell` in `~/.gemini/settings.json` | A marked block in `~/.gemini/GEMINI.md` |
+| Antigravity | Its MCP config file. The path is confirmed on a real install before the writer is enabled | None |
+| Any MCP client | Prints the stdio command and a `{"mcpServers": {...}}` snippet to copy | None |
+| Clipboard only | None | None |
 
 The Claude Code and Codex commands were checked against `claude mcp add --help` (Claude Code 2.1.325) and `codex mcp add --help` (codex-cli 0.177.4) on this machine. The other paths come from memory, because web search was not available for this update. B12 confirms each one on a real install. Until an app's path is confirmed, its installer prints the snippet and does not write the file.
 
@@ -512,7 +519,7 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 - Controls and names are 12 to 16 px at weights 500 to 600. Details such as sizes, the summary and paths are 11 to 14 px at weight 400, in `graphite`.
 - Digits have one width (`tabular-nums`) everywhere but in headings, so timers, timecodes and sizes line up and do not move as they change. The timer is the largest text on the recording screen (64 px at weight 500).
 - Uppercase labels, such as speakers and timeline lanes, are weight 600 at 0.05 to 0.07em.
-- Geist Mono is only for the command the user copies for an agent: the task line and the preview in Review's dark panel. `scripts/check-panel.mjs` fails when any other text uses it.
+- Geist Mono is only for the prompt the user copies for an agent: the task line and the prompt in Review's dark panel. `scripts/check-panel.mjs` fails when any other text uses it.
 - Both faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
 - The report uses Geist 600 at -0.045em tracking for its large headlines, which is the Jev headline treatment.
 
@@ -581,7 +588,7 @@ This increment adds Kaito's 17 Dec requirements on top of B1 to B9. The CLI comm
 | B11 | `showtell mcp`, with all eight tools and the resources | An MCP client test lists tools, calls each one on the fixtures, and gets a frame back as image content. Claude Code on this machine answers "what did I mark at 23:12?" through the server |
 | B12 | The integrations registry, `showtell integrate` for every app, the first-run step and Settings › Integrations (mockup f) | Run twice, each installer leaves byte-identical files. `--remove` restores the backup. The Claude Code and Codex installers run here against a scratch `HOME`. Each other app's path is marked confirmed or unconfirmed in `BUILD-NOTES.md` |
 | B13 | Notifications on all three OSes, the toast and tray fallback, Settings › Notifications, and `showtell watch` | Here, with `xfce4-notifyd` running, a finished fixture recording shows "Transcript ready" with three actions. Without it, the toast and tray dot appear. A forced transcription failure shows "Processing failed at Transcribe", and Retry produces the bundle |
-| B14 | Copy for agent and Send to, driven by the registry | `xclip -o` matches the clipboard form for each enabled app |
+| B14 | Send to, driven by the registry | `xclip -o` matches the prompt in Review, and the chosen app comes to the front |
 
 ### Run and test it on this Linux machine
 
@@ -605,7 +612,7 @@ Test the build:
 5. Check that Review shows the transcript, both marks on the timeline and in the frames, and a key frame with the box.
 6. **Meeting.** Pick Meeting, start, and run `./scripts/play-fixture-call.sh` in a second terminal. Expect lines in the overlay within a few seconds. Press the M chord once, then stop.
 7. In Review, use Attach transcript… with `fixtures/transcripts/call-2spk.zoom.vtt`. CALL turns into two names, and the header shows the offset.
-8. Use Copy for agent with Claude Code, then paste the command into a terminal in any repo. Ask "what did I mark, and when?" Expect the mark's time and the words around it.
+8. Use Copy for agent, then paste the prompt into the chat of any agent that can run commands. Ask "what did I mark, and when?" Expect the mark's time and the words around it.
 9. Run `showtell validate ~/Recordings/showtell/<newest>` and expect it to pass.
 10. Run `showtell import fixtures/video/demo.mp4 --transcript fixtures/transcripts/demo.srt` and open the result in Review.
 

@@ -40,7 +40,7 @@
 	--spk-call: #7A5CE0;
 
 	--f-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-	/* Only for the command the user copies into a terminal. All other text is Geist. */
+	/* Only for the prompt the user copies for an agent. All other text is Geist. */
 	--f-mono: "Geist Mono", ui-monospace, monospace;
 
 	--r-card: 12px;

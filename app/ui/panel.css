@@ -289,7 +289,7 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .actions-row { flex: none; display: flex; gap: 6px; flex-wrap: wrap; }
 .actions-row .btn.sm { padding: 0 10px; gap: 6px; }
 
-.tabs { flex: 1 1 0; min-height: 150px; display: flex; flex-direction: column; overflow: hidden; }
+.tabs { flex: 1 0 180px; display: flex; flex-direction: column; overflow: hidden; }
 .tabs .bar-top { display: flex; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--rule); }
 .tabs .tab { height: 28px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; font-weight: 600; color: var(--graphite); display: inline-flex; align-items: center; gap: 6px; }
 .tabs .tab .n { font-size: 11.5px; font-weight: 500; color: var(--muted); }
@@ -318,17 +318,15 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .frame-card .why { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .list .none { padding: 16px 12px; font-size: 12.5px; color: var(--graphite); }
 
-.terminal.agent { flex: none; }
+/* The prompt shows whole when there is room for it, and scrolls when there is not. */
+.terminal.agent { flex: 0 1 auto; min-height: 220px; display: flex; flex-direction: column; }
 .terminal .head { padding: 8px 10px 10px; }
 .terminal .head .grow { flex: 1; }
-.targets { display: flex; gap: 4px; padding: 0 10px 10px; }
-.target { height: 26px; padding: 0 9px; display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; font-size: 12px; font-weight: 500; color: #D6CFC0; border: 1px solid #47413A; }
-.target.on { background: var(--rec); border-color: var(--rec); color: #FFFFFF; }
-.terminal .task { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; height: 32px; background: #2C2822; border-radius: 10px; font-family: var(--f-mono); font-size: 12px; }
+.terminal .task { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; height: 32px; background: #2C2822; border-radius: 10px; font-family: var(--f-mono); font-size: 12px; }
 .terminal .task .k { color: var(--rec-hi); }
 .terminal .task input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; color: #FFFFFF; font-family: var(--f-mono); font-size: 12px; }
-.terminal.agent .inner { padding: 9px 12px; }
-.terminal .inner pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 84px; overflow-y: auto; font-size: 10.5px; line-height: 1.55; }
+.terminal.agent .inner { min-height: 0; padding: 9px 12px; overflow-y: auto; }
+.terminal .inner pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 10.5px; line-height: 1.55; }
 .terminal .foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 4px 2px 8px; font-size: 12px; color: #A39B8C; }
 .terminal .btn.white:hover { background: var(--rec-soft); }
 @media (max-width: 1120px) { .review { grid-template-columns: minmax(0, 1fr) 340px; } }

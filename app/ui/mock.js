@@ -291,10 +291,6 @@ export function fileUrl(path) {
 	return path;
 }
 
-function prompt(path, task) {
-	return `Read ${path}/README.md first. It turns a screen recording into text and images:\nwhat was said and by whom, what was drawn and marked, and key frames.\nTimes are ms into video.mp4. Coordinates are pixels in the frame images.\n\n${task}`;
-}
-
 const handlers = {
 	get_state: () => state,
 	get_setup: () => ({ ...setup, source_fallback: sourceFallback() }),
@@ -321,10 +317,6 @@ const handlers = {
 	draw_commit: ({ ann }) => console.log("draw_commit", ann),
 	draw_undo: () => console.log("draw_undo"),
 	draw_clear: () => console.log("draw_clear"),
-	copy_for_agent: ({ path, target, task }) => {
-		const p = prompt(path, task);
-		return target === "cursor" ? p : `${target} "${p}"`;
-	},
 	copy_text: () => {},
 	reveal: () => {},
 	export_captions: ({ path }) => `${path}/captions.vtt`,

@@ -41,7 +41,6 @@ fn main() {
             commands::draw_commit,
             commands::draw_undo,
             commands::draw_clear,
-            commands::copy_for_agent,
             commands::copy_text,
             commands::reveal,
             commands::export_captions,
