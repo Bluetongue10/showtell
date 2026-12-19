@@ -153,7 +153,7 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .summary span { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 
 .setup.expanded { grid-template-columns: minmax(0, 1fr); }
-.setup.expanded .rail, .setup.expanded .stage-hd, .setup.expanded .src-warn, .setup.expanded .sources { display: none; }
+.setup.expanded .rail, .setup.expanded .stage-hd, .setup.expanded .sources { display: none; }
 .setup.expanded .shot { inset: 58px 28px 24px; }
 
 @media (max-height: 799px) {

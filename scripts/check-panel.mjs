@@ -407,6 +407,58 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await sleep(400);
 	check((await evaluate(`document.getElementById("live-badge").textContent`)) === "Live preview", "preview: picking the monitor that works clears the failure at once");
 
+	// A chosen window that moves or closes without the panel getting focus: the preview follows, and the stage says when it is gone.
+	const WIN = `{ id: "4201", app: "Terminal", title: "zsh — cargo test", width: 960, height: 640, pixel_width: 960, pixel_height: 640 }`;
+	const liveAreas = async () => [...new Set((await stills()).filter((s) => s.start > t0 && s.maxEdge > 240).map((s) => s.area))];
+	await open("index.html?phase=idle&sel=w4201&frozen", SETUP);
+	await sleep(400);
+	await evaluate(`(${skip})(3000)`);
+	await sleep(800);
+	const quiet = [await discoveries()];
+	await sleep(3500);
+	quiet.push(await discoveries());
+	await evaluate(`(${skip})(12000)`);
+	await sleep(800);
+	quiet.push(await discoveries());
+	check(quiet[1] === quiet[0] && quiet[2] === quiet[1] + 1, `preview of a window: while the screen stays the same, the sources are listed only every 15 s, for a change out of sight (${quiet})`);
+	t0 = await evaluate("performance.now()");
+	await mock(`m.setSources({ windows: [{ ...${WIN}, x: 900, y: 200 }] })`);
+	await sleep(3000);
+	check((await liveAreas()).at(-1) === "900,200,960,640", `preview of a window: it follows a window that moved, within 3 s and without focus (${(await liveAreas()).join(" → ")})`);
+	await evaluate(`(${skip})(3000)`);
+	await sleep(400);
+	await click('[data-act="expand-preview"]');
+	t0 = await evaluate("performance.now()");
+	await mock(`m.setSources({ windows: [] })`);
+	await sleep(3000);
+	v = await seen();
+	check(v.warn === `Window "Terminal — zsh — cargo test" is no longer open; recording ${MAIN} instead.`, `preview of a window: when it closes, the stage says so without focus, even with the preview enlarged (${v.warn})`);
+	check((await liveAreas()).at(-1) === AREA.d1, `preview of a window: once it closes, the preview shows what records instead (${(await liveAreas()).join(" → ")})`);
+	await press("Escape");
+	v = await seen();
+	check(v.dims === "Closed" && v.winCard.endsWith("Closed"), `preview of a window: its card and the stage are tagged Closed (${v.dims}, ${v.winCard})`);
+
+	// Listing starts processes, so its pace is limited, and a row never moves from under the pointer.
+	await open("index.html?phase=idle&sel=w4201", SETUP);
+	await sleep(400);
+	let listedBefore = await discoveries();
+	await sleep(6500);
+	const busy = await discoveries() - listedBefore;
+	check(busy >= 1 && busy <= 3, `preview of a window: on a screen that keeps changing, the sources are listed at most every 3 s (${busy} in 6.5 s)`);
+	await click("#win-card");
+	await settle();
+	listedBefore = await discoveries();
+	await evaluate(`(${skip})(20000)`);
+	await sleep(1500);
+	check(await discoveries() === listedBefore, "window list: while it is open, nothing but Refresh and focus lists the windows again");
+	await press("Escape");
+	await sleep(400);
+	check(await discoveries() === listedBefore + 1, "window list: once it closes, the overdue listing runs");
+	await open("index.html?phase=idle", SETUP);
+	await evaluate(`(${skip})(20000)`);
+	await sleep(1500);
+	check(await discoveries() === 0, "preview of a monitor: the sources are never listed on a timer");
+
 	// 11. Enlarging the preview and the library drawer, both closed with Escape back to their buttons.
 	await open("index.html?phase=idle", SETUP);
 	const width = () => evaluate(`document.querySelector(".preview").getBoundingClientRect().width`);

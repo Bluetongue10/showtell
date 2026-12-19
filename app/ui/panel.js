@@ -289,10 +289,18 @@ const RETRY = { paused: 1000, failed: 5000 };
 /** The backend grabs two stills at once and refuses a third, so the page waits for a free slot instead. */
 const MAX_GRABS = 2;
 let grabs = 0;
-/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, next, max, failed }`. `failed` says why the last grab gave none. */
+/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, next, area, max, failed }`. `failed` says why the last grab gave none. */
 const stills = new Map();
 /** Why this system has no stills for any source, once the backend has said so. */
 let unsupported = null;
+/**
+ * A chosen window can move or close while the panel is not in use, and its area comes from the list of sources.
+ * Listing starts two processes per open window, too many for every second, so it follows the preview: soon after a
+ * still shows a change or fails, and rarely while the screen stays the same, in case the change was out of sight.
+ */
+const LIST_EVERY = { changed: 3000, same: 15000 };
+/** When the sources were last listed (Infinity while that runs), and whether a still changed or failed since it began. */
+const listed = { at: 0, changed: false };
 /** The source key the preview was last painted for. */
 let paintedLive = null;
 
@@ -320,21 +328,23 @@ function previewJobs() {
 function fetchStill(job) {
 	const s = stills.get(job.key) || {};
 	stills.set(job.key, s);
-	// A source that was a card and is now the preview needs a larger still at once.
-	const now = performance.now();
-	if (s.busy || grabs >= MAX_GRABS || (s.max === job.max && now < s.next)) return;
-	Object.assign(s, { busy: true, next: now + job.every, max: job.max });
+	// A window that moved, or a card that is now the preview and needs a larger still, is asked for at once.
+	const now = performance.now(), area = job.area.join();
+	if (s.busy || grabs >= MAX_GRABS || (s.area === area && s.max === job.max && now < s.next)) return;
+	Object.assign(s, { busy: true, next: now + job.every, area, max: job.max });
 	grabs++;
 	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag })
 		.then((still) => {
 			// No image means it would look the same as the one we have.
 			Object.assign(s, still, { image: still.image || s.image, failed: null });
+			if (still.image) listed.changed = true;
 		})
 		.catch((err) => {
 			if (err?.kind === "unsupported") unsupported = err.message;
 			if (err?.kind === "paused") s.next = performance.now() + RETRY.paused;
 			if (err?.kind === "failed") {
 				s.failed = err.message;
+				listed.changed = true;
 				s.next = Math.max(s.next, performance.now() + RETRY.failed);
 			}
 		})
@@ -348,7 +358,11 @@ function fetchStill(job) {
 
 /** The preview comes first in the list, so it takes the next free slot before any card. */
 function fetchDueStills() {
-	for (const job of previewJobs()) fetchStill(job);
+	const jobs = previewJobs();
+	for (const job of jobs) fetchStill(job);
+	// An open window list stays as it is, so no row moves from under the pointer.
+	if (!jobs.length || setup.settings.source?.kind !== "window" || open === "windows") return;
+	if (performance.now() - listed.at >= (listed.changed ? LIST_EVERY.changed : LIST_EVERY.same)) refreshSources({ silent: true });
 }
 setInterval(fetchDueStills, 250);
 document.addEventListener("visibilitychange", fetchDueStills);
@@ -734,11 +748,14 @@ setInterval(() => {
 /** Rediscovers displays and windows while the setup screen shows, and updates it in place. */
 async function refreshSources({ silent = false } = {}) {
 	if (!setup || state?.phase !== "idle") return;
-	const found = await (silent ? invoke("list_sources").catch(() => null) : call("list_sources"));
+	Object.assign(listed, { at: Infinity, changed: false });
+	const found = await (silent ? invoke("list_sources").catch(() => null) : call("list_sources")).finally(() => { listed.at = performance.now(); });
 	if (!found || state?.phase !== "idle") return;
-	setup.sources = found;
-	setup.source_fallback = null;
-	syncSetup();
+	if (JSON.stringify(found) !== JSON.stringify(setup.sources)) {
+		setup.sources = found;
+		setup.source_fallback = null;
+		syncSetup();
+	}
 	if (!silent) {
 		const d = found.displays?.length || 0;
 		const w = found.windows?.length || 0;

@@ -135,7 +135,10 @@ if (params.has("keep")) Object.assign(settings, JSON.parse(sessionStorage.getIte
 if (params.has("notes")) sources.notes = ["Windows cannot be listed because xprop is not installed."];
 if (params.get("sel") === "gonewin") settings.source = { kind: "window", id: "99999", app: "Zoom", title: "Zoom Meeting" };
 if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "42", name: "Dell U2720Q" };
-if (params.has("sel") && !params.get("sel").startsWith("gone")) settings.source = { kind: params.get("sel").startsWith("w") ? "window" : "display", id: params.get("sel").slice(1) };
+if (params.has("sel") && !params.get("sel").startsWith("gone")) {
+	const id = params.get("sel").slice(1), { app, title } = sources.windows.find((w) => w.id === id) ?? {};
+	settings.source = params.get("sel").startsWith("w") ? { kind: "window", id, app, title } : { kind: "display", id };
+}
 if (params.has("longsrc")) manifest.source = { kind: "window", id: "7001", name: "Google Chrome — Pull request #4821: Refactor the capture pipeline so that drawings stay aligned with the recorded window across monitors — GitHub", width_px: 2880, height_px: 1800 };
 
 // Half the pictures come from a burst of clicks 250 ms apart, the rest spread to the end, as a Heavy recording can have.
