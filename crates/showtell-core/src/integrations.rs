@@ -1,0 +1,237 @@
+//! The coding agents showtell can tell about itself, and the skill file it writes for each.
+//!
+//! An install touches only the text between the showtell markers, so a user's own edits around it
+//! survive an update and a removal.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+
+const BEGIN: &str = "<!-- showtell:begin -->";
+const END: &str = "<!-- showtell:end -->";
+// Frontmatter has to start the file, so it sits outside the block and is only written once.
+const FRONTMATTER: &str = "---\nname: showtell\ndescription: Read the user's showtell screen recordings and meetings, with what was said, drawn, marked and on screen at any moment. Use when the user mentions a recording, a walkthrough, a screen capture, a meeting or something they showed you, or gives a .showtell path.\n---\n\n";
+
+pub struct App {
+    pub id: &'static str,
+    /// The variable that moves the app's folder, and the folder's usual name in the home folder.
+    home_var: &'static str,
+    home_dir: &'static str,
+}
+
+pub const APPS: [App; 2] = [
+    App { id: "claude-code", home_var: "CLAUDE_CONFIG_DIR", home_dir: ".claude" },
+    App { id: "codex", home_var: "CODEX_HOME", home_dir: ".codex" },
+];
+
+/// One file to change. Nothing is written until `apply`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Change {
+    pub path: PathBuf,
+    pub before: Option<String>,
+    /// `None` deletes the file.
+    pub after: Option<String>,
+}
+
+impl App {
+    /// The skill file, given how to look up an environment variable.
+    pub fn skill_path(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
+        let set = |name: &str| var(name).filter(|p| !p.as_os_str().is_empty());
+        let home = match set(self.home_var) {
+            Some(dir) => dir,
+            None => set("HOME").context("HOME is not set")?.join(self.home_dir),
+        };
+        Ok(home.join("skills/showtell/SKILL.md"))
+    }
+}
+
+/// The change that puts the current skill text in `path`. `exe` is the installed `showtell`.
+pub fn install(path: &Path, exe: &Path) -> Result<Change> {
+    let block = format!("{BEGIN}\n{}\nIf `showtell` is not on PATH, run `{}`.\n{END}", include_str!("skill.md"), exe.display());
+    let before = read(path)?;
+    let after = match &before {
+        None => format!("{FRONTMATTER}{block}\n"),
+        Some(text) => {
+            let (head, tail) = around_block(text, path)?;
+            format!("{head}{block}{tail}")
+        }
+    };
+    Ok(Change { path: path.into(), before, after: Some(after) })
+}
+
+/// The change that takes showtell's text out of `path`, and the file with it when nothing of the
+/// user's is left.
+pub fn remove(path: &Path) -> Result<Change> {
+    let before = read(path)?;
+    let after = match &before {
+        None => None,
+        Some(text) => {
+            let (head, tail) = around_block(text, path)?;
+            let rest = format!("{head}{}", tail.strip_prefix('\n').unwrap_or(tail));
+            let body = rest.strip_prefix("---\n").and_then(|r| r.split_once("\n---")).map_or(rest.as_str(), |(_, body)| body);
+            (!body.trim().is_empty()).then_some(rest)
+        }
+    };
+    Ok(Change { path: path.into(), before, after })
+}
+
+impl Change {
+    pub fn is_needed(&self) -> bool {
+        self.before != self.after
+    }
+
+    /// Makes the change. The file as it was before the first change is kept beside it, and the
+    /// path of a backup made now is returned.
+    pub fn apply(&self) -> Result<Option<PathBuf>> {
+        if !self.is_needed() {
+            return Ok(None);
+        }
+        // A skill file kept in a dotfiles folder is a link, which the rename must not replace.
+        let path = self.path.canonicalize().unwrap_or_else(|_| self.path.clone());
+        let dir = path.parent().context("the skill file has no folder")?;
+        let Some(after) = &self.after else {
+            std::fs::remove_file(&self.path).with_context(|| format!("deleting {}", self.path.display()))?;
+            // Fails, as it should, when the folder holds anything else.
+            let _ = self.path.parent().map(std::fs::remove_dir);
+            return Ok(None);
+        };
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        let backup = suffixed(&path, ".showtell-backup");
+        let backup = match &self.before {
+            Some(before) if !backup.exists() => {
+                std::fs::write(&backup, before).with_context(|| format!("writing {}", backup.display()))?;
+                Some(backup)
+            }
+            _ => None,
+        };
+        let part = suffixed(&path, &format!(".{}.part", std::process::id()));
+        std::fs::write(&part, after).with_context(|| format!("writing {}", part.display()))?;
+        std::fs::rename(&part, &path).with_context(|| format!("writing {}", path.display()))?;
+        Ok(backup)
+    }
+}
+
+fn read(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// The text before and after showtell's block.
+fn around_block<'a>(text: &'a str, path: &Path) -> Result<(&'a str, &'a str)> {
+    let split = text.split_once(BEGIN).and_then(|(head, rest)| rest.split_once(END).map(|(_, tail)| (head, tail)));
+    match split {
+        Some((head, tail)) if !head.contains(END) && !tail.contains(BEGIN) && !tail.contains(END) => Ok((head, tail)),
+        _ => bail!("{} does not have one showtell block, so showtell left it alone. Move the file away and try again", path.display()),
+    }
+}
+
+fn suffixed(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let dir = std::env::temp_dir().join(format!("showtell-skill-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(dir)
+        }
+
+        fn skill(&self) -> PathBuf {
+            APPS[0].skill_path(|v| (v == "HOME").then(|| self.0.clone())).unwrap()
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn exe(n: &str) -> PathBuf {
+        format!("/opt/{n}/showtell").into()
+    }
+
+    #[test]
+    fn each_app_has_its_own_folder_which_its_variable_moves() {
+        let vars = |v: &str| match v {
+            "HOME" => Some("/home/me".into()),
+            "CODEX_HOME" => Some("/elsewhere".into()),
+            "CLAUDE_CONFIG_DIR" => Some("".into()),
+            _ => None,
+        };
+        let paths: Vec<PathBuf> = APPS.iter().map(|a| a.skill_path(vars).unwrap()).collect();
+        assert_eq!(paths, [Path::new("/home/me/.claude/skills/showtell/SKILL.md"), Path::new("/elsewhere/skills/showtell/SKILL.md")]);
+        assert!(APPS[0].skill_path(|_| None).is_err());
+    }
+
+    #[test]
+    fn installing_twice_changes_nothing_and_removing_leaves_nothing() {
+        let home = Home::new("twice");
+        let path = home.skill();
+        install(&path, &exe("a")).unwrap().apply().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("---\nname: showtell\n") && text.contains("run `/opt/a/showtell`"), "{text}");
+        assert!(!install(&path, &exe("a")).unwrap().is_needed());
+
+        remove(&path).unwrap().apply().unwrap();
+        assert!(!path.parent().unwrap().exists());
+        assert!(!remove(&path).unwrap().is_needed());
+    }
+
+    #[test]
+    fn text_around_the_block_survives_an_update_and_a_removal() {
+        let home = Home::new("edits");
+        let path = home.skill();
+        install(&path, &exe("a")).unwrap().apply().unwrap();
+        let mine = std::fs::read_to_string(&path).unwrap().replace("name: showtell\n", "name: showtell\nmodel: opus\n") + "\nMy own note.\n";
+        std::fs::write(&path, &mine).unwrap();
+
+        let backup = install(&path, &exe("b")).unwrap().apply().unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mine.replace("/opt/a/", "/opt/b/"));
+        // The backup stays the file as it was before showtell first changed it.
+        assert_eq!(install(&path, &exe("c")).unwrap().apply().unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
+
+        remove(&path).unwrap().apply().unwrap();
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(left.contains("model: opus") && left.ends_with("My own note.\n") && !left.contains("showtell latest"), "{left}");
+    }
+
+    #[test]
+    fn a_file_showtell_did_not_write_is_left_alone() {
+        let home = Home::new("foreign");
+        let path = home.skill();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for text in ["another tool's skill", "<!-- showtell:begin -->\nno end", "<!-- showtell:end --> <!-- showtell:begin -->"] {
+            std::fs::write(&path, text).unwrap();
+            assert!(install(&path, &exe("a")).is_err() && remove(&path).is_err(), "{text}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_skill_file_stays_a_link() {
+        let home = Home::new("link");
+        let (path, real) = (home.skill(), home.0.join("dotfiles.md"));
+        install(&path, &exe("a")).unwrap().apply().unwrap();
+        std::fs::rename(&path, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        install(&path, &exe("b")).unwrap().apply().unwrap();
+        assert!(path.is_symlink());
+        assert!(std::fs::read_to_string(&real).unwrap().contains("/opt/b/"));
+    }
+}

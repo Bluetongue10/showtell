@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod captions;
 pub mod import;
 pub mod ink;
+pub mod integrations;
 pub mod keyframes;
 pub mod library;
 pub mod model;

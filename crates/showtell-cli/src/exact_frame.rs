@@ -19,7 +19,7 @@ pub fn extract(rec: &Recording, t_ms: u64) -> Result<PathBuf> {
         return Ok(out);
     }
     let cache = out.parent().context("the frame has no folder")?;
-    std::fs::create_dir_all(cache).with_context(|| format!("creating {}", cache.display()))?;
+    std::fs::create_dir_all(cache).with_context(|| format!("an extracted frame is kept in {}, which cannot be written", cache.display()))?;
     let video = rec.dir.join(&rec.manifest.video.file);
     // ffmpeg writes to a name of its own, so a run that is cut short leaves no half frame behind.
     let part = out.with_extension(format!("{}.part.png", std::process::id()));
