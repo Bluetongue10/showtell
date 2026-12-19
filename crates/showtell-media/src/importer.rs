@@ -19,6 +19,12 @@ pub fn new_id() -> String {
     format!("{:016X}", crate::capture::wall_us())
 }
 
+/// The rate of the imported video. Some have a picture only when the screen changed, and then the
+/// average is far too low.
+fn constant_rate(average: u32) -> u32 {
+    if (24..=60).contains(&average) { average } else { 30 }
+}
+
 /// Any video plus a transcript file becomes a new `import` bundle.
 pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title: Option<&str>, cadence: Cadence) -> Result<PathBuf> {
     let probe = ffmpeg::probe(video)?;
@@ -41,8 +47,17 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
     attach::apply_import(&mut t, &imported, &al, &import_rel);
 
     let video_in = dir.join("source.mp4");
+    let fps = constant_rate(probe.fps);
+    // Repeats pictures so that each one lasts as long as it was on screen, and the last one to the
+    // end of the sound. Then a seek finds the right one in any program, and so does the search for
+    // scene changes.
+    let mut filter = format!("fps={fps}:start_time=0");
+    if probe.duration_ms > 0 {
+        let end = probe.duration_ms as f64 / 1000.0;
+        filter += &format!(",tpad=stop_mode=clone:stop_duration={end},trim=end={end}");
+    }
     let encode = [
-        "-i", &video.to_string_lossy(), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
+        "-i", &video.to_string_lossy(), "-map", "0:v:0", "-map", "0:a?", "-vf", &filter, "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-c:a", ffmpeg::AAC, "-movflags", "+faststart", &video_in.to_string_lossy(),
     ];
     ffmpeg::run(&[&ffmpeg::IMPORTED_VIDEO[..], &encode].concat())?;
@@ -56,7 +71,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         duration_ms: probe.duration_ms,
         mode: Mode::Import,
         recorder: Recorder { version: env!("CARGO_PKG_VERSION").into(), os: os_name(), capture: "import".into(), extra: Default::default() },
-        video: Video { file: "video.mp4".into(), width: probe.width, height: probe.height, fps: probe.fps, overlay: Overlay::Excluded, subtitles: None, extra: Default::default() },
+        video: Video { file: "video.mp4".into(), width: probe.width, height: probe.height, fps, overlay: Overlay::Excluded, subtitles: None, extra: Default::default() },
         source: Some(Source {
             kind: SourceKind::File,
             name: video.file_name().unwrap_or_default().to_string_lossy().into_owned(),

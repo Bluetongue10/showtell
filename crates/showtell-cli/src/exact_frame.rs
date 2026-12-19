@@ -12,10 +12,6 @@ use showtell_media::ffmpeg;
 
 use crate::query::usage;
 
-/// How far to step back when the video has no frame at or after the time, as in its last instant.
-/// Each step is at most twice the one before, so the frame found is close to the last.
-const STEPS_BACK_MS: [u64; 7] = [0, 50, 100, 200, 400, 800, 1600];
-
 /// The key frame for a moment, or the exact frame when none is near or `exact` asks for it.
 pub fn frame_at(rec: &Recording, at: &Moment, t: &Transcript, exact: bool) -> Result<FrameRow> {
     let pick = if exact { FramePick::Exact(rec.picture_ms(at)) } else { rec.frame_at(at) };
@@ -63,21 +59,17 @@ pub fn crop_at(rec: &Recording, at: Option<&Moment>, t: &Transcript, clean: bool
     let [x, y, w, h] = area;
     // Cropping a yuv420p picture moves odd edges by a pixel, so the colours are converted first.
     let filter = format!("format=rgb24,crop={w}:{h}:{x}:{y}");
-    let cut = |input: &[&str], out: &Path| ffmpeg::run(&[input, &["-frames:v", "1", "-vf", &filter, "-update", "1", &out.to_string_lossy()]].concat());
     let row = if clean {
         let whole = clean_frame_at(rec, at, t)?;
         let path = rec.crop_path(whole.t_ms, area).with_extension("clean.png");
         extract(rec, whole.t_ms, &path, |_, _, out| {
-            cut(&[&ffmpeg::BUNDLE_PNG[..], &["-i", &whole.path.to_string_lossy()]].concat(), out)
+            ffmpeg::run(&[&ffmpeg::BUNDLE_PNG[..], &["-i", &whole.path.to_string_lossy(), "-frames:v", "1", "-vf", &filter, "-update", "1", &out.to_string_lossy()]].concat())
         })?;
         FrameRow { path, ..whole }
     } else {
         let t_ms = rec.picture_ms(at);
         let path = rec.crop_path(t_ms, area);
-        extract(rec, t_ms, &path, |video, t_ms, out| {
-            let from = ["-ss", &format!("{:.3}", t_ms as f64 / 1000.0), "-i", &video.to_string_lossy()];
-            cut(&[&ffmpeg::BUNDLE_VIDEO[..], &from].concat(), out)
-        })?;
+        extract(rec, t_ms, &path, |video, t_ms, out| ffmpeg::extract_filtered(video, t_ms, &filter, out))?;
         FrameRow { path, ..rec.exact_frame_row(t_ms, t) }
     };
     Ok(FrameRow { id: None, reason: None, crop: Some(area), annotations: vec![a.id().to_owned()], ..row })
@@ -94,20 +86,17 @@ fn extract(rec: &Recording, t_ms: u64, out: &Path, take: impl Fn(&Path, u64, &Pa
     let video: PathBuf = rec.dir.join(&rec.manifest.video.file);
     // ffmpeg writes to a name of its own, so a run that is cut short leaves no half frame behind.
     let part = out.with_extension(format!("{}.part.png", std::process::id()));
-    let start = t_ms.min(rec.manifest.duration_ms);
-    for back in STEPS_BACK_MS {
-        // ffmpeg succeeds without writing a file when it finds no frame.
-        if let Err(e) = take(&video, start.saturating_sub(back), &part) {
-            if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::NotFound) {
-                let near = rec.manifest.frames.iter().min_by_key(|f| f.t.abs_diff(t_ms));
-                let near = near.map(|f| format!(" The nearest key frame is at {}: {}", format_time(f.t), rec.dir.join(&f.file).display())).unwrap_or_default();
-                bail!("the frame at {} has to come from the video, which needs ffmpeg, and ffmpeg is not on PATH.{near}", format_time(t_ms));
-            }
-            return Err(e);
+    if let Err(e) = take(&video, t_ms.min(rec.manifest.duration_ms), &part) {
+        if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == ErrorKind::NotFound) {
+            let near = rec.manifest.frames.iter().min_by_key(|f| f.t.abs_diff(t_ms));
+            let near = near.map(|f| format!(" The nearest key frame is at {}: {}", format_time(f.t), rec.dir.join(&f.file).display())).unwrap_or_default();
+            bail!("the frame at {} has to come from the video, which needs ffmpeg, and ffmpeg is not on PATH.{near}", format_time(t_ms));
         }
-        if part.is_file() {
-            return std::fs::rename(&part, out).with_context(|| format!("writing {}", out.display()));
-        }
+        return Err(e);
     }
-    bail!("{} has no frame at {}", video.display(), format_time(t_ms))
+    // ffmpeg succeeds without writing a file when it finds no frame.
+    if !part.is_file() {
+        bail!("{} has no frame at {}", video.display(), format_time(t_ms));
+    }
+    std::fs::rename(&part, out).with_context(|| format!("writing {}", out.display()))
 }

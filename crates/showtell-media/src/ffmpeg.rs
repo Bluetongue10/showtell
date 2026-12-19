@@ -91,12 +91,27 @@ pub fn stream_span(file: &Path, stream: &str) -> Result<Option<(f64, f64)>> {
     Ok(first.is_finite().then_some((first, last)))
 }
 
-/// Writes the picture at a time in an MP4, which may be a bundle's.
+/// How much later than asked a picture may be. A drawing that is finished at a time is on the next
+/// picture, which comes this soon in showtell's own recordings.
+const NEXT_PICTURE_MS: u64 = 33;
+
+/// Writes the picture on screen at a time in an MP4, which may be a bundle's.
 pub fn extract_frame(video: &Path, t_ms: u64, out_png: &Path) -> Result<()> {
-    let t = format!("{:.3}", t_ms as f64 / 1000.0);
+    extract_filtered(video, t_ms, "null", out_png)
+}
+
+/// `extract_frame`, with the picture put through an ffmpeg filter.
+pub fn extract_filtered(video: &Path, t_ms: u64, filter: &str, out_png: &Path) -> Result<()> {
+    let t = format!("{:.3}", t_ms.saturating_add(NEXT_PICTURE_MS) as f64 / 1000.0);
+    // `-ss` alone gives the first picture after the time. In a video that has one only when the
+    // screen changed, that is a later screen. So this decodes from the key frame before the time,
+    // which becomes 0, and `fps` takes the last picture shown by 0. Its own rate does not matter, but
+    // a low one keeps it from repeating a picture that stays for an hour. `tpad` holds the last
+    // picture of the video for times after it, up to ten hours of 30 fps.
+    let filters = format!("tpad=stop_mode=clone:stop=1080000,fps=1/3600:round=up:start_time=0,{filter}");
     // Frames are extracted several at a time, and every decoder thread holds its own pictures.
-    let args = ["-threads", "2", "-ss", &t, "-i", &video.to_string_lossy(), "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()];
-    run(&[&BUNDLE_VIDEO[..], &args].concat())
+    let input = ["-threads", "2", "-noaccurate_seek", "-ss", &t, "-i", &video.to_string_lossy()];
+    run(&[&BUNDLE_VIDEO[..], &input, &["-vf", &filters, "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()]].concat())
 }
 
 /// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every
