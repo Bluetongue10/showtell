@@ -110,7 +110,8 @@ const sources = {
 };
 
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
-// d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable,
+// d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable, ?failarea=x,y,w,h
+// makes them fail for one area, as for a monitor that was unplugged after the list was read,
 // ?lib=empty starts with no recordings, ?keep saves settings over a reload, as settings.json does, ?frames=40 fills the
 // reviewed recording with that many key frames.
 const SRC = params.get("src");
@@ -240,6 +241,7 @@ async function previewSource({ area, maxEdge, known }) {
 	grabs--;
 	entry.end = performance.now();
 	if (PREVIEW === "off") throw { kind: "unsupported", message: "Live preview is not available on this system yet." };
+	if (params.get("failarea") === entry.area) throw { kind: "failed", message: "The area is outside the screen." };
 	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
 	if (state.phase !== "idle") throw { kind: "paused", message: "The preview is off outside the setup screen." };
 	const portrait = area[3] > area[2];

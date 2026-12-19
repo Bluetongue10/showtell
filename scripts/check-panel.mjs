@@ -383,6 +383,27 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(fail.badge === "Preview failed" && fail.ph.includes("Cannot open display") && fail.ph.includes("Trying again"), `preview failed: the badge and the card say what went wrong and that it retries (${fail.badge} | ${fail.ph.replace(/\n/g, " ")})`);
 	check(log.length === 1, `preview failed: retries back off instead of grabbing every second (${log.length} in 3 s)`);
 
+	// Each source fails on its own: the stage speaks for the source it shows, whatever happens to another monitor's card.
+	const watch = async (ms) => {
+		await evaluate(`(() => { window.said = []; const look = () => { const now = document.getElementById("live-badge").textContent + " | " + (document.getElementById("shot-ph").hidden ? "picture" : document.getElementById("shot-ph").innerText.replace(/\\s+/g, " ").trim()); if (window.said.at(-1) !== now) window.said.push(now); }; look(); new MutationObserver(look).observe(document.querySelector(".preview"), { subtree: true, childList: true, attributes: true, characterData: true }); return true; })()`);
+		await sleep(ms);
+		await evaluate(`(${skip})(20000)`);
+		await sleep(ms);
+		return evaluate("window.said");
+	};
+	await open(`index.html?phase=idle&failarea=${AREA.d2}`, SETUP);
+	await sleep(400);
+	let said = await watch(1500);
+	const asks = (await stills()).filter((s) => s.area === AREA.d2).length;
+	check(asks === 2 && said.join() === "Live preview | picture", `preview: a monitor whose thumbnail fails leaves the working preview's badge alone (${asks} failed thumbnails; ${said.join(" → ")})`);
+	await open(`index.html?phase=idle&failarea=${AREA.d1}`, SETUP);
+	await sleep(400);
+	said = await watch(1500);
+	check(said.length === 1 && said[0].startsWith("Preview failed | ") && said[0].includes("outside the screen") && (await thumbs()).endsWith("2"), `preview: a failed preview keeps saying why while another monitor's thumbnail works (${said.join(" → ")}; thumbnails ${await thumbs()})`);
+	await click('[data-pick-display="2"]');
+	await sleep(400);
+	check((await evaluate(`document.getElementById("live-badge").textContent`)) === "Live preview", "preview: picking the monitor that works clears the failure at once");
+
 	// 11. Enlarging the preview and the library drawer, both closed with Escape back to their buttons.
 	await open("index.html?phase=idle", SETUP);
 	const width = () => evaluate(`document.querySelector(".preview").getBoundingClientRect().width`);

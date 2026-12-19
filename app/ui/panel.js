@@ -288,10 +288,10 @@ const RETRY = { paused: 1000, failed: 5000 };
 /** The backend grabs two stills at once and refuses a third, so the page waits for a free slot instead. */
 const MAX_GRABS = 2;
 let grabs = 0;
-/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, next, max }`. */
+/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, next, max, failed }`. `failed` says why the last grab gave none. */
 const stills = new Map();
-/** The backend's last word when it could not give a still: `{ kind: "unsupported" | "failed", message }`. */
-let previewNote = null;
+/** Why this system has no stills for any source, once the backend has said so. */
+let unsupported = null;
 /** The source key the preview was last painted for. */
 let paintedLive = null;
 
@@ -304,7 +304,7 @@ function liveEdge(target) {
 }
 
 function previewJobs() {
-	if (!setup || state?.phase !== "idle" || document.visibilityState !== "visible" || previewNote?.kind === "unsupported" || !main.querySelector(".setup")) return [];
+	if (!setup || state?.phase !== "idle" || document.visibilityState !== "visible" || unsupported || !main.querySelector(".setup")) return [];
 	const live = resolveUiSource().target;
 	if (!live.pw) return [];
 	const jobs = [{ key: stillKey(live), area: live.area, max: liveEdge(live), every: PREVIEW_EVERY.live }];
@@ -327,13 +327,15 @@ function fetchStill(job) {
 	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag })
 		.then((still) => {
 			// No image means it would look the same as the one we have.
-			Object.assign(s, still, { image: still.image || s.image });
-			if (previewNote?.kind === "failed") previewNote = null;
+			Object.assign(s, still, { image: still.image || s.image, failed: null });
 		})
 		.catch((err) => {
-			if (err?.kind === "unsupported" || err?.kind === "failed") previewNote = err;
+			if (err?.kind === "unsupported") unsupported = err.message;
 			if (err?.kind === "paused") s.next = performance.now() + RETRY.paused;
-			if (err?.kind === "failed") s.next = Math.max(s.next, performance.now() + RETRY.failed);
+			if (err?.kind === "failed") {
+				s.failed = err.message;
+				s.next = Math.max(s.next, performance.now() + RETRY.failed);
+			}
 		})
 		.finally(() => {
 			s.busy = false;
@@ -360,8 +362,8 @@ function paintPreview() {
 	const ph = root.querySelector("#shot-ph");
 	root.querySelector("#shot").style.setProperty("--ar", target.pw && target.ph ? target.pw / target.ph : 1.6);
 	if (live?.width) img.style.setProperty("--ar", live.width / live.height);
-	const unsupported = previewNote?.kind === "unsupported";
-	const failed = previewNote?.kind === "failed";
+	const failed = live?.failed;
+	const why = unsupported || failed;
 	if (live?.image && !unsupported) {
 		if (img.getAttribute("src") !== live.image) img.src = live.image;
 		img.hidden = false;
@@ -369,21 +371,21 @@ function paintPreview() {
 	} else {
 		img.hidden = true;
 		ph.hidden = false;
-		setHTML(ph, unsupported || failed
-			? `${icon(target.kind === "window" ? "window" : "display")}<b>${esc(target.name)}</b><span>${esc(previewNote.message)}</span>${failed ? "<span>Trying again in a few seconds.</span>" : ""}`
+		setHTML(ph, why
+			? `${icon(target.kind === "window" ? "window" : "display")}<b>${esc(target.name)}</b><span>${esc(why)}</span>${!unsupported ? "<span>Trying again in a few seconds.</span>" : ""}`
 			: `<span>Starting the preview…</span>`);
 	}
 	const badge = root.querySelector("#live-badge");
 	badge.className = `live-badge ${unsupported ? "off" : failed ? "bad" : live?.image ? "" : "wait"}`;
 	setHTML(badge, `<i></i>${unsupported ? "No live preview" : failed ? "Preview failed" : "Live preview"}`);
-	badge.title = previewNote?.message || (live?.taken_ms ? `Updated ${new Date(live.taken_ms).toLocaleTimeString()}` : "");
+	badge.title = why || (live?.taken_ms ? `Updated ${new Date(live.taken_ms).toLocaleTimeString()}` : "");
 	for (const t of root.querySelectorAll("img[data-still]")) {
 		const s = stills.get(t.dataset.still);
 		if (s?.image && !unsupported && t.getAttribute("src") !== s.image) t.src = s.image;
 	}
 	// With no stills to show, cards lose their empty thumbnails, which can change whether they fit one row.
-	if (root.classList.contains("nostills") !== unsupported) {
-		root.classList.toggle("nostills", unsupported);
+	if (root.classList.contains("nostills") !== !!unsupported) {
+		root.classList.toggle("nostills", !!unsupported);
 		fitCards();
 	}
 	if (paintedLive !== stillKey(target)) {
