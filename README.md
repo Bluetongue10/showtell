@@ -1,4 +1,4 @@
-# <img src="assets/logo/jt-1.svg" width="44" alt=""> showtell
+# <img src="assets/logo/logo.svg" width="44" alt=""> showtell
 
 Record a monitor or an open application window, narrate a walkthrough, or capture both sides of a meeting. Draw on the screen and mark moments while recording. Review the video, transcript, and key frames together, then use **Copy for agent** to share a local bundle path and task.
 
@@ -69,4 +69,4 @@ Meeting:
 3. Mute the call for 10 seconds. The capsule shows "No call audio".
 4. Stop. Review shows YOU and CALL rows, and `showtell validate ~/Recordings/showtell/<bundle>` prints `ok`.
 
-The [Pixel pulse artwork](assets/logo/) includes the original JT-1 icon and its recording animation.
+The [One stroke artwork](assets/logo/) holds the app icon and its recording version, in which the record dot blinks.

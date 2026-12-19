@@ -12,7 +12,7 @@
 - The user picks which LLM apps showtell integrates with: Claude Code, Codex, Cursor, Claude Desktop, ChatGPT desktop, Gemini CLI, Antigravity, any MCP client, or clipboard only. The choice sets the default target for Copy for agent and the notification, and decides which MCP and skill installers run.
 - `showtell mcp` is a local stdio MCP server with read-only tools over the library: list, fetch, transcript ranges, annotations, frames near a time, search. The CLI gets matching scriptable commands with `--json`, a `watch` stream, and `showtell integrate <app>`. Nothing listens on a network port and nothing is uploaded.
 - The first reviewable build targets Linux X11, because that is the machine the owner tests on. It records with ffmpeg, draws with freeze-and-mark (this desktop has no compositor), and transcribes on CPU. It also imports transcripts and has the full review and "copy for agent" flow.
-- The look is a light Treg base (off-white dot grid, Geist Pixel headlines, mono labels, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). The app mark is `design/refs/jt-1.svg`.
+- The look is a light Treg base (off-white dot grid, Geist Pixel headlines, mono labels, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). The app mark is `assets/logo/logo.svg`.
 
 ## Goals
 
@@ -447,7 +447,7 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 - 12x12 pixel icons drawn at 1x, 2x or 3x.
 - 1 px connector lines at 26% ink.
 - Pixel level meters made of 4x10 px segments.
-- The app mark is the pixel hexagon tile from `design/refs/jt-1.svg`.
+- The app mark is the One stroke tile from `assets/logo/logo.svg`: a mint line that circles a coral record dot and ends in a speech-bubble tail.
 
 There are no fabric, textile, woven or stitched textures. The only motion in v1 is the record dot blinking at 1 Hz and draft words fading in. Text contrast is at least 4.5:1, which is why mint text on light surfaces uses `mint-ink`.
 
