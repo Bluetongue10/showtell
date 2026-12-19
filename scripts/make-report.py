@@ -97,7 +97,7 @@ logs = "".join(receipt(name, label) for name, label in [
 ])
 fonts = "".join(
     f'@font-face{{font-family:{family};src:url({data(UI / "fonts" / filename, "font/woff2")}) format("woff2")}}'
-    for family, filename in [("Geist", "Geist-Variable.woff2"), ("Mono", "GeistMono-Variable.woff2"), ("Pixel", "GeistPixel-Square.woff2")]
+    for family, filename in [("Geist", "Geist-Variable.woff2"), ("Mono", "GeistMono-Variable.woff2")]
 )
 style = """
 *{box-sizing:border-box}body{margin:0;background:#F3F3EF radial-gradient(#0E101224 1px,transparent 1px) 0 0/14px 14px;color:#0E1012;font:15px/1.55 Geist,sans-serif}
@@ -106,7 +106,7 @@ header img{width:24px}header span{margin-left:auto;color:#52EEBF}
 main{max-width:1160px;margin:auto;padding:30px 24px 80px}
 .hero{background:linear-gradient(100deg,#fff 42%,#C3FFF2AA 82%,transparent),var(--clouds) center/cover;padding:32px;border:1px solid #111}
 h1{font:600 clamp(36px,5vw,62px)/1.04 Geist;letter-spacing:-.045em;margin:14px 0}
-h2{font:32px/1.1 Pixel,monospace;margin:42px 0 16px}
+h2{font:600 30px/1.1 Geist,sans-serif;letter-spacing:-.03em;margin:42px 0 16px}
 h3,figcaption,.tag{font:12px/1.4 Mono,monospace}h3,.tag{text-transform:uppercase;color:#096C54;letter-spacing:.12em}h3{margin:30px 0 8px}
 .card{background:white;border:1px solid #0E10121f;border-radius:14px;padding:14px 22px;box-shadow:0 8px 24px -12px #0E10122A;overflow:auto}
 code,pre{font:13px/1.5 Mono,monospace}code{overflow-wrap:anywhere}pre{background:#0E1012;color:#C3FFF2;border-radius:16px;padding:22px;overflow:auto}

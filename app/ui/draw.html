@@ -13,25 +13,25 @@
 	.frame { position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--rec); pointer-events: none; }
 
 	.notice { pointer-events: none; position: absolute; right: 24px; top: 24px; width: 356px; }
-	.notice .body { font-size: 11.5px; }
-	.notice .body .kbd { height: 17px; min-width: 24px; font-size: 10px; vertical-align: 1px; }
+	.notice .body { font-size: 12.5px; }
+	.notice .body .kbd { height: 17px; min-width: 24px; margin-right: 2px; vertical-align: 1px; }
 
 	.dock { position: absolute; left: 0; right: 0; bottom: 36px; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
 	.dock > * { pointer-events: auto; }
 	.toolbar { cursor: default; }
-	.toolbar .tool .key { font-size: 10px; color: #ADB3BB; }
+	.toolbar .tool .key { font-size: 10.5px; color: #ADB3BB; }
 	.toolbar .tool.on .key { color: var(--graphite); }
 	.toolbar .tool .i { width: 12px; height: 12px; }
 	.toolbar .tool:hover:not(.on) { background: #24272B; }
 	.toolbar .swatch { margin: 0 4px; }
 	.toolbar .tool .shape { position: absolute; left: 4px; top: 3px; width: 5px; height: 5px; border: 1px solid currentColor; opacity: .7; }
 	.toolbar .tool .shape.ellipse { border-radius: 50%; }
-	.hint { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 8px; background: rgba(10, 11, 13, .82); font-family: var(--f-mono); font-size: 10.5px; color: #C9CCD1; white-space: nowrap; }
-	.hint .kbd { height: 18px; min-width: 18px; font-size: 10px; }
+	.hint { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 8px; background: rgba(10, 11, 13, .82); font-size: 12px; color: #C9CCD1; white-space: nowrap; }
+	.hint .kbd { height: 18px; min-width: 18px; }
 	.hint .gap { width: 8px; }
 
-	.size { position: absolute; display: none; font-family: var(--f-mono); font-size: 10.5px; padding: 2px 6px; color: #FFFFFF; background: var(--ink); border-radius: 3px; pointer-events: none; white-space: nowrap; }
-	.pin { position: absolute; display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; background: var(--ink-coral); color: #FFFFFF; font-family: var(--f-mono); font-size: 10px; border-radius: 3px; pointer-events: none; transform: translate(6px, -10px); }
+	.size { position: absolute; display: none; font-size: 11.5px; font-weight: 500; padding: 2px 6px; color: #FFFFFF; background: var(--ink); border-radius: 3px; pointer-events: none; white-space: nowrap; }
+	.pin { position: absolute; display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; background: var(--ink-coral); color: #FFFFFF; font-size: 11.5px; font-weight: 500; border-radius: 3px; pointer-events: none; transform: translate(6px, -10px); }
 	.pin::before { content: ""; position: absolute; left: -5px; top: 6px; border: 4px solid transparent; border-right-color: var(--ink-coral); border-left: 0; }
 	@media (max-width: 640px) {
 		.notice { display: none; }

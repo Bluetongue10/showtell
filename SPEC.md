@@ -12,7 +12,7 @@
 - The user picks which LLM apps showtell integrates with: Claude Code, Codex, Cursor, Claude Desktop, ChatGPT desktop, Gemini CLI, Antigravity, any MCP client, or clipboard only. The choice sets the default target for Copy for agent and the notification, and decides which MCP and skill installers run.
 - `showtell mcp` is a local stdio MCP server with read-only tools over the library: list, fetch, transcript ranges, annotations, frames near a time, search. The CLI gets matching scriptable commands with `--json`, a `watch` stream, and `showtell integrate <app>`. Nothing listens on a network port and nothing is uploaded.
 - The first reviewable build targets Linux X11, because that is the machine the owner tests on. It records with ffmpeg, draws with freeze-and-mark (this desktop has no compositor), and transcribes on CPU. It also imports transcripts and has the full review and "copy for agent" flow.
-- The look is a light Treg base (off-white dot grid, Geist Pixel headlines, mono labels, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). The app mark is `assets/logo/logo.svg`.
+- The look is a light Treg base (off-white dot grid, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). All text but the command for the agent is set in one typeface, Geist. The app mark is `assets/logo/logo.svg`.
 
 ## Goals
 
@@ -111,7 +111,7 @@ Meeting mode is not a separate state. It is a setting that holds through Recordi
 
 The setup screen answers "what will be recorded" first. The design picture above is the reference; it shows macOS, and the app follows it on every system with the differences noted here.
 
-- **Stage.** The chosen monitor or window is the title, in the serif, with its size and aspect ratio. Below it is a live preview of exactly that source. A row of cards follows: one per monitor (number, name, size and a live thumbnail), then **Window**, which opens a list of open windows above it, then **Region**, disabled with "Not yet". The chosen card is the one with the coral border. A saved monitor or window that is gone keeps its card and name, tagged "Not connected" or "Closed", with a sentence that says what records instead. When the cards do not fit one row, they first drop their thumbnails, then wrap.
+- **Stage.** The chosen monitor or window is the title, with its size and aspect ratio. Below it is a live preview of exactly that source. A row of cards follows: one per monitor (number, name, size and a live thumbnail), then **Window**, which opens a list of open windows above it, then **Region**, disabled with "Not yet". The chosen card is the one with the coral border. A saved monitor or window that is gone keeps its card and name, tagged "Not connected" or "Closed", with a sentence that says what records instead. When the cards do not fit one row, they first drop their thumbnails, then wrap.
 - **Live preview.** On Linux X11 the panel asks the backend (`preview_source`) for a JPEG still of the source that would record about once a second, sized to the preview, and for each other monitor's thumbnail every 15 s. The X server does the shrinking, and a still that looks the same as the last one is answered without an image, so an idle screen costs almost nothing. One request per source is in flight at a time, at most two grabs run at once, and nothing is grabbed unless the panel is visible, idle and on the setup screen. A source whose still fails says so only on its own card or preview. While a window is the source, the panel also lists the open windows again after its preview changes, at most every 3 s, and every 15 s on an unchanged screen, so the preview follows a window that moves and the stage says when it closes. Elsewhere the command answers "not available" and the stage shows a still card with the source's name and the reason. The enlarge button gives the preview the rail's room; Escape puts it back.
 - **Rail.** "Recording mode" with Walkthrough and Meeting and one line on what each does. Then a row each for the microphone (always recorded, with its device), System audio (a switch) and Live transcript (a switch, "On this device", with its Side panel or Caption bar layout when on). Then option rows, each a label over a segmented control: [Screenshot cadence](#screenshot-cadence) with its seconds beside the label and a hint line under it, then Resolution. The Start button sits at the bottom with the real start shortcut in keycaps, and three summary lines say what will record and at what size, with which audio and transcript, and at which cadence. Start and the summary are always in view: the rail tightens below 800 px of height, the hint loses its first half below 1261 px of width, and it disappears when there is no line free for it, as in Meeting mode at 960×640.
 - **Custom cadence.** Custom opens a number field under the row. Each valid number is saved as it is typed, so a recording started by shortcut uses what the rail shows. The decimal mark can be a point or a comma, and the Up and Down arrow keys go to the next tenth. A number outside 0.2 to 10 is saved as the nearest limit, and the field says so. An empty field changes nothing. Enter, Escape or moving on closes it.
@@ -123,7 +123,7 @@ Everything needed to start shows without scrolling at 1280x800 and at 960x640. T
 
 ![Recording in Walkthrough mode with draw mode on](design/mockups/png/b-recording.png)
 
-The capsule floats at the top centre of the recorded display. You can drag it. It shows the blinking record dot, the timer in Geist Pixel (m:ss, then h:mm:ss after an hour), the mode, the level meters, and the buttons for draw, mark, pause and stop. In draw mode, the toolbar appears at the bottom centre and the pointer draws.
+The capsule floats at the top centre of the recorded display. You can drag it. It shows the blinking record dot, the timer (m:ss, then h:mm:ss after an hour), the mode, the level meters, and the buttons for draw, mark, pause and stop. In draw mode, the toolbar appears at the bottom centre and the pointer draws.
 
 | Tool | Key in draw mode | Records |
 |---|---|---|
@@ -506,12 +506,14 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 | `spk-you` | `#0A8A66` | The YOU speaker |
 | `magenta`, `pink`, `violet`, `sky` | `#E5489A`, `#F287BF`, `#9A7BEA`, `#5EB4E6` | Dither art, and speaker colours for named speakers |
 
-**Type.** Every face is bundled in `app/ui/fonts` with its licence, so nothing loads from the network.
+**Type.** Every window sets its text in Geist. Size, weight and colour do the work that different typefaces would. The font files are in `app/ui/fonts` with their licence, so nothing loads from the network.
 
-- Newsreader, a variable serif from github.com/productiontype/Newsreader under the SIL Open Font License, is for titles: the source title (32 px), rail and drawer headings (22 px), the recording and processing headlines (52 px) and the review title (40 px).
-- Geist is for controls and UI text at 12 to 16 px, weights 400 to 600.
-- Geist Mono is for data: sizes, the summary, paths, timers and keycaps.
-- Geist Pixel Square stays on the capsule's timer. The three Geist faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
+- Headings are weight 600 at -0.02 to -0.03em: the source title (27 px), rail and drawer headings (19 px), the recording and processing headlines (36 px) and the review title (33 px).
+- Controls and names are 12 to 16 px at weights 500 to 600. Details such as sizes, the summary and paths are 11 to 14 px at weight 400, in `graphite`.
+- Digits have one width (`tabular-nums`) everywhere but in headings, so timers, timecodes and sizes line up and do not move as they change. The timer is the largest text on the recording screen (64 px at weight 500).
+- Uppercase labels, such as speakers and timeline lanes, are weight 600 at 0.05 to 0.07em.
+- Geist Mono is only for the command the user copies for an agent: the task line and the preview in Review's dark panel. `scripts/check-panel.mjs` fails when any other text uses it.
+- Both faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
 - The report uses Geist 600 at -0.045em tracking for its large headlines, which is the Jev headline treatment.
 
 **Chrome.** The main window has no dark title bar. A 56 px cream header carries the logo and wordmark on the left, then "On device", the Library button and the window controls on the right; on macOS the traffic lights sit on the left and Library is the rightmost item. Cards have a 12 px radius, a 1 px `rule` border and a soft shadow. Retro dialogs are cream cards with a light 34 px title bar. The agent hand-off keeps Treg's dark terminal panel. The capsule, the live transcript and the draw toolbar stay near-black at 94% opacity with a 14 px radius.

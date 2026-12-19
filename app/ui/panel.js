@@ -652,7 +652,7 @@ function renderSetup() {
 	if (missing.length) return renderAccess(missing);
 	main.innerHTML = `<div class="setup">
 		<section class="stage" aria-label="What will be recorded">
-			<div class="stage-hd"><h1 class="serif src-title" id="src-title"></h1><span class="src-dims" id="src-dims"></span></div>
+			<div class="stage-hd"><h1 class="heading src-title" id="src-title"></h1><span class="src-dims" id="src-dims"></span></div>
 			<div class="src-warn" id="src-warn" role="status" hidden></div>
 			<div class="preview dotgrid">
 				<span class="live-badge" id="live-badge"></span>
@@ -674,7 +674,7 @@ function renderSetup() {
 			</div>
 		</section>
 		<section class="rail" aria-label="Recording settings">
-			<h2 class="serif">Recording mode</h2>
+			<h2 class="heading">Recording mode</h2>
 			<div class="seg modes" id="modes" role="group" aria-label="Recording mode"></div>
 			<p class="mode-about" id="mode-about"></p>
 			<div class="rows" id="rows"></div>
@@ -706,7 +706,7 @@ function renderRecording() {
 	const label = { countdown: "Starting", recording: "Recording", drawing: "Drawing", paused: "Paused" }[state.phase];
 	main.innerHTML = `<div class="centred">
 		<span class="pill"><span class="i i-rec" style="color:${paused ? "var(--ink-amber)" : "var(--rec)"}"></span>${state.mode === "meeting" ? "meeting" : "walkthrough"} <span class="dot"></span> ${state.system_audio ? "mic + system audio" : "microphone"}</span>
-		<h1 class="serif">${label}</h1>
+		<h1 class="heading">${label}</h1>
 		<div class="recline"><span class="i i-rec recdot x2" style="color:var(--rec);${paused ? "visibility:hidden" : ""}"></span><span class="bigtime ${paused ? "paused" : ""}" id="bigtime">${state.phase === "countdown" ? state.countdown : fmtTime(state.elapsed_ms)}</span></div>
 		<div style="display:flex;gap:8px">
 			${state.phase === "countdown" ? `<button class="btn ghost" data-act="stop">Cancel</button>` : `<button class="btn ghost" data-act="pause"><span class="i i-${paused ? "play" : "pause"}"></span>${paused ? "Resume" : "Pause"}</button>
@@ -718,7 +718,7 @@ function renderRecording() {
 
 function renderProcessing() {
 	const p = state.processing;
-	if (!p) { main.innerHTML = `<div class="centred"><h1 class="serif">Processing</h1></div>`; return; }
+	if (!p) { main.innerHTML = `<div class="centred"><h1 class="heading">Processing</h1></div>`; return; }
 	const pct = Math.round((p.progress || 0) * 100);
 	const segs = 24, lit = Math.round((p.progress || 0) * segs);
 	const bar = Array.from({ length: segs }, (_, i) => `<i class="${i < lit - 1 ? "on" : i === lit - 1 ? "edge" : ""}"></i>`).join("");
@@ -727,7 +727,7 @@ function renderProcessing() {
 		${s.status === "running" ? `<div class="bar">${bar}</div>` : ""}`).join("");
 	const eta = p.eta_s == null ? "estimating…" : p.eta_s < 60 ? `about ${Math.max(1, Math.round(p.eta_s))} s left` : `about ${Math.round(p.eta_s / 60)} min left`;
 	main.innerHTML = `<div class="centred">
-		<h1 class="serif">Making the bundle</h1>
+		<h1 class="heading">Making the bundle</h1>
 		<div class="card proc">
 			<div class="hd"><span class="tt">${esc(p.title)}</span><span class="tag">${p.duration_ms ? fmtTime(p.duration_ms) : "Measuring…"}</span></div>
 			${steps}

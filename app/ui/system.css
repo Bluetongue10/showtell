@@ -1,8 +1,6 @@
 @import url(assets/icons.css);
-@font-face { font-family: "Geist Pixel"; src: url(fonts/GeistPixel-Square.woff2) format("woff2"); font-weight: 500; }
 @font-face { font-family: "Geist"; src: url(fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; }
 @font-face { font-family: "Geist Mono"; src: url(fonts/GeistMono-Variable.woff2) format("woff2"); font-weight: 100 900; }
-@font-face { font-family: "Newsreader"; src: url(fonts/Newsreader-Variable.woff2) format("woff2"); font-weight: 200 800; }
 
 :root {
 	--paper: #F8F5EB;
@@ -41,10 +39,9 @@
 	--spk-b: #1F8FD1;
 	--spk-call: #7A5CE0;
 
-	--f-pixel: "Geist Pixel", "Geist Mono", ui-monospace, monospace;
 	--f-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+	/* Only for the command the user copies into a terminal. All other text is Geist. */
 	--f-mono: "Geist Mono", ui-monospace, monospace;
-	--f-serif: "Newsreader", Georgia, serif;
 
 	--r-card: 12px;
 	--r-panel: 16px;
@@ -60,6 +57,8 @@ body {
 	font-family: var(--f-sans);
 	font-size: 13px;
 	line-height: 1.45;
+	/* Digits share one width, so times and sizes line up and do not move as they change. */
+	font-variant-numeric: tabular-nums;
 	color: var(--ink);
 	background: var(--paper) var(--grain);
 	-webkit-font-smoothing: antialiased;
@@ -67,9 +66,7 @@ body {
 }
 button { font: inherit; color: inherit; border: 0; background: none; cursor: default; }
 
-.pixel { font-family: var(--f-pixel); font-weight: 500; letter-spacing: -.01em; }
-.serif { font-family: var(--f-serif); font-weight: 400; letter-spacing: -.01em; }
-.mono { font-family: var(--f-mono); }
+.heading { font-weight: 600; letter-spacing: -.03em; font-variant-numeric: normal; }
 .label {
 	font-size: 13px;
 	font-weight: 600;
@@ -120,9 +117,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	padding: 0 10px 0 12px;
 	background: var(--ink-2);
 	color: #E9EAEC;
-	font-family: var(--f-mono);
-	font-size: 11.5px;
-	letter-spacing: .02em;
+	font-size: 12.5px;
+	font-weight: 500;
 	flex: none;
 }
 .titlebar .sep { color: #6B7078; }
@@ -145,7 +141,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	box-shadow: var(--shadow-float);
 	overflow: hidden;
 }
-.retro .titlebar { height: 34px; font-size: 11.5px; background: transparent; color: var(--graphite); border-bottom: 1px solid var(--rule); gap: 8px; padding: 0 10px 0 14px; }
+.retro .titlebar { height: 34px; background: transparent; color: var(--graphite); border-bottom: 1px solid var(--rule); gap: 8px; padding: 0 10px 0 14px; }
 .retro .titlebar .ctl i { width: 10px; height: 10px; border-color: var(--muted); background: transparent; }
 :root[data-os="macos"] .retro .titlebar:has(> .ctl) { padding: 0 14px 0 10px; }
 .retro .body { padding: 14px 16px; font-size: 13px; line-height: 1.5; color: var(--ink); }
@@ -165,8 +161,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	background: var(--card);
 	border: 1px solid var(--rule);
 	border-radius: 999px;
-	font-family: var(--f-mono);
-	font-size: 11.5px;
+	font-size: 12.5px;
+	font-weight: 500;
 	color: var(--ink-3);
 }
 .pill .dot { width: 3px; height: 3px; background: var(--muted); }
@@ -203,8 +199,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	border-bottom-width: 2px;
 	border-radius: 5px;
 	background: var(--card);
-	font-family: var(--f-mono);
-	font-size: 10.5px;
+	font-size: 11px;
+	font-weight: 500;
 	color: var(--ink-3);
 	line-height: 1;
 }
@@ -290,11 +286,10 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	border-radius: 14px;
 	color: #EDEEF0;
 	box-shadow: var(--shadow-float);
-	font-family: var(--f-mono);
-	font-size: 11.5px;
+	font-size: 12.5px;
 }
-.capsule .time { font-family: var(--f-pixel); font-size: 19px; letter-spacing: .02em; color: #FFFFFF; }
-.capsule .mode { font-size: 10px; letter-spacing: .16em; color: var(--mint); }
+.capsule .time { font-size: 19px; font-weight: 600; letter-spacing: -.02em; color: #FFFFFF; }
+.capsule .mode { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; color: var(--mint); }
 .capsule .vr { width: 1px; height: 22px; background: #2F3338; }
 .capsule .cbtn {
 	width: 32px; height: 32px;
@@ -329,8 +324,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 .toolbar .tool .key {
 	position: absolute;
 	right: 3px; bottom: 2px;
-	font-family: var(--f-mono);
-	font-size: 8.5px;
+	font-size: 9px;
+	font-weight: 500;
 	color: #7E848C;
 }
 .toolbar .tool.on .key { color: var(--muted); }
@@ -342,10 +337,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font-family: var(--f-mono);
-	font-size: 10.5px;
+	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: .1em;
+	letter-spacing: .05em;
 	text-transform: uppercase;
 }
 .spk::before { content: ""; width: 8px; height: 8px; background: currentColor; }
@@ -363,8 +357,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 	border-radius: 5px;
 	border: 1px solid var(--rule);
 	background: var(--card);
-	font-family: var(--f-mono);
-	font-size: 10.5px;
+	font-size: 11.5px;
+	font-weight: 500;
 	color: var(--ink-3);
 	white-space: nowrap;
 }
@@ -376,8 +370,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: def
 .ink-box { position: absolute; border: 4px solid var(--ink-coral); border-radius: 3px; }
 .ink-label {
 	position: absolute;
-	font-family: var(--f-mono);
-	font-size: 10px;
+	font-size: 11px;
+	font-weight: 500;
 	padding: 2px 5px;
 	background: var(--ink-coral);
 	color: #FFFFFF;

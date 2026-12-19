@@ -133,7 +133,7 @@ export async function renderReview(main, path, ctx) {
 		<div class="rv-head">
 			<div class="tl">
 				<span class="label mint">Review · ready for your agent</span>
-				<input class="rv-title" id="rv-title" value="${esc(m.title)}" spellcheck="false" title="Click to rename">
+				<input class="rv-title heading" id="rv-title" value="${esc(m.title)}" spellcheck="false" title="Click to rename">
 				<div class="meta">${metaTags}</div>
 			</div>
 			<button class="btn primary" data-act="idle"><span class="i i-rec" style="color:var(--rec)"></span>New recording</button>
