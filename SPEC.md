@@ -319,7 +319,7 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 - **Idempotent.** Running an installer twice gives the same file. It adds or updates only the `showtell` entry and keeps every other key, comment and server. Marked text blocks sit between `<!-- showtell:begin -->` and `<!-- showtell:end -->`.
 - **Safe.** The first write backs the file up to `<file>.showtell-backup`. Writes are atomic, through a temp file and a rename. A file that does not parse is left alone, and the installer reports it.
 - **Reversible.** `showtell integrate <app> --remove` deletes only showtell's entry and block. A skill file whose frontmatter the user changed stays, without the block.
-- **The app's own CLI wins.** When an app ships an `mcp add` command (Claude Code, Codex, Gemini CLI), the installer calls it. Otherwise it edits the file.
+- **The app's own CLI wins.** When an app ships an `mcp add` command (Claude Code, Codex, Gemini CLI), the installer calls it. Otherwise it edits the file. If the app refuses the new entry, the one that was there before stays or is put back.
 - **Absolute paths.** Config entries name the absolute path of the installed `showtell` binary, so they work without `PATH`.
 - **The library folder goes along.** If `SHOWTELL_LIBRARY` is set, the installer adds `--env SHOWTELL_LIBRARY=<dir>`, because Codex starts a server without the user's variables.
 

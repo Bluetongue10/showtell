@@ -21,6 +21,8 @@ remove)
 	rm "$list"; exit ;;
 esac
 [ -e "$list" ] && { echo "MCP server showtell already exists in user config" >&2; exit 1; }
+[ -e "$HOME/no-$2" ] && { echo "no space left" >&2; exit 1; }
+[ "$2" = add-json ] && { printf '{"mcpServers":{"showtell":%s}}' "$6" > "$list"; exit; }
 shift 5
 while [ "$1" != -- ]; do env="$env${env:+,}\"${2%%=*}\":\"${2#*=}\""; shift 2; done
 printf '{"mcpServers":{"showtell":{"type":"stdio","command":"%s","args":["%s"],"env":{%s}}}}' "$2" "$3" "$env" > "$list"
@@ -36,6 +38,7 @@ get)
 remove)
 	rm -f "$list"; exit ;;
 esac
+[ -e "$HOME/no-$2" ] && { echo "no space left" >&2; exit 1; }
 shift 3
 env=
 while [ "$1" != -- ]; do env="$env${env:+,}\"${2%%=*}\":\"${2#*=}\""; shift 2; done
@@ -134,9 +137,49 @@ fn an_entry_for_a_binary_that_moved_is_replaced_and_keeps_its_variables() {
         std::fs::write(&list, &old).unwrap();
 
         let moved = h.integrate(&[app], None);
-        assert!(moved.out.starts_with(&format!("ran {remove}\nran {add} --env 'SHOWTELL_LIBRARY=/my recordings' -- {EXE} mcp\n")), "{}", moved.out);
+        // `codex mcp add` takes the place of the entry that is there.
+        let remove = if app == "codex" { String::new() } else { format!("ran {remove}\n") };
+        assert!(moved.out.starts_with(&format!("{remove}ran {add} --env 'SHOWTELL_LIBRARY=/my recordings' -- {EXE} mcp\n")), "{}", moved.out);
         assert_eq!(std::fs::read_to_string(&list).unwrap(), old.replace("/old/showtell", EXE));
         assert!(h.integrate(&[app], None).out.starts_with("the MCP server is already registered"));
+    }
+}
+
+#[test]
+fn an_entry_outlives_a_registration_that_fails() {
+    for (app, program, script, list, _, add, _) in APPS {
+        let h = Home::new();
+        h.program(program, script);
+        h.integrate(&[app], Some("/my recordings"));
+        let list = h.home.join(list);
+        let text = std::fs::read_to_string(&list).unwrap();
+        // With a variable and a field that showtell does not write.
+        let old = text.replace(EXE, "/old/showtell").replace(r#""env":{"#, r#""timeout":4000,"env":{"RUST_LOG":"it's debug","#);
+        std::fs::write(&list, &old).unwrap();
+        let entries = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&list).unwrap_or_default()).unwrap_or_default();
+        let before = entries();
+
+        std::fs::write(h.home.join("no-add"), "").unwrap();
+        let ran = h.integrate(&[app], None);
+        assert!(ran.code == 1 && ran.err.contains(&format!("{add} --env")) && ran.err.contains("no space left"), "{}", ran.err);
+        assert_eq!(entries(), before, "{app}");
+
+        if app == "claude-code" {
+            // Nothing can put it back, so the user gets the command that does.
+            std::fs::write(h.home.join("no-add-json"), "").unwrap();
+            let ran = h.integrate(&[app], None);
+            let command = ran.err.trim().split("run: ").nth(1).unwrap_or_else(|| panic!("{}", ran.err));
+            assert!(ran.code == 1 && command.starts_with("claude mcp add-json -s user showtell '{"), "{command}");
+            std::fs::remove_file(h.home.join("no-add-json")).unwrap();
+            let path = format!("{}:/usr/bin:/bin", h.lib.0.join("bin").display());
+            assert!(std::process::Command::new("sh").args(["-c", command]).env("HOME", &h.home).env("PATH", path).status().unwrap().success());
+            assert_eq!(entries(), before);
+        }
+
+        std::fs::remove_file(h.home.join("no-add")).unwrap();
+        assert_eq!(h.integrate(&[app], None).code, 0);
+        let env = |v: serde_json::Value| v.pointer("/mcpServers/showtell/env").or(v.pointer("/transport/env")).cloned().unwrap();
+        assert_eq!(env(entries()), env(before));
     }
 }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -19,6 +19,9 @@ pub(super) struct Servers {
     /// showtell's entry as it is now.
     pub entry: fn(Vars) -> Result<Option<Entry>>,
     pub add: &'static [&'static str],
+    /// What takes an entry's JSON and adds it as it was. `None` for an app whose `add` replaces the
+    /// entry that is there, so that there is never a moment without one.
+    pub restore: Option<&'static [&'static str]>,
     pub remove: &'static [&'static str],
 }
 
@@ -28,6 +31,9 @@ pub(super) struct Entry {
     #[serde(default)]
     args: Vec<String>,
     env: Option<BTreeMap<String, String>>,
+    /// All of it, with what showtell does not know.
+    #[serde(skip)]
+    json: Value,
 }
 
 /// The app's commands that are left to run. Nothing is changed until `apply`.
@@ -35,6 +41,8 @@ pub(super) struct Entry {
 pub struct Registration {
     program: &'static str,
     commands: Vec<Vec<String>>,
+    /// Puts back the entry that the first command takes out, if a later one fails.
+    restore: Option<Vec<String>>,
 }
 
 impl App {
@@ -51,12 +59,14 @@ impl App {
         if let Some(dir) = var("SHOWTELL_LIBRARY").filter(|d| !d.as_os_str().is_empty()) {
             env.insert("SHOWTELL_LIBRARY".into(), utf8(&std::path::absolute(dir)?)?);
         }
-        let wanted = Entry { command: Some(utf8(exe)?), args: vec!["mcp".into()], env: Some(env.clone()) };
+        let wanted = Entry { command: Some(utf8(exe)?), args: vec!["mcp".into()], env: Some(env.clone()), json: Value::Null };
         let mut commands = Vec::new();
+        let mut restore = None;
         if now.as_ref().is_none_or(|now| !now.same_as(&wanted)) {
             // Claude Code refuses to add a name that is there.
-            if now.is_some() {
+            if let (Some(now), Some(again)) = (&now, servers.restore) {
                 commands.push(words(servers.remove));
+                restore = Some([words(again), vec![now.json.to_string()]].concat());
             }
             let mut add = words(servers.add);
             for (name, value) in &env {
@@ -65,7 +75,7 @@ impl App {
             add.extend(["--".into(), utf8(exe)?, "mcp".into()]);
             commands.push(add);
         }
-        Ok(Some(Registration { program: servers.program, commands }))
+        Ok(Some(Registration { program: servers.program, commands, restore }))
     }
 
     /// What takes the `showtell` server out again. `None` as for `register`.
@@ -75,7 +85,7 @@ impl App {
             return Ok(None);
         }
         let commands = (servers.entry)(&var)?.map(|_| words(servers.remove)).into_iter().collect();
-        Ok(Some(Registration { program: servers.program, commands }))
+        Ok(Some(Registration { program: servers.program, commands, restore: None }))
     }
 }
 
@@ -89,16 +99,31 @@ impl Entry {
 impl Registration {
     /// The commands as a shell takes them.
     pub fn lines(&self) -> Vec<String> {
-        let line = |args: &Vec<String>| args.iter().fold(self.program.to_owned(), |line, arg| line + " " + &quoted(arg));
-        self.commands.iter().map(line).collect()
+        self.commands.iter().map(|args| self.line(args)).collect()
+    }
+
+    fn line(&self, args: &[String]) -> String {
+        args.iter().fold(self.program.to_owned(), |line, arg| line + " " + &quoted(arg))
     }
 
     pub fn apply(&self) -> Result<()> {
-        for (args, line) in self.commands.iter().zip(self.lines()) {
-            let out = run(self.program, args)?;
-            if !out.ok {
-                bail!("`{line}` failed: {}", out.said());
-            }
+        for (i, args) in self.commands.iter().enumerate() {
+            let Err(e) = self.run(args) else { continue };
+            return Err(match self.restore.as_ref().filter(|_| i > 0) {
+                None => e,
+                Some(restore) => match self.run(restore) {
+                    Ok(()) => e.context("the MCP server that was registered before is kept"),
+                    Err(again) => anyhow!("{e:#}. The MCP server that was registered before is gone, because {again:#}. To get it back, run: {}", self.line(restore)),
+                },
+            });
+        }
+        Ok(())
+    }
+
+    fn run(&self, args: &[String]) -> Result<()> {
+        let out = run(self.program, args)?;
+        if !out.ok {
+            bail!("`{}` failed: {}", self.line(args), out.said());
         }
         Ok(())
     }
@@ -127,7 +152,7 @@ pub(super) fn codex_entry(_: Vars) -> Result<Option<Entry>> {
 
 /// An entry showtell cannot read is still an entry, and differs from the one it wants.
 fn entry(v: &Value) -> Entry {
-    serde_json::from_value(v.clone()).unwrap_or_default()
+    Entry { json: v.clone(), ..serde_json::from_value(v.clone()).unwrap_or_default() }
 }
 
 struct Output {
@@ -172,13 +197,13 @@ mod tests {
 
     #[test]
     fn a_printed_command_can_be_pasted_into_a_shell() {
-        let r = Registration { program: "claude", commands: vec![words(&["mcp", "--", "/opt/my tools/it's", "mcp"])] };
+        let r = Registration { program: "claude", commands: vec![words(&["mcp", "--", "/opt/my tools/it's", "mcp"])], restore: None };
         assert_eq!(r.lines(), [r"claude mcp -- '/opt/my tools/it'\''s' mcp"]);
     }
 
     #[test]
     fn an_entry_showtell_cannot_read_is_not_the_one_it_wants() {
-        let wanted = Entry { command: Some("/opt/showtell".into()), args: vec!["mcp".into()], env: None };
+        let wanted = Entry { command: Some("/opt/showtell".into()), args: vec!["mcp".into()], ..Entry::default() };
         let read = |v| entry(&v).same_as(&wanted);
         assert!(read(serde_json::json!({ "command": "/opt/showtell", "args": ["mcp"], "env": {} })));
         assert!(!read(serde_json::json!({ "type": "http", "url": "https://example.com" })));
