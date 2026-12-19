@@ -115,10 +115,14 @@ pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32, known: Opti
 
 #[cfg(target_os = "linux")]
 fn grab_still(area: [i32; 4], max_edge: u32, known: Option<String>) -> Result<SourceStill, PreviewError> {
+    use showtell_media::preview;
     if std::env::var_os("DISPLAY").is_none() {
         return Err(PreviewError::Unsupported("Live preview needs an X11 display.".into()));
     }
-    let still = showtell_media::preview::grab_x11(area, max_edge).map_err(|err| PreviewError::Failed(format!("{err:#}")))?;
+    let still = preview::grab_x11(area, max_edge).map_err(|err| match err.downcast_ref::<preview::Unsupported>() {
+        Some(why) => PreviewError::Unsupported(why.to_string()),
+        None => PreviewError::Failed(format!("{err:#}")),
+    })?;
     let (width, height, taken_ms, tag) = (still.width, still.height, still.taken_ms, format!("{:016x}", still.tag));
     let image = match known {
         Some(known) if known == tag => None,

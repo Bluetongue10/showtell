@@ -3,9 +3,9 @@
 //! area. The X server shrinks the area and hands over only the small result,
 //! so a 3840x2160 screen costs no more to read than its preview.
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{ensure, Context, Error, Result};
 use std::hash::Hasher;
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::render::{self, ConnectionExt as _, CreatePictureAux, PictOp, Picture, Transform};
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, ImageOrder, Screen, SubwindowMode};
@@ -22,9 +22,20 @@ pub struct Still {
     pub taken_ms: u64,
 }
 
+/// Why this display can give no still, now or later.
+#[derive(Debug, Clone, Copy)]
+pub struct Unsupported(&'static str);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 /// Grabs one still of `area`, `[x, y, width, height]` in X11 pixels on the X
 /// display in `DISPLAY`, at most `max_edge` pixels on its long edge, with the
-/// mouse pointer drawn in as recordings have it.
+/// mouse pointer drawn in as recordings have it. The error is `Unsupported` if
+/// trying again is no use.
 pub fn grab_x11(area: [i32; 4], max_edge: u32) -> Result<Still> {
     let [x, y, w, h] = area;
     ensure!(w > 0 && h > 0, "the area {w}x{h} is empty");
@@ -70,7 +81,10 @@ fn passes(from: (u32, u32), to: (u32, u32)) -> Vec<(u32, u32)> {
 
 /// Has the server shrink `area` of the root window to `size` and reads the result as RGB.
 fn read_shrunk(conn: &RustConnection, screen: &Screen, [x, y, w, h]: [i32; 4], size: (u32, u32)) -> Result<Vec<u8>> {
-    conn.render_query_version(0, 11)?.reply().context("the X server has no RENDER extension")?;
+    if conn.extension_information(render::X11_EXTENSION_NAME)?.is_none() {
+        return Err(Error::msg(Unsupported("Live preview needs the RENDER extension, which this X display does not have.")));
+    }
+    conn.render_query_version(0, 11)?.reply()?;
     let formats = conn.render_query_pict_formats()?.reply()?;
     let screen_format = formats
         .screens
@@ -78,9 +92,9 @@ fn read_shrunk(conn: &RustConnection, screen: &Screen, [x, y, w, h]: [i32; 4], s
         .flat_map(|s| &s.depths)
         .flat_map(|d| &d.visuals)
         .find(|v| v.visual == screen.root_visual)
-        .ok_or_else(|| anyhow!("RENDER does not know the screen's pixel format"))?
+        .ok_or_else(|| Error::msg(Unsupported("Live preview cannot read the pixel format of this X display.")))?
         .format;
-    let argb = formats.formats.iter().find(|f| is_argb32(f)).ok_or_else(|| anyhow!("RENDER has no 32-bit pixel format"))?.id;
+    let argb = formats.formats.iter().find(|f| is_argb32(f)).ok_or_else(|| Error::msg(Unsupported("Live preview needs a 32-bit pixel format, which this X display does not have.")))?.id;
 
     let mut src: Picture = conn.generate_id()?;
     let with_windows = CreatePictureAux::new().subwindowmode(SubwindowMode::INCLUDE_INFERIORS);
