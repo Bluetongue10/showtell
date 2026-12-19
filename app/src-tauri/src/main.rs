@@ -22,6 +22,7 @@ fn main() {
             commands::get_state,
             commands::get_setup,
             commands::list_sources,
+            commands::preview_source,
             commands::set_settings,
             commands::list_library,
             commands::open_bundle,

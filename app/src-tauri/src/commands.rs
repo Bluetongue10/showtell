@@ -3,14 +3,16 @@ use crate::state::{AppState, Settings};
 use showtell_core::{align, attach, bundle, import, Annotation, Import, SourceKind};
 use showtell_media::capture::{CaptureConfig, Probe, Resolution};
 use showtell_media::pipeline::library_dir;
-use showtell_media::recorder::Input;
+use showtell_media::recorder::{Input, Phase};
 use showtell_media::sources::{self, DiscoveredSources};
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use tauri::{AppHandle, Emitter};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tauri::{AppHandle, Emitter, Manager};
 
 type R<T> = Result<T, String>;
 
@@ -43,6 +45,87 @@ pub fn get_state(app: AppHandle) -> AppState {
 #[tauri::command(async)]
 pub fn list_sources() -> Value {
     sources_json(sources::discover().as_ref())
+}
+
+/// One still of a source for the setup screen's live preview. The image is a
+/// `data:image/jpeg;base64,` URL, so no file is written and nothing new is served.
+#[derive(Serialize)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct SourceStill {
+    image: String,
+    width: u32,
+    height: u32,
+    /// Wall-clock milliseconds when the still was grabbed.
+    taken_ms: u64,
+}
+
+/// Why there is no still. The panel stops asking after `Unsupported`, waits
+/// after `Paused`, and says what went wrong after `Failed`.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "snake_case")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum PreviewError {
+    Unsupported(String),
+    Paused(String),
+    Failed(String),
+}
+
+/// Stills being grabbed right now, across all sources.
+static GRABS: AtomicUsize = AtomicUsize::new(0);
+const MAX_GRABS: usize = 2;
+
+struct GrabSlot;
+impl GrabSlot {
+    fn take() -> Option<Self> {
+        if GRABS.fetch_add(1, Ordering::SeqCst) < MAX_GRABS {
+            return Some(GrabSlot);
+        }
+        GRABS.fetch_sub(1, Ordering::SeqCst);
+        None
+    }
+}
+impl Drop for GrabSlot {
+    fn drop(&mut self) {
+        GRABS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A still of `area`, the `[x, y, width, height]` of a discovered display or
+/// window, at most `max_edge` pixels on its long edge. Only while the panel
+/// shows the setup screen, so a recording or a hidden panel grabs nothing.
+#[tauri::command(async)]
+pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32) -> Result<SourceStill, PreviewError> {
+    if core(&app).lock().unwrap().phase != Phase::Idle {
+        return Err(PreviewError::Paused("The preview is off outside the setup screen.".into()));
+    }
+    let shown = app.get_webview_window("panel").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+    if !shown {
+        return Err(PreviewError::Paused("The panel is hidden.".into()));
+    }
+    let Some(_slot) = GrabSlot::take() else {
+        return Err(PreviewError::Paused("Other stills are being grabbed.".into()));
+    };
+    grab_still(area, max_edge.clamp(64, 1600))
+}
+
+#[cfg(target_os = "linux")]
+fn grab_still(area: [i32; 4], max_edge: u32) -> Result<SourceStill, PreviewError> {
+    use base64::Engine;
+    if std::env::var_os("DISPLAY").is_none() {
+        return Err(PreviewError::Unsupported("Live preview needs an X11 display.".into()));
+    }
+    let still = showtell_media::preview::grab_x11(area, max_edge).map_err(|err| PreviewError::Failed(format!("{err:#}")))?;
+    Ok(SourceStill {
+        image: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&still.jpeg)),
+        width: still.width,
+        height: still.height,
+        taken_ms: still.taken_ms,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn grab_still(_: [i32; 4], _: u32) -> Result<SourceStill, PreviewError> {
+    Err(PreviewError::Unsupported("Live preview is not available on this system yet.".into()))
 }
 
 fn resolutions_for(sw: u32, sh: u32) -> Vec<Value> {
