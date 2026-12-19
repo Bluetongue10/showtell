@@ -287,12 +287,18 @@ fn in_parallel<T: Send>(items: impl Iterator<Item = T> + Send, f: impl Fn(T) -> 
     })
 }
 
-pub fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<()> {
+fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<()> {
     if frames.is_empty() {
         return Ok(());
     }
     let tmp = bundle.join(".sheet");
-    std::fs::create_dir_all(&tmp)?;
+    std::fs::create_dir(&tmp)?;
+    let made = tile_frames(bundle, frames, &tmp, out_png);
+    let _ = std::fs::remove_dir_all(&tmp);
+    made
+}
+
+fn tile_frames(bundle: &Path, frames: &[Frame], tmp: &Path, out_png: &Path) -> Result<()> {
     let font = ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "/System/Library/Fonts/Menlo.ttc"]
         .into_iter()
         .find(|f| Path::new(f).exists());
@@ -321,9 +327,7 @@ pub fn contact_sheet(bundle: &Path, frames: &[Frame], out_png: &Path) -> Result<
         "-framerate", "1", "-start_number", "1", "-i", &tmp.join("t%02d.png").to_string_lossy(),
         "-vf", &format!("tile={cols}x{rows}:padding=6:margin=6:color=0xF3F3EF"),
         "-frames:v", "1", "-update", "1", &out_png.to_string_lossy(),
-    ])?;
-    std::fs::remove_dir_all(&tmp)?;
-    Ok(())
+    ])
 }
 
 pub fn fmt_mss(ms: u64) -> String {
@@ -354,13 +358,30 @@ pub fn os_name() -> String {
         .unwrap_or_else(|| "Linux X11".into())
 }
 
+/// Render frames and the contact sheet, in place of any that the folder has.
+fn render_pictures(dir: &Path, m: &mut Manifest, video_in: &Path) -> Result<()> {
+    bundle::discard_pictures(dir, &m.id)?;
+    std::fs::create_dir(dir.join("frames"))?;
+    let draw_ink = m.video.overlay != Overlay::Burned && m.mode != Mode::Import;
+    in_parallel(m.frames.iter_mut(), |f| {
+        if !draw_ink {
+            return ffmpeg::extract_frame(video_in, f.t, &dir.join(&f.file));
+        }
+        let clean = f.file.replace(".png", ".clean.png");
+        ffmpeg::extract_frame(video_in, f.t, &dir.join(&clean))?;
+        ink::render_frame(&dir.join(&clean), &dir.join(&f.file), &m.annotations, f.t)?;
+        f.clean_file = Some(clean);
+        Ok(())
+    })?;
+    contact_sheet(dir, &m.frames, &dir.join("contact-sheet.png"))?;
+    m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
+    Ok(())
+}
+
 /// Render frames and the contact sheet, then write captions, mux them into
 /// video.mp4, and write README and manifest.json last.
 pub fn render_and_write(dir: &Path, m: &mut Manifest, t: &Transcript, video_in: &Path) -> Result<()> {
-    std::fs::create_dir_all(dir.join("frames"))?;
-    in_parallel(m.frames.iter(), |f| ffmpeg::extract_frame(video_in, f.t, &dir.join(&f.file)))?;
-    contact_sheet(dir, &m.frames, &dir.join("contact-sheet.png"))?;
-    m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
+    render_pictures(dir, m, video_in)?;
     write_captioned(dir, m, t, video_in)
 }
 
@@ -561,24 +582,7 @@ pub fn process(
         readme: "README.md".into(),
         extra: Default::default(),
     };
-    step!(4, (|| {
-        std::fs::create_dir_all(dir.join("frames"))?;
-        let ink_in_video = m.video.overlay == Overlay::Burned;
-        in_parallel(m.frames.iter_mut(), |f| {
-            if ink_in_video {
-                ffmpeg::extract_frame(&video_in, f.t, &dir.join(&f.file))?;
-            } else {
-                let clean = f.file.replace(".png", ".clean.png");
-                ffmpeg::extract_frame(&video_in, f.t, &dir.join(&clean))?;
-                ink::render_frame(&dir.join(&clean), &dir.join(&f.file), &m.annotations, f.t)?;
-                f.clean_file = Some(clean);
-            }
-            Ok(())
-        })?;
-        contact_sheet(&dir, &m.frames, &dir.join("contact-sheet.png"))?;
-        m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
-        Ok(())
-    })());
+    step!(4, render_pictures(&dir, &mut m, &video_in));
     step!(5, (|| {
         let spans = if s.cfg.backend != crate::capture::Backend::X11 {
             ink::overlay_spans(&m.annotations, m.duration_ms)

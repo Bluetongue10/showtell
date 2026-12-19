@@ -69,6 +69,25 @@ pub fn claim_dir(library: &Path, local_stamp: &str, title: &str, id: &str) -> an
     unreachable!("some number is free")
 }
 
+/// Takes the pictures an earlier run left out of a bundle folder, before new ones are rendered. The
+/// manifest goes first and comes back last, so a run that is cut short never leaves one that names
+/// pictures of other moments. Until then the folder still tells which recording it belongs to. A link
+/// is removed itself, never what it leads to.
+pub fn discard_pictures(dir: &Path, id: &str) -> anyhow::Result<()> {
+    std::fs::write(dir.join(OWNER_FILE), id).with_context(|| format!("writing in {}", dir.display()))?;
+    let gone = |path: &Path, removed: std::io::Result<()>| match removed {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e).with_context(|| format!("removing {}", path.display())),
+        _ => Ok(()),
+    };
+    for file in ["manifest.json", "README.md", "contact-sheet.png"].map(|name| dir.join(name)) {
+        gone(&file, std::fs::remove_file(&file))?;
+    }
+    for folder in ["frames", ".sheet", ".cache"].map(|name| dir.join(name)) {
+        gone(&folder, std::fs::remove_dir_all(&folder))?;
+    }
+    Ok(())
+}
+
 fn write_json<T: serde::Serialize>(path: &Path, v: &T) -> anyhow::Result<()> {
     let mut s = serde_json::to_string_pretty(v)?;
     s.push('\n');
