@@ -91,7 +91,7 @@ const sources = {
 
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
 // d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable,
-// ?lib=empty starts with no recordings.
+// ?lib=empty starts with no recordings, ?frames=40 fills the reviewed recording with that many key frames.
 const SRC = params.get("src");
 if (SRC === "zero") sources.windows = [];
 if (SRC === "one") sources.displays = sources.displays.slice(0, 1);
@@ -112,6 +112,17 @@ if (params.get("sel") === "gonewin") settings.source = { kind: "window", id: "99
 if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "42", name: "Dell U2720Q" };
 if (params.has("sel") && !params.get("sel").startsWith("gone")) settings.source = { kind: params.get("sel").startsWith("w") ? "window" : "display", id: params.get("sel").slice(1) };
 if (params.has("longsrc")) manifest.source = { kind: "window", id: "7001", name: "Google Chrome — Pull request #4821: Refactor the capture pipeline so that drawings stay aligned with the recorded window across monitors — GitHub", width_px: 2880, height_px: 1800 };
+
+// Half the pictures come from a burst of clicks 250 ms apart, the rest spread to the end, as a Heavy recording can have.
+if (params.has("frames")) {
+	const n = Number(params.get("frames")), burst = Math.floor(n / 2), end = manifest.duration_ms - 500;
+	manifest.screenshot_cadence = { name: "heavy", interval_ms: 250, changes_found: n + 14 };
+	manifest.frames = Array.from({ length: n }, (_, i) => {
+		const id = `f${String(i + 1).padStart(2, "0")}`;
+		const t = i < burst ? 500 + 250 * i : Math.round(500 + 250 * burst + (end - 500 - 250 * burst) * ((i - burst) / (n - burst - 1)));
+		return { id, t, reason: i === 0 ? "start" : i === n - 1 ? "end" : "scene_change", annotations: [], file: `frames/${id}.png`, words: null };
+	});
+}
 
 /** Replaces what the next `list_sources` call finds, as if windows opened or a monitor was unplugged. */
 export function setSources(next) {

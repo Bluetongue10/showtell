@@ -50,6 +50,9 @@ function annSummary(a) {
 	return geo;
 }
 
+/** Frames of a fast cadence share a second, so the tooltip gives the time to the hundredth. */
+const frameTitle = (f) => `${esc(f.id)} · ${fmtTime(f.t)}.${String(Math.floor((f.t % 1000) / 10)).padStart(2, "0")} · ${esc(f.reason.replace("_", " "))}`;
+
 function inlineTag(a) {
 	if (a.kind === "mark") return `<span class="tag rec"><span class="i i-flag"></span>mark ${esc(a.id)}${a.label ? ` · ${esc(a.label)}` : ""}</span>`;
 	return `<span class="tag"><span class="i i-${annIcon(a)}"></span>${esc(annKind(a))} ${esc(a.id)}</span>`;
@@ -122,7 +125,7 @@ export async function renderReview(main, path, ctx) {
 	const annLane = `<div class="lane"><span class="ln">Drawn</span><div class="tr">${anns.map((a) => a.kind === "mark"
 		? `<i class="mk" style="left:${(a.t / dur) * 100}%" title="mark ${esc(a.label || "")}"></i>`
 		: `<i class="ann" style="left:${(a.t_start / dur) * 100}%;width:${((a.t_end - a.t_start) / dur) * 100}%;background:${esc(a.color || "#FF514D")}" title="${a.kind}"></i>`).join("")}</div></div>`;
-	const frameLane = `<div class="lane"><span class="ln">Frames</span><div class="tr">${frames.map((f) => `<i class="fr" style="left:${(f.t / dur) * 100}%" title="${esc(f.id)} · ${esc(f.reason)}"></i>`).join("")}</div></div>`;
+	const frameLane = `<div class="lane"><span class="ln">Frames</span><div class="tr">${frames.map((f) => `<i class="fr" style="left:${(f.t / dur) * 100}%" title="${frameTitle(f)}"></i>`).join("")}</div></div>`;
 	const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${fmtTime(f * dur)}</span>`).join("");
 
 	const captions = m.captions ? mediaUrl(joinPath(path, m.captions)) : "";
@@ -234,7 +237,7 @@ export async function renderReview(main, path, ctx) {
 					<span class="geo">${esc(a.id)}${a.kind !== "mark" && a.t_cleared != null ? ` · cleared ${fmtTime(a.t_cleared)}` : ""}</span></div>`).join("") || `<div class="none">Nothing drawn or marked.</div>`;
 		} else {
 			const fs = frames.filter((f) => !q || `${f.id} ${f.reason}`.toLowerCase().includes(q));
-			html = fs.length ? `<div class="frames-grid">${fs.map((f) => `<button class="frame-card" data-seek="${f.t}"><img src="${esc(fileUrl(joinPath(path, f.file)))}" alt="" loading="lazy"><div class="fm"><span>${esc(f.id)} · ${fmtTime(f.t)}</span><span>${esc(f.reason.replace("_", " "))}</span></div></button>`).join("")}</div>` : `<div class="none">No key frames.</div>`;
+			html = fs.length ? `<div class="frames-grid">${fs.map((f) => `<button class="frame-card" data-seek="${f.t}" title="${frameTitle(f)}"><img src="${esc(fileUrl(joinPath(path, f.file)))}" alt="" loading="lazy"><div class="fm"><span>${esc(f.id)} ${fmtTime(f.t)}</span><span class="why">${f.reason === "scene_change" ? "scene" : esc(f.reason)}</span></div></button>`).join("")}</div>` : `<div class="none">No key frames.</div>`;
 		}
 		list.innerHTML = html;
 		setNow(view.now);

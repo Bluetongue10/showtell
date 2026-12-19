@@ -433,6 +433,22 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(fits(l).length === 0, `meeting at 960×640: one more option row above Resolution still fits without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
 	await shot("panel-spare-row-960x640.png");
 
+	// A Heavy recording can have 40 key frames: the Frames tab keeps them in even rows with whole captions.
+	for (const [w, h] of [[1280, 800], [960, 640]]) {
+		await viewport(w, h);
+		await open("index.html?phase=review&frames=40", `!!document.querySelector(".rv-title")`);
+		await click('[data-tab="frames"]');
+		const f = await evaluate(`(() => {
+			const cards = [...document.querySelectorAll(".frame-card")], rect = (el) => el.getBoundingClientRect(), list = document.getElementById("rv-list");
+			const cols = new Set(cards.map((x) => Math.round(rect(x).left))).size, ticks = [...document.querySelectorAll(".lane .fr")], track = rect(ticks[0].parentElement);
+			return { n: cards.length, cols, rows: new Set(cards.map((x) => Math.round(rect(x.querySelector("img")).top))).size, whole: cards.every((x) => [...x.querySelectorAll(".fm span")].every((s) => s.scrollWidth <= s.clientWidth + 1 && rect(s).height < 20)),
+				scrolls: list.scrollHeight > list.clientHeight && list.scrollWidth <= list.clientWidth, ticks: ticks.length, inside: ticks.every((t) => rect(t).left >= track.left - 4 && rect(t).right <= track.right + 4), title: cards[1].title };
+		})()`);
+		check(f.n === 40 && f.rows === Math.ceil(40 / f.cols) && f.whole && f.scrolls, `review at ${w}×${h}: 40 frames sit in ${f.rows} even rows of ${f.cols}, each with a one-line caption, and the list scrolls`);
+		check(f.ticks === 40 && f.inside && f.title === "f02 · 0:00.75 · scene change", `review at ${w}×${h}: the timeline has a tick for all ${f.ticks} frames, and a frame's tooltip gives its exact time (${f.title})`);
+		await shot(`review-40-frames-${w}x${h}.png`);
+	}
+
 	// 7. The capsule says in words when it fell back, and shows notices.
 	await viewport(760, 64);
 	const capsule = () => evaluate(`(() => {
