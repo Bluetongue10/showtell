@@ -115,7 +115,7 @@ fn text_in_showtells_own_window_makes_no_frames() {
         "own_windows": [{ "area": [1920 + 960, 64, 240, 592], "from_us": 5_300_000, "to_us": 44_900_000 }],
     }))
     .unwrap();
-    let tl = Timeline { spans: vec![(5_000_000, 45_000_000, 0)], video_short_ms: 0 };
+    let tl = Timeline { spans: vec![(5_000_000, 45_000_000, 0)], segments: vec![0], video_short_ms: 0 };
     let grid = Grid::for_screen(1280, 720);
     let scenes = |covers| -> Vec<u64> {
         let (frames, _) = pipeline::pick_frames(&video, grid, covers, Cadence::Balanced, &[], &[], 40_000);
@@ -146,7 +146,7 @@ fn screens_visited_between_two_drawings_are_pictured() {
         let drawing = (3_000..7_000).contains(&ms) || (15_000..20_000).contains(&ms);
         s.saw_own_windows(if drawing { &[[0, 0, 640, 360]] } else { &[] }, ms.saturating_sub(250) * 1000, ms * 1000);
     }
-    let tl = Timeline { spans: vec![(0, 25_000_000, 0)], video_short_ms: 0 };
+    let tl = Timeline { spans: vec![(0, 25_000_000, 0)], segments: vec![0], video_short_ms: 0 };
     let grid = Grid::for_screen(640, 360);
     let (frames, _) = pipeline::pick_frames(&video, grid, pipeline::own_window_covers(&s, &tl, grid), Cadence::Balanced, &[], &[], 25_000);
     let scenes: Vec<u64> = frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect();

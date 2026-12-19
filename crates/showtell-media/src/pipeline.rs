@@ -6,7 +6,7 @@ use crate::ffmpeg::{self, rms_db};
 use crate::session::{to_annotations, RecordingSession, Timeline};
 use crate::transcribe::{Engine, RawWord, ENGINE, MODEL_ID};
 use showtell_core::*;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -64,17 +64,23 @@ pub struct Failure {
 
 pub use showtell_core::library::library_dir;
 
+/// A segment that was stopped before its first picture came has no video, as when Resume is clicked
+/// twice, and the process can die that early too. Such a segment is left out, and what happened in it
+/// counts as in the pause around it.
 pub fn measure_timeline(s: &RecordingSession) -> Result<Timeline> {
-    let mut spans = vec![];
+    let (mut spans, mut segments) = (vec![], vec![]);
     let mut off = 0u64;
     let mut video_short_ms = 0;
-    for seg in &s.segments {
-        let video = ffmpeg::stream_span(&seg.files.video, "v:0").transpose();
-        // The process died right after a resume, before any of this segment was written.
-        if seg.stop_wall_us.is_none() && !spans.is_empty() && !matches!(video, Some(Ok(_))) {
-            break;
-        }
-        let (v0, v1) = video.with_context(|| format!("{} has no video frames", seg.files.video.display()))??;
+    for (i, seg) in s.segments.iter().enumerate() {
+        let (v0, v1) = match ffmpeg::stream_span(&seg.files.video, "v:0") {
+            Ok(Some(span)) => span,
+            Err(e) if e.is::<std::io::Error>() => return Err(e),
+            no_video => {
+                let why = no_video.err().and_then(|e| format!("{e:#}").lines().last().map(|l| format!(" ({l})"))).unwrap_or_default();
+                eprintln!("showtell: warning: {} has no video and is left out{why}", seg.files.video.display());
+                continue;
+            }
+        };
         let to_wall = |t: f64| (t * 1e6) as u64 + seg.files.pts_epoch_us;
         let (v0, v1) = (to_wall(v0), to_wall(v1));
         let stop = match seg.stop_wall_us {
@@ -91,9 +97,11 @@ pub fn measure_timeline(s: &RecordingSession) -> Result<Timeline> {
             video_short_ms += short;
         }
         spans.push((v0, stop, off));
+        segments.push(i);
         off += (stop - v0) / 1000;
     }
-    Ok(Timeline { spans, video_short_ms })
+    anyhow::ensure!(!spans.is_empty(), "Nothing was recorded. The recording was stopped before the first picture of the screen came.");
+    Ok(Timeline { spans, segments, video_short_ms })
 }
 
 /// Concatenate the segments, cutting the pauses, with every audio track
@@ -105,7 +113,8 @@ fn finalise_video(s: &RecordingSession, tl: &Timeline, out: &Path) -> Result<()>
     let mut args: Vec<String> = vec![];
     let mut graph = String::new();
     let mut concat_in = String::new();
-    for (i, (seg, &(v0, stop, _))) in s.segments.iter().zip(&tl.spans).enumerate() {
+    let segments = tl.segments.iter().map(|&i| &s.segments[i]);
+    for (i, (seg, &(v0, stop, _))) in segments.zip(&tl.spans).enumerate() {
         args.extend(["-i".into(), seg.files.video.to_string_lossy().into_owned()]);
         let d = (stop - v0) as f64 / 1e6;
         // Holding the last frame for the whole segment keeps the video as long
@@ -521,6 +530,10 @@ pub fn process(
     p.duration_ms = tl.duration_ms();
     let size = std::fs::metadata(dir.join("video.nosubs.mp4")).map(|m| m.len()).unwrap_or(0);
     p.steps[0].detail = format!("video.mp4 · {} MB", size / 1_000_000);
+    let left_out = s.segments.len() - tl.segments.len();
+    if left_out > 0 {
+        p.steps[0].detail += &format!(" · {left_out} part{} without video left out", if left_out == 1 { "" } else { "s" });
+    }
     if tl.video_short_ms > 0 {
         let short = format!("{:.1} s", tl.video_short_ms as f64 / 1000.0);
         eprintln!("showtell: warning: the video ended {short} before the recording stopped; its last frame is held for the rest");

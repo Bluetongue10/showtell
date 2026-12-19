@@ -105,6 +105,68 @@ fn a_segment_nobody_stopped_ends_where_its_files_do() {
     std::fs::remove_dir_all(&s.work_dir).unwrap();
 }
 
+/// Resume clicked twice: the second click pauses again before the first picture came.
+fn empty_segment(s: &RecordingSession, from_ms: u64) -> SegmentRecord {
+    let files = SegmentFiles::in_dir(&s.work_dir, s.segments.len() + 1, false);
+    std::fs::write(&files.video, b"\x1a\x45\xdf\xa3").unwrap();
+    SegmentRecord { files, spawn_wall_us: EPOCH_US + from_ms * 1000, stop_wall_us: Some(EPOCH_US + from_ms * 1000 + 100_000) }
+}
+
+#[test]
+fn segments_without_video_are_left_out_and_the_rest_keeps_its_times() {
+    let mut s = session("empty-between");
+    let empty = empty_segment(&s, 10_000);
+    s.segments.push(empty);
+    let mut again = s.segments[0].clone();
+    again.files.pts_epoch_us += 20_000_000;
+    again.stop_wall_us = again.stop_wall_us.map(|t| t + 20_000_000);
+    s.segments.push(again);
+    let empty = empty_segment(&s, 30_000);
+    s.segments.push(empty);
+    let mark = |id: &str, ms: u64| WallAnnotation::Mark { id: id.into(), wall_us: EPOCH_US + ms * 1000, at: None, label: None };
+    s.annotations = vec![mark("m1", 6_000), mark("m2", 10_050), mark("m3", 21_000), mark("m4", 30_050)];
+    s.annotations.push(WallAnnotation::Drawn {
+        id: "a1".into(),
+        ann: serde_json::json!({ "kind": "box", "color": "#FF514D", "bbox": [1, 2, 30, 40] }),
+        start_us: EPOCH_US + 10_020_000,
+        end_us: EPOCH_US + 10_060_000,
+        cleared_us: Some(EPOCH_US + 10_090_000),
+    });
+
+    let tl = showtell_media::pipeline::measure_timeline(&s).unwrap();
+    assert_eq!((tl.segments.as_slice(), tl.duration_ms()), (&[0, 2][..], 2 * STOP_MS));
+    let pauses: Vec<_> = tl.pauses().iter().map(|p| (p.t, p.duration_ms)).collect();
+    assert_eq!(pauses, [(STOP_MS, 12_000)], "the two pauses around the empty segment are one");
+    let anns = showtell_media::session::to_annotations(&s.annotations, &tl).unwrap();
+    assert_eq!(anns.iter().map(|a| a.t()).collect::<Vec<_>>(), [6_000, STOP_MS, 9_000, 2 * STOP_MS, STOP_MS]);
+
+    let no_model = || -> anyhow::Result<showtell_media::transcribe::Engine> { anyhow::bail!("no model in this test") };
+    let mut details = vec![];
+    let failed = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |p| details.push(p.steps[0].detail.clone())).expect_err("transcription has no model");
+    assert_eq!(failed.step, "Transcribe on-device", "{:#}", failed.error);
+    assert!(details.iter().any(|d| d.contains("2 parts without video left out")), "{details:?}");
+    let d = video_ms(&s.work_dir.join("2026-12-19_0000_short-video.showtell/video.nosubs.mp4"), 30);
+    assert!(d.abs_diff(2 * STOP_MS) < 150, "video lasts {d} ms");
+    std::fs::remove_dir_all(&s.work_dir).unwrap();
+}
+
+#[test]
+fn a_recording_of_empty_segments_only_says_so_and_leaves_no_folder() {
+    let mut s = session("all-empty");
+    s.segments.clear();
+    for from_ms in [0, 2_000] {
+        let empty = empty_segment(&s, from_ms);
+        s.segments.push(empty);
+    }
+    let no_model = || -> anyhow::Result<showtell_media::transcribe::Engine> { unreachable!() };
+    let failed = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |_| {}).expect_err("there is nothing to make");
+    let said = failed.error.to_string();
+    assert!(said.starts_with("Nothing was recorded."), "{said}");
+    let bundles = std::fs::read_dir(&s.work_dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "showtell")).count();
+    assert_eq!(bundles, 0);
+    std::fs::remove_dir_all(&s.work_dir).unwrap();
+}
+
 #[test]
 #[ignore = "needs the transcription model; run with cargo test -- --ignored"]
 fn a_video_that_ends_early_still_processes_into_a_full_bundle() {
