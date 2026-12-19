@@ -557,6 +557,24 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		const kept = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.settings.screenshot_cadence)`);
 		check(kept === want && c.value === `${want}s` && c.note === note && c.invalid === String(note.endsWith("est.") || note.startsWith("Type")), `cadence Custom: typing ${JSON.stringify(typed)} leaves ${kept} s saved and says "${c.note}"`);
 	}
+	for (const [typed, want] of [["0,5", "0.5"], ["1,5", "1.5"], ["0,25", "0.25"], [",5", "0.5"], ["0.5", "0.5"]]) {
+		await type(typed);
+		c = await cadence();
+		check(c.field === typed && (await savedCadences()).at(-1) === want && c.value === `${want}s` && c.invalid === "false", `cadence Custom: typing ${JSON.stringify(typed)} saves ${JSON.stringify((await savedCadences()).at(-1))} and the rail shows ${c.value}`);
+	}
+	for (const [typed, want] of [["1,2,3", "1.2"], ["1.5x", "1.5"], [" ", "1.5"]]) {
+		await type(typed);
+		c = await cadence();
+		check((await savedCadences()).at(-1) === want && c.note === `Type a number. Still ${want}s.` && c.invalid === "true", `cadence Custom: typing ${JSON.stringify(typed)} keeps the last number and says so (${(await savedCadences()).at(-1)}, "${c.note}")`);
+	}
+	const steps = [];
+	for (const [typed, ...keys] of [["0,25", "ArrowUp", "ArrowUp"], ["3.25", "ArrowDown"], ["0.3", "ArrowDown", "ArrowDown"], ["9.95", "ArrowUp", "ArrowUp"], ["60", "ArrowDown"], ["1.1", "ArrowUp"], ["x", "ArrowDown"]]) {
+		await type(typed);
+		for (const k of keys) { await press(k); c = await cadence(); steps.push(c.field === (await savedCadences()).at(-1) ? c.field : `${c.field}/${(await savedCadences()).at(-1)}`); }
+	}
+	const now = await evaluate(`(() => { const f = document.getElementById("cad-secs"); return [f.getAttribute("role"), f.ariaValueNow, f.ariaValueMin, f.ariaValueMax].join(); })()`);
+	check(steps.join() === "0.3,0.4,3.2,0.2,0.2,10,10,10,1.2,1.1" && now === "spinbutton,1.1,0.2,10", `cadence Custom: the arrow keys go to the next tenth inside the limits, and screen readers hear the value (${steps}; ${now})`);
+	await type("0.2");
 	await press("Escape");
 	const sent = await savedCadences();
 	const valid = (v) => typeof v === "string" && (["lite", "balanced", "heavy"].includes(v) || (/^\d+(\.\d+)?$/.test(v) && Number(v) >= 0.2 && Number(v) <= 10));

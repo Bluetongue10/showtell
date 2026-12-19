@@ -234,6 +234,7 @@ function syncSetup() {
 	customBtn.setAttribute("aria-pressed", String(custom));
 	customBtn.setAttribute("aria-expanded", String(open === "cadence"));
 	root.querySelector("#cad-pop").hidden = open !== "cadence";
+	root.querySelector("#cad-secs").setAttribute("aria-valuenow", customSecs);
 	setHTML(root.querySelector("#cad-about"), `<span class="probe">A ${esc(cadence.secs)}s probe. </span>${esc(cadence.about)}`);
 	setHTML(root.querySelector("#res-seg"), resolutions.map((r) =>
 		`<button data-setting="resolution" data-value="${r.id}" aria-pressed="${r.id === s.resolution}" title="${size(r.width, r.height)}">${RESOLUTION[r.id]}</button>`).join(""));
@@ -457,16 +458,31 @@ function noteCustom(why) {
 	note.textContent = why || `${CUSTOM_LIMITS.min} to ${CUSTOM_LIMITS.max}. Below ${CADENCE.balanced.secs}, up to 40 frames.`;
 }
 
+/** The seconds in the custom field, written with a decimal point or comma, or null when it is not a number. */
+function readCustom(field) {
+	const text = field.value.trim().replace(",", ".");
+	return text && Number.isFinite(Number(text)) ? Number(text) : null;
+}
+const clampCustom = (secs) => Math.min(CUSTOM_LIMITS.max, Math.max(CUSTOM_LIMITS.min, secs));
+
 /**
  * Saves the custom cadence as it is typed, so a recording started by shortcut uses what the rail shows.
  * The backend refuses a value outside the limits along with every other setting, so the nearest limit is saved instead.
  */
 function typeCustom(field) {
-	if (field.value === "") return noteCustom(`Type a number. Still ${customSecs}s.`);
-	const typed = Number(field.value);
-	const secs = Math.min(CUSTOM_LIMITS.max, Math.max(CUSTOM_LIMITS.min, Math.round(typed * 100) / 100));
+	const typed = readCustom(field);
+	if (typed === null) return noteCustom(`Type a number. Still ${customSecs}s.`);
+	const secs = clampCustom(Math.round(typed * 100) / 100);
 	saveCadence(String(secs));
 	noteCustom(typed < CUSTOM_LIMITS.min ? `${secs}s is the shortest.` : typed > CUSTOM_LIMITS.max ? `${secs}s is the longest.` : "");
+}
+
+/** The arrow keys go to the next tenth of a second up or down, as in a number field. */
+function stepCustom(field, key) {
+	const hundredths = Math.round((readCustom(field) ?? Number(customSecs)) * 100);
+	const tenths = key === "ArrowUp" ? Math.floor(hundredths / 10) + 1 : Math.ceil(hundredths / 10) - 1;
+	field.value = clampCustom(tenths / 10);
+	typeCustom(field);
 }
 
 const call = (cmd, args) => invoke(cmd, args).catch((err) => { toast({ text: `${cmd} failed`, detail: String(err), bad: true }); throw err; });
@@ -619,7 +635,8 @@ function renderSetup() {
 						<button id="cad-custom" data-act="custom-cadence" aria-haspopup="dialog" aria-controls="cad-pop" title="Set your own probe, ${CUSTOM_LIMITS.min} to ${CUSTOM_LIMITS.max} seconds.">Custom${icon("chevron")}</button>
 					</div>
 					<div class="card cad-pop" id="cad-pop" role="dialog" aria-label="Custom screenshot cadence" hidden>
-						<label>Probe every<input id="cad-secs" type="number" min="${CUSTOM_LIMITS.min}" max="${CUSTOM_LIMITS.max}" step="0.1" aria-describedby="cad-note">seconds</label>
+						<!-- Not type="number": WebKitGTK drops a decimal comma there, so "0,5" would read as 5. -->
+						<label>Probe every<input id="cad-secs" type="text" inputmode="decimal" role="spinbutton" aria-valuemin="${CUSTOM_LIMITS.min}" aria-valuemax="${CUSTOM_LIMITS.max}" autocomplete="off" spellcheck="false" aria-describedby="cad-note">seconds</label>
 						<p id="cad-note" role="status"></p>
 					</div>
 				</div>
@@ -737,9 +754,9 @@ document.addEventListener("keydown", (e) => {
 		e.preventDefault();
 		return closeOpen({ returnFocus: true });
 	}
-	if (open === "cadence" && e.key === "Enter" && e.target.id === "cad-secs") {
+	if (open === "cadence" && e.target.id === "cad-secs" && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) {
 		e.preventDefault();
-		return closeOpen({ returnFocus: true });
+		return e.key === "Enter" ? closeOpen({ returnFocus: true }) : stepCustom(e.target, e.key);
 	}
 	if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest?.("#win-card")) {
 		e.preventDefault();
