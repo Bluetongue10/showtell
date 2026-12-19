@@ -347,6 +347,106 @@ fn a_clean_frame_is_the_copy_without_drawings() {
 }
 
 #[test]
+fn files_of_a_recording_are_resources_but_video_and_audio_are_not() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    assert_eq!(c.request("server/discover", json!({}))["result"]["capabilities"]["resources"], json!({ "listChanged": true }));
+    let list = c.request("resources/list", json!({}))["result"].clone();
+    assert_eq!((&list["ttlMs"], &list["cacheScope"]), (&0.into(), &"private".into()));
+    let listed: Vec<&str> = list["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
+    assert_eq!(listed, [WALK, MEET].map(|id| format!("showtell://recordings/{id}/README.md")));
+    let templates = c.request("resources/templates/list", json!({}))["result"]["resourceTemplates"].clone();
+    assert_eq!(templates[0]["uriTemplate"], "showtell://recordings/{id}/{+file}");
+
+    let dir = lib.0.join("walkthrough.showtell");
+    for (file, mime) in [
+        ("README.md", "text/markdown"),
+        ("manifest.json", "application/json"),
+        ("transcript.json", "application/json"),
+        ("captions.vtt", "text/vtt"),
+        ("contact-sheet.png", "image/png"),
+        ("frames/f01.png", "image/png"),
+    ] {
+        let uri = format!("showtell://recordings/{WALK}/{file}");
+        let contents = c.request("resources/read", json!({ "uri": uri }))["result"]["contents"].clone();
+        assert_eq!((contents.as_array().unwrap().len(), &contents[0]["uri"], &contents[0]["mimeType"]), (1, &uri.into(), &mime.into()));
+        let got = match contents[0]["blob"].as_str() {
+            Some(blob) => STANDARD.decode(blob).unwrap(),
+            None => contents[0]["text"].as_str().unwrap().into(),
+        };
+        assert_eq!((got, contents[0]["blob"].is_string()), (std::fs::read(dir.join(file)).unwrap(), mime == "image/png"), "{file}");
+    }
+
+    std::fs::write(dir.join("notes.md"), "not in the manifest").unwrap();
+    std::fs::write(lib.0.join("secret.vtt"), "outside").unwrap();
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(dir.join("captions.vtt")).unwrap();
+        std::os::unix::fs::symlink(lib.0.join("secret.vtt"), dir.join("captions.vtt")).unwrap();
+    }
+    for file in ["video.mp4", "audio/mic.wav", "notes.md", "../secret.vtt", "captions.vtt", "frames/../manifest.json", ""] {
+        let uri = format!("showtell://recordings/{WALK}/{file}");
+        let error = c.request("resources/read", json!({ "uri": uri }))["error"].clone();
+        assert_eq!((&error["code"], &error["data"]["uri"]), (&(-32602).into(), &uri.into()), "{file}: {error}");
+    }
+    for uri in ["showtell://recordings/nothing/README.md", "showtell://recordings", "file:///etc/hostname"] {
+        assert_eq!(c.error_code("resources/read", json!({ "uri": uri })), -32602, "{uri}");
+    }
+    assert_eq!(c.error_code("resources/read", json!({})), -32602);
+
+    let mut old = Client::start(&lib);
+    old.request("initialize", json!({ "protocolVersion": "2025-11-25" }));
+    assert_eq!(old.error_code("resources/read", json!({ "uri": "showtell://recordings/nothing/README.md" })), -32002);
+}
+
+#[test]
+fn a_subscription_hears_of_a_new_recording_until_it_is_cancelled() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let params = |c: &Client, wanted: Value| json!({ "_meta": c.meta, "notifications": wanted });
+    let listen = |c: &mut Client, id: Value, wanted: Value| {
+        let params = params(c, wanted);
+        c.raw(json!({ "jsonrpc": "2.0", "id": id, "method": "subscriptions/listen", "params": params }).to_string())
+    };
+    let opened = |id: Value, carries: Value| {
+        json!({ "jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+            "params": { "_meta": { "io.modelcontextprotocol/subscriptionId": id }, "notifications": carries } })
+    };
+    let wanted = json!({ "resourcesListChanged": true, "toolsListChanged": true });
+    assert_eq!(listen(&mut c, "one".into(), wanted.clone()), opened("one".into(), json!({ "resourcesListChanged": true })));
+    assert_eq!(listen(&mut c, 2.into(), wanted), opened(2.into(), json!({ "resourcesListChanged": true })));
+    assert_eq!(listen(&mut c, 3.into(), json!({ "toolsListChanged": true })), opened(3.into(), json!({})));
+    assert_eq!(listen(&mut c, 4.into(), Value::Null)["error"]["code"], -32602);
+
+    // A folder without its manifest is still being written, and is not news.
+    std::fs::create_dir_all(lib.0.join("new.showtell")).unwrap();
+    assert!(c.lines.recv_timeout(Duration::from_millis(2500)).is_err());
+    lib.add("new.showtell", |m| m.id = "NEW".into());
+    let changed = |id: Value| json!({ "jsonrpc": "2.0", "method": "notifications/resources/list_changed", "params": { "_meta": { "io.modelcontextprotocol/subscriptionId": id } } });
+    assert_eq!([c.read(), c.read()], [changed("one".into()), changed(2.into())]);
+    assert_eq!(c.request("resources/list", json!({}))["result"]["resources"].as_array().unwrap().len(), 3);
+
+    c.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"one"}}"#);
+    c.request("tools/list", json!({}));
+    std::fs::remove_dir_all(lib.0.join("new.showtell")).unwrap();
+    assert_eq!(c.read(), changed(2.into()));
+    assert!(c.lines.recv_timeout(Duration::from_millis(1500)).is_err(), "the cancelled one is quiet");
+    assert_eq!(c.close(), Some(0));
+}
+
+#[test]
+fn an_older_client_hears_of_a_new_recording_after_the_handshake() {
+    let lib = Lib::new();
+    let mut c = Client::start(&lib);
+    c.request("initialize", json!({ "protocolVersion": "2025-06-18" }));
+    c.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    c.request("ping", json!({}));
+    lib.add("new.showtell", |m| m.id = "NEW".into());
+    assert_eq!(c.read(), json!({ "jsonrpc": "2.0", "method": "notifications/resources/list_changed" }));
+    assert_eq!(c.error_code("subscriptions/listen", json!({ "notifications": {} })), -32601, "a method of the next version");
+}
+
+#[test]
 fn what_a_model_gets_wrong_is_an_answer_it_can_read() {
     let lib = Lib::new();
     let mut c = Client::current(&lib);

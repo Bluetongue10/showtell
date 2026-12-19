@@ -70,6 +70,8 @@ This does two things, and running it again changes nothing:
 | `get_annotations` | Each drawing and mark, with its words and its frame |
 | `get_frame`, `get_frames_near` | The picture itself and its path. `crop` returns only what a drawing or mark points at, and `max_edge` (1920) scales a large picture down |
 
+The text files and pictures of a recording are also resources, such as `showtell://recordings/latest/README.md`, and the app is told when a new recording appears. Video and audio are never sent, only their paths.
+
 `id` takes everything the commands take, such as `latest` and `latest@a1`. If `SHOWTELL_LIBRARY` is set when you run `showtell integrate`, the entry carries it, because Codex starts servers without your shell's variables.
 
 ## Run on Linux X11

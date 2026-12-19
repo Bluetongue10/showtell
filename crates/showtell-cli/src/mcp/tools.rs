@@ -39,7 +39,7 @@ pub struct Tool {
     title: &'static str,
     description: &'static str,
     schema: Value,
-    run: Box<dyn Fn(&Library, Value) -> Result<Content>>,
+    run: Box<dyn Fn(&Library, Value) -> Result<Content> + Send>,
 }
 
 impl Tool {

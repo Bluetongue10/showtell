@@ -2,8 +2,10 @@
 //! a moment in it. The CLI and the MCP server both answer with these types. Nothing here writes to a
 //! bundle.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use time::format_description::well_known::Rfc3339;
@@ -75,6 +77,9 @@ pub struct Found {
     pub searched: usize,
     pub skipped: Vec<QueryError>,
 }
+
+/// Each finished recording's folder, and when its manifest was last written.
+pub type Finished = BTreeMap<PathBuf, Option<SystemTime>>;
 
 /// A finished recording: a folder with a `manifest.json`.
 #[derive(Debug, Clone)]
@@ -171,25 +176,34 @@ impl Library {
     /// not a recording, and is left out.
     pub fn recordings(&self) -> Listing {
         let mut out = Listing::default();
-        let entries = match std::fs::read_dir(&self.root) {
-            Ok(e) => e,
-            Err(e) if e.kind() == ErrorKind::NotFound => return out,
-            Err(e) => {
-                out.skipped.push(QueryError::Invalid(format!("reading {}: {e}", self.root.display())));
-                return out;
-            }
-        };
-        for dir in entries.flatten().map(|e| e.path()) {
-            if dir.extension().is_none_or(|x| x != BUNDLE_EXT) || !dir.join("manifest.json").is_file() {
-                continue;
-            }
-            match Recording::load(&dir) {
+        let finished = self.finished().unwrap_or_else(|e| {
+            out.skipped.push(QueryError::Invalid(format!("reading {}: {e}", self.root.display())));
+            Finished::new()
+        });
+        for dir in finished.keys() {
+            match Recording::load(dir) {
                 Ok(r) => out.recordings.push(r),
                 Err(e) => out.skipped.push(e),
             }
         }
         out.recordings.sort_by(|a, b| b.age_key().cmp(&a.age_key()));
         out
+    }
+
+    /// The folders of the finished recordings, without reading any. It differs from an earlier one
+    /// when a recording was added, changed or taken away since.
+    pub fn finished(&self) -> std::io::Result<Finished> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Finished::new()),
+            entries => entries?,
+        };
+        let dirs = entries.flatten().map(|e| e.path()).filter(|dir| dir.extension().is_some_and(|x| x == BUNDLE_EXT));
+        Ok(dirs
+            .filter_map(|dir| {
+                let manifest = std::fs::metadata(dir.join("manifest.json")).ok().filter(|m| m.is_file())?;
+                Some((dir, manifest.modified().ok()))
+            })
+            .collect())
     }
 
     pub fn matching(&self, filter: &Filter) -> Listing {

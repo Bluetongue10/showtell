@@ -301,7 +301,9 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 
 A `t_ms` that falls between key frames returns the nearest key frame. When no key frame is within 2 s, the tool extracts the exact frame from `video.mp4` into the bundle's `.cache/`. Search scans the transcripts in order. If a library grows big enough for a scan to take over a second, the next step is an index in `~/.cache/showtell/`.
 
-Resources expose bundle files as `showtell://recordings/{id}/{file}`, for `manifest.json`, `README.md`, `transcript.json`, `captions.vtt`, `contact-sheet.png` and `frames/{frame}.png`. `resources/list` returns the newest 50 recordings, and a resource template covers the rest. When a new bundle appears, the server sends `notifications/resources/list_changed`. Video and audio never go over MCP. Tools return their paths.
+Resources expose bundle files as `showtell://recordings/{id}/{file}`, for `manifest.json`, `README.md`, `transcript.json`, `captions.vtt`, `contact-sheet.png` and `frames/{frame}.png`. `resources/list` returns the `README.md` of the newest 50 recordings, and the template `showtell://recordings/{id}/{+file}` covers every other file and recording. Only files the manifest names can be read, and a link that leads out of the bundle is refused. Video and audio never go over MCP. Tools return their paths.
+
+When a bundle is added, changed or deleted, the server sends `notifications/resources/list_changed`. A 2026-07-28 client asks for it with `subscriptions/listen`, as Claude Code does, and an older one gets it after its handshake. The server looks at the library folder once a second, and only while a client is listening.
 
 ### CLI
 
