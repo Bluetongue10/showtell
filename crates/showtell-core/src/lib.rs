@@ -5,6 +5,7 @@ pub mod captions;
 pub mod import;
 pub mod ink;
 pub mod keyframes;
+pub mod library;
 pub mod model;
 pub mod readme;
 pub mod schema;

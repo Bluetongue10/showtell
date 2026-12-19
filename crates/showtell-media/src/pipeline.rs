@@ -61,11 +61,7 @@ pub struct Failure {
     pub error: anyhow::Error,
 }
 
-pub fn library_dir() -> PathBuf {
-    std::env::var_os("SHOWTELL_LIBRARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Recordings/showtell"))
-}
+pub use showtell_core::library::library_dir;
 
 pub fn measure_timeline(s: &RecordingSession) -> Result<Timeline> {
     let mut spans = vec![];

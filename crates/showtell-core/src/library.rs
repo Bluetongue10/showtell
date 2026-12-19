@@ -1,0 +1,590 @@
+//! Questions agents ask of the recordings on disk: which one, and the frame, words or drawings at
+//! a moment in it. The CLI answers with these types, and the MCP server is meant to use the same
+//! ones. Nothing here writes to a bundle.
+
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::keyframes::WORDS_AROUND_MS;
+use crate::model::{Annotation, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
+use crate::slice::Line;
+use crate::timecode::{format_time, parse_time};
+use crate::validate::{safe_rel, TIME_SLACK_MS};
+
+/// A key frame this close to the asked time stands in for the exact frame.
+pub const NEAR_MS: Ms = 2000;
+
+const BUNDLE_EXT: &str = "showtell";
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum QueryError {
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Usage(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+type Result<T> = std::result::Result<T, QueryError>;
+
+/// Where recordings are kept: `SHOWTELL_LIBRARY`, or `~/Recordings/showtell`.
+pub fn library_dir() -> PathBuf {
+    std::env::var_os("SHOWTELL_LIBRARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Recordings/showtell"))
+}
+
+pub struct Library {
+    root: PathBuf,
+}
+
+#[derive(Default)]
+pub struct Listing {
+    /// Newest first.
+    pub recordings: Vec<Recording>,
+    /// Folders that hold a manifest that could not be used, and why.
+    pub skipped: Vec<QueryError>,
+}
+
+/// A finished recording: a folder with a `manifest.json`.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    /// Absolute.
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+}
+
+/// A time in a recording, and the annotation or key frame that named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moment {
+    pub t_ms: Ms,
+    pub annotation: Option<String>,
+    frame: Option<usize>,
+}
+
+/// The picture for a moment: a key frame on disk, or a time to extract from the video.
+#[derive(Debug)]
+pub enum FramePick<'a> {
+    Key(&'a Frame),
+    Exact(Ms),
+}
+
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    pub id: String,
+    pub title: String,
+    pub mode: Mode,
+    pub created_at: String,
+    pub duration_ms: Ms,
+    pub speakers: Vec<Speaker>,
+    /// Drawings and marks together.
+    pub marks: usize,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MarkRow {
+    #[serde(flatten)]
+    pub annotation: Annotation,
+    /// The moment to look at: when a drawing was finished, or the mark was set.
+    pub t_ms: Ms,
+    pub said: Vec<Line>,
+    /// The key frame that shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PathBuf>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FrameRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub t_ms: Ms,
+    pub path: PathBuf,
+    /// The same frame without drawings, when the bundle has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clean_path: Option<PathBuf>,
+    /// Absent for a frame extracted on request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<FrameReason>,
+    pub annotations: Vec<String>,
+    pub said: Vec<Line>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub t_ms: Ms,
+    pub speaker: String,
+    pub text: String,
+    pub path: PathBuf,
+}
+
+impl Library {
+    pub fn open(root: &Path) -> Library {
+        Library { root: absolute(root) }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Every finished recording. A folder without a `manifest.json` is still being written, or is
+    /// not a recording, and is left out.
+    pub fn recordings(&self) -> Listing {
+        let mut out = Listing::default();
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(e) => e,
+            Err(e) if e.kind() == ErrorKind::NotFound => return out,
+            Err(e) => {
+                out.skipped.push(QueryError::Invalid(format!("reading {}: {e}", self.root.display())));
+                return out;
+            }
+        };
+        for dir in entries.flatten().map(|e| e.path()) {
+            if dir.extension().is_none_or(|x| x != BUNDLE_EXT) || !dir.join("manifest.json").is_file() {
+                continue;
+            }
+            match Recording::load(&dir) {
+                Ok(r) => out.recordings.push(r),
+                Err(e) => out.skipped.push(e),
+            }
+        }
+        out.recordings.sort_by(|a, b| b.age_key().cmp(&a.age_key()));
+        out
+    }
+
+    /// The newest recording, of one mode if given, and made after `after` if given.
+    pub fn latest(&self, mode: Option<Mode>, after: Option<&Recording>) -> Result<Recording> {
+        self.recordings()
+            .recordings
+            .into_iter()
+            .filter(|r| mode.is_none_or(|m| r.manifest.mode == m))
+            .find(|r| after.is_none_or(|a| r.age_key() > a.age_key()))
+            .ok_or_else(|| {
+                let kind = if mode.is_some() { " of that mode" } else { "" };
+                let newer = after.map(|a| format!(" newer than {}", a.manifest.id)).unwrap_or_default();
+                QueryError::NotFound(format!("no recording{kind}{newer} in {}", self.root.display()))
+            })
+    }
+
+    /// Finds a recording by `latest`, manifest id, folder name, path, or a unique start of its id.
+    pub fn find(&self, reference: &str) -> Result<Recording> {
+        match reference {
+            "" => return Err(QueryError::Usage("the recording is empty; give `latest`, an id, a folder name or a path".into())),
+            "latest" => return self.latest(None, None),
+            _ => {}
+        }
+        let all = self.recordings().recordings;
+        let mut found: Vec<&Recording> = all.iter().filter(|r| r.manifest.id == reference).collect();
+        if found.is_empty() {
+            let is_name = matches!(Path::new(reference).components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
+            let in_library = [self.root.join(reference), self.root.join(format!("{reference}.{BUNDLE_EXT}"))];
+            let by_name = in_library.iter().find(|d| is_name && d.is_dir());
+            let path = Path::new(reference);
+            if let Some(dir) = by_name.map(PathBuf::as_path).or_else(|| path.is_dir().then_some(path)) {
+                return Recording::load(dir);
+            }
+            let start = reference.to_lowercase();
+            found = all.iter().filter(|r| r.manifest.id.to_lowercase().starts_with(&start)).collect();
+        }
+        match found[..] {
+            [one] => Ok(one.clone()),
+            [] => Err(QueryError::NotFound(format!("no recording matches {reference:?} in {}", self.root.display()))),
+            _ => {
+                let names: Vec<String> = found.iter().take(5).map(|r| format!("\n  {} {}", r.manifest.id, r.dir.display())).collect();
+                let more = if found.len() > names.len() { "\n  …" } else { "" };
+                Err(QueryError::Usage(format!("{reference:?} matches {} recordings; use more of the id, or a path:{}{more}", found.len(), names.concat())))
+            }
+        }
+    }
+
+    /// Like `find`, and also takes `<recording>@<moment>`, where the moment is a time, an
+    /// annotation id or a key frame id.
+    pub fn resolve(&self, reference: &str) -> Result<(Recording, Option<Moment>)> {
+        match (self.find(reference), reference.rsplit_once('@')) {
+            (Err(QueryError::NotFound(_)), Some((rec, at))) => {
+                let rec = self.find(rec)?;
+                let moment = rec.moment(at)?;
+                Ok((rec, Some(moment)))
+            }
+            (found, _) => Ok((found?, None)),
+        }
+    }
+}
+
+impl Recording {
+    pub fn load(dir: &Path) -> Result<Recording> {
+        let dir = absolute(dir);
+        let path = dir.join("manifest.json");
+        let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => QueryError::NotFound(format!("{} has no manifest.json, so it is not a finished recording", dir.display())),
+            _ => QueryError::Invalid(format!("{}: {e}", path.display())),
+        })?;
+        let mut manifest: Manifest = serde_json::from_slice(&bytes).map_err(|e| QueryError::Invalid(format!("{}: {e}", path.display())))?;
+        if let Some(file) = files(&mut manifest).into_iter().find(|f| !safe_rel(f)) {
+            return Err(QueryError::Invalid(format!("{}: {file:?} points outside the bundle", path.display())));
+        }
+        Ok(Recording { dir, manifest })
+    }
+
+    pub fn transcript(&self) -> Result<Transcript> {
+        let path = self.dir.join(&self.manifest.transcript.file);
+        let invalid = |e: String| QueryError::Invalid(format!("{}: {e}", path.display()));
+        let bytes = std::fs::read(&path).map_err(|e| invalid(e.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// Orders recordings by when they were made. Ids of real recordings are clock readings, which
+    /// settles two made in the same second.
+    fn age_key(&self) -> (&str, &str) {
+        (&self.manifest.created_at, &self.manifest.id)
+    }
+
+    /// Whether the recording was made at or after a Unix time in ms.
+    pub fn made_since(&self, unix_ms: i128) -> bool {
+        use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+        OffsetDateTime::parse(&self.manifest.created_at, &Rfc3339).is_ok_and(|t| t.unix_timestamp_nanos() / 1_000_000 >= unix_ms)
+    }
+
+    pub fn summary(&self, t: &Transcript) -> Summary {
+        let m = &self.manifest;
+        Summary {
+            id: m.id.clone(),
+            title: m.title.clone(),
+            mode: m.mode,
+            created_at: m.created_at.clone(),
+            duration_ms: m.duration_ms,
+            speakers: t.speakers.clone(),
+            marks: m.annotations.len(),
+            path: self.dir.clone(),
+        }
+    }
+
+    /// `manifest.json` with every file as an absolute path, plus `path`, the bundle folder.
+    pub fn absolute_manifest(&self) -> Manifest {
+        let mut m = self.manifest.clone();
+        for f in files(&mut m) {
+            *f = self.dir.join(&*f).to_string_lossy().into_owned();
+        }
+        m.extra.insert("path".into(), self.dir.to_string_lossy().into());
+        m
+    }
+
+    /// Reads a time, an annotation id such as `a1` or a key frame id such as `f03`.
+    pub fn moment(&self, at: &str) -> Result<Moment> {
+        let m = &self.manifest;
+        if let Some(a) = m.annotations.iter().find(|a| a.id() == at) {
+            let frame = m.frames.iter().position(|f| f.annotations.iter().any(|id| id == at));
+            return Ok(Moment { t_ms: a.t(), annotation: Some(at.to_owned()), frame });
+        }
+        if let Some(i) = m.frames.iter().position(|f| f.id == at) {
+            return Ok(Moment { t_ms: m.frames[i].t, annotation: None, frame: Some(i) });
+        }
+        match parse_time(at) {
+            Ok(t) => self.time(t),
+            Err(_) => Err(QueryError::NotFound(format!("{at:?} is not a time, or the id of a drawing, mark or frame in {}", m.id))),
+        }
+    }
+
+    pub fn time(&self, t_ms: Ms) -> Result<Moment> {
+        let end = self.manifest.duration_ms;
+        if t_ms > end + TIME_SLACK_MS {
+            return Err(QueryError::Usage(format!("{} is past the end of the recording, which is {} long", format_time(t_ms), format_time(end))));
+        }
+        Ok(Moment { t_ms, annotation: None, frame: None })
+    }
+
+    /// The key frame that shows the moment's annotation, else the nearest one within `NEAR_MS`,
+    /// else the exact frame.
+    pub fn frame_at(&self, at: &Moment) -> FramePick<'_> {
+        let frames = &self.manifest.frames;
+        let near = || frames.iter().min_by_key(|f| f.t.abs_diff(at.t_ms)).filter(|f| f.t.abs_diff(at.t_ms) <= NEAR_MS);
+        match at.frame.map(|i| &frames[i]).or_else(near) {
+            Some(f) => FramePick::Key(f),
+            None => FramePick::Exact(at.t_ms),
+        }
+    }
+
+    /// Where the exact frame at a time is kept once extracted.
+    pub fn exact_frame_path(&self, t_ms: Ms) -> PathBuf {
+        self.dir.join(".cache").join(format!("t{t_ms:07}.png"))
+    }
+
+    pub fn key_frame_row(&self, f: &Frame, t: &Transcript) -> FrameRow {
+        FrameRow {
+            id: Some(f.id.clone()),
+            t_ms: f.t,
+            path: self.dir.join(&f.file),
+            clean_path: f.clean_file.as_ref().map(|c| self.dir.join(c)),
+            reason: Some(f.reason),
+            annotations: f.annotations.clone(),
+            said: said_around(t, f.t),
+        }
+    }
+
+    pub fn exact_frame_row(&self, t_ms: Ms, t: &Transcript) -> FrameRow {
+        FrameRow {
+            id: None,
+            t_ms,
+            path: self.exact_frame_path(t_ms),
+            clean_path: None,
+            reason: None,
+            annotations: vec![],
+            said: said_around(t, t_ms),
+        }
+    }
+
+    /// Drawings and marks in time order. A moment keeps the annotation it names, or those within
+    /// `WORDS_AROUND_MS` of its time. An empty `kinds` keeps every kind.
+    pub fn marks(&self, t: &Transcript, kinds: &[String], at: Option<&Moment>) -> Vec<MarkRow> {
+        let wanted = |a: &&Annotation| {
+            let here = at.is_none_or(|at| match &at.annotation {
+                Some(id) => a.id() == id,
+                None => a.t().abs_diff(at.t_ms) <= WORDS_AROUND_MS,
+            });
+            here && (kinds.is_empty() || kinds.iter().any(|k| k == a.kind()))
+        };
+        let mut rows: Vec<MarkRow> = self
+            .manifest
+            .annotations
+            .iter()
+            .filter(wanted)
+            .map(|a| MarkRow {
+                annotation: a.clone(),
+                t_ms: a.t(),
+                said: said_around(t, a.t()),
+                frame: self.manifest.frames.iter().find(|f| f.annotations.iter().any(|id| id == a.id())).map(|f| self.dir.join(&f.file)),
+            })
+            .collect();
+        rows.sort_by_key(|r| r.t_ms);
+        rows
+    }
+
+    pub fn search(&self, t: &Transcript, query: &str, speakers: &[String]) -> Vec<Hit> {
+        t.find(query, speakers)
+            .into_iter()
+            .map(|h| Hit {
+                id: self.manifest.id.clone(),
+                title: self.manifest.title.clone(),
+                t_ms: h.t_ms,
+                speaker: h.speaker,
+                text: h.text,
+                path: self.dir.clone(),
+            })
+            .collect()
+    }
+}
+
+/// What was said within `WORDS_AROUND_MS` of a time, the window `frames[].words` also uses.
+pub fn said_around(t: &Transcript, at: Ms) -> Vec<Line> {
+    t.slice(at.saturating_sub(WORDS_AROUND_MS), at + WORDS_AROUND_MS, &[]).lines()
+}
+
+fn absolute(p: &Path) -> PathBuf {
+    p.canonicalize().or_else(|_| std::path::absolute(p)).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Every bundle file the manifest names.
+fn files(m: &mut Manifest) -> Vec<&mut String> {
+    let mut out = vec![&mut m.video.file, &mut m.transcript.file, &mut m.readme];
+    out.extend(m.captions.as_mut());
+    out.extend(m.contact_sheet.as_mut());
+    out.extend(m.audio.tracks.iter_mut().map(|t| &mut t.file));
+    out.extend(m.imports.iter_mut().map(|i| &mut i.file));
+    for f in &mut m.frames {
+        out.push(&mut f.file);
+        out.extend(f.clean_file.as_mut());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    const WALK: &str = "01JFBFIXTUREWALKTHROUGH000";
+    const MEET: &str = "01JFBFIXTUREMEETING0000000";
+
+    fn fixtures() -> Library {
+        Library::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles"))
+    }
+
+    fn walk() -> Recording {
+        fixtures().find(WALK).unwrap()
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Scratch {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!("showtell-library-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir.canonicalize().unwrap())
+        }
+
+        fn add(&self, folder: &str, edit: impl FnOnce(&mut Manifest)) -> PathBuf {
+            let mut r = walk();
+            let t = r.transcript().unwrap();
+            edit(&mut r.manifest);
+            let dir = self.0.join(folder);
+            crate::bundle::write_bundle_files(&dir, &r.manifest, &t).unwrap();
+            dir
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_recording_is_found_by_id_prefix_folder_path_or_latest() {
+        let lib = fixtures();
+        let dir = lib.root().join("walkthrough.showtell");
+        for reference in [WALK, "01JFBFIXTUREW", "01jfbfixturew", "walkthrough.showtell", "walkthrough", dir.to_str().unwrap()] {
+            let r = lib.find(reference).unwrap_or_else(|e| panic!("{reference}: {e}"));
+            assert_eq!((r.manifest.id.as_str(), r.dir.as_path()), (WALK, dir.as_path()), "{reference}");
+        }
+        assert!(dir.is_absolute());
+        assert!(matches!(lib.find("01JFBFIXTURE"), Err(QueryError::Usage(m)) if m.contains(WALK) && m.contains(MEET)));
+        assert!(matches!(lib.find("nothing"), Err(QueryError::NotFound(_))));
+        assert!(matches!(lib.find(""), Err(QueryError::Usage(_))));
+        assert!(matches!(lib.find("/"), Err(QueryError::NotFound(m)) if m.contains("no manifest.json")));
+    }
+
+    #[test]
+    fn only_finished_bundles_are_listed_newest_first() {
+        let s = Scratch::new();
+        s.add("a.showtell", |m| (m.id, m.created_at) = ("OLD".into(), "2026-12-01T00:00:00Z".into()));
+        s.add("b.showtell", |m| (m.id, m.created_at, m.mode) = ("NEW2".into(), "2026-12-02T00:00:00Z".into(), Mode::Meeting));
+        s.add("c.showtell", |m| (m.id, m.created_at) = ("NEW1".into(), "2026-12-02T00:00:00Z".into()));
+        s.add("not-a-bundle", |_| {});
+        std::fs::create_dir_all(s.0.join("unfinished.showtell")).unwrap();
+        std::fs::create_dir_all(s.0.join("broken.showtell")).unwrap();
+        std::fs::write(s.0.join("broken.showtell/manifest.json"), "{").unwrap();
+
+        let lib = Library::open(&s.0);
+        let found = lib.recordings();
+        let ids: Vec<&str> = found.recordings.iter().map(|r| r.manifest.id.as_str()).collect();
+        assert_eq!(ids, ["NEW2", "NEW1", "OLD"]);
+        assert!(matches!(&found.skipped[..], [QueryError::Invalid(m)] if m.contains("broken.showtell")));
+
+        assert_eq!(lib.find("latest").unwrap().manifest.id, "NEW2");
+        assert_eq!(lib.latest(Some(Mode::Walkthrough), None).unwrap().manifest.id, "NEW1");
+        let newest = lib.find("NEW2").unwrap();
+        assert!(lib.latest(None, Some(&newest)).is_err());
+        assert_eq!(lib.latest(None, Some(&lib.find("NEW1").unwrap())).unwrap().manifest.id, "NEW2");
+        assert!(matches!(lib.find("unfinished"), Err(QueryError::NotFound(_))));
+        assert!(matches!(lib.find("broken"), Err(QueryError::Invalid(_))));
+        // 2026-12-01T00:00:00Z
+        assert!(lib.find("OLD").unwrap().made_since(1_796_083_200_000));
+        assert!(!lib.find("OLD").unwrap().made_since(1_796_083_200_001));
+    }
+
+    #[test]
+    fn a_copied_bundle_makes_its_id_ambiguous_but_not_its_folder() {
+        let s = Scratch::new();
+        s.add("one.showtell", |_| {});
+        let two = s.add("two.showtell", |_| {});
+        let lib = Library::open(&s.0);
+        assert!(matches!(lib.find(WALK), Err(QueryError::Usage(m)) if m.contains("one.showtell") && m.contains("two.showtell")));
+        assert_eq!(lib.find("two").unwrap().dir, two);
+    }
+
+    #[test]
+    fn a_manifest_that_names_a_file_outside_its_folder_is_refused() {
+        let s = Scratch::new();
+        let dir = s.add("a.showtell", |m| m.frames[0].file = "../../secret.png".into());
+        assert!(matches!(Recording::load(&dir), Err(QueryError::Invalid(m)) if m.contains("secret.png")));
+    }
+
+    #[test]
+    fn a_moment_is_a_time_a_drawing_or_a_frame() {
+        let lib = fixtures();
+        let at = |r: &str| lib.resolve(r).map(|(_, m)| m.map(|m| (m.t_ms, m.annotation)));
+        assert_eq!(at(WALK), Ok(None));
+        assert_eq!(at("walkthrough@0:05.9"), Ok(Some((5900, None))));
+        assert_eq!(at("walkthrough@5900"), Ok(Some((5900, None))));
+        assert_eq!(at("walkthrough@a1"), Ok(Some((5900, Some("a1".into())))));
+        assert_eq!(at("walkthrough@f04"), Ok(Some((14700, None))));
+        assert!(matches!(at("walkthrough@a9"), Err(QueryError::NotFound(_))));
+        assert!(matches!(at("walkthrough@1:00"), Err(QueryError::Usage(m)) if m.contains("0:21")));
+        assert!(matches!(at("nothing@a1"), Err(QueryError::NotFound(m)) if m.contains("\"nothing\"")));
+    }
+
+    #[test]
+    fn a_folder_name_may_hold_an_at_sign() {
+        let s = Scratch::new();
+        s.add("me@work.showtell", |_| {});
+        let lib = Library::open(&s.0);
+        assert!(lib.resolve("me@work").unwrap().1.is_none());
+        assert_eq!(lib.resolve("me@work@a1").unwrap().1.unwrap().t_ms, 5900);
+    }
+
+    #[test]
+    fn the_nearest_key_frame_serves_within_two_seconds_and_the_video_after_that() {
+        // Key frames are at 500, 5900, 9600, 14700, 19700 and 20500 ms.
+        let r = walk();
+        let pick = |at: &str| match r.frame_at(&r.moment(at).unwrap()) {
+            FramePick::Key(f) => f.id.clone(),
+            FramePick::Exact(t) => t.to_string(),
+        };
+        assert_eq!(pick("5900"), "f02");
+        assert_eq!(pick("7700"), "f02", "1800 ms after f02, 1900 ms before f03");
+        assert_eq!(pick("2500"), "f01", "exactly 2 s is near");
+        assert_eq!(pick("2501"), "2501");
+        assert_eq!(pick("11601"), "11601");
+        assert_eq!(pick("a3"), "f05", "1.4 s later, and the frame that lists a3");
+    }
+
+    #[test]
+    fn a_drawing_gets_the_frame_that_shows_it_however_far_away() {
+        let mut r = walk();
+        r.manifest.frames.retain(|f| f.id != "f05");
+        r.manifest.frames[0].annotations = vec!["a3".into()];
+        assert!(matches!(r.frame_at(&r.moment("a3").unwrap()), FramePick::Key(f) if f.id == "f01"));
+    }
+
+    #[test]
+    fn marks_come_with_the_words_and_the_frame() {
+        let r = walk();
+        let t = r.transcript().unwrap();
+        let ids = |rows: &[MarkRow]| rows.iter().map(|m| m.annotation.id().to_owned()).collect::<Vec<_>>();
+        let all = r.marks(&t, &[], None);
+        assert_eq!(ids(&all), ["a1", "m1", "a2", "a3", "a4"], "in time order");
+        assert_eq!(all[0].frame.as_deref(), Some(r.dir.join("frames/f02.png").as_path()));
+        assert!(all[0].said[0].text.contains("top right corner"), "{:?}", all[0].said);
+        assert_eq!(ids(&r.marks(&t, &["box".into(), "mark".into()], None)), ["a1", "m1"]);
+        assert_eq!(ids(&r.marks(&t, &[], Some(&r.moment("a2").unwrap()))), ["a2"]);
+        assert_eq!(ids(&r.marks(&t, &[], Some(&r.moment("0:08").unwrap()))), ["a1", "m1"]);
+    }
+
+    #[test]
+    fn a_search_hit_names_a_moment_that_reads_back() {
+        let lib = fixtures();
+        let r = walk();
+        let hits = r.search(&r.transcript().unwrap(), "login button", &[]);
+        let [hit] = &hits[..] else { panic!("{hits:?}") };
+        assert_eq!((hit.id.as_str(), hit.speaker.as_str()), (WALK, "you"));
+        assert!(hit.text.contains("login button slides"), "{}", hit.text);
+        let (found, at) = lib.resolve(&format!("{}@{}", hit.id, format_time(hit.t_ms))).unwrap();
+        assert_eq!((found.dir, at.unwrap().t_ms), (r.dir, hit.t_ms));
+    }
+
+    #[test]
+    fn every_path_is_absolute() {
+        let r = walk();
+        let mut m = r.absolute_manifest();
+        assert_eq!(m.extra["path"], r.dir.to_str().unwrap());
+        for f in files(&mut m) {
+            assert!(Path::new(f).is_absolute() && Path::new(f).is_file(), "{f}");
+        }
+    }
+}

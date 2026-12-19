@@ -15,7 +15,7 @@ impl Report {
     }
 }
 
-const TIME_SLACK_MS: u64 = 1000;
+pub(crate) const TIME_SLACK_MS: u64 = 1000;
 const MAX_FRAMES: usize = 20;
 
 pub fn validate_bundle(dir: &Path) -> Report {
@@ -174,7 +174,7 @@ fn check_file(dir: &Path, field: &str, rel: &str, r: &mut Report) {
     }
 }
 
-fn safe_rel(rel: &str) -> bool {
+pub(crate) fn safe_rel(rel: &str) -> bool {
     let p = Path::new(rel);
     !rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
