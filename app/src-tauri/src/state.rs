@@ -99,7 +99,8 @@ pub struct Recording {
     pub live: Option<LiveHandle>,
     pub live_src: Arc<Mutex<LiveSource>>,
     pub last_call_sound_us: u64,
-    pub freeze_count: u32,
+    /// How many drawings are done.
+    pub drawings: u32,
     /// Logical `[x, y, width, height]` of the monitor holding the recorded source,
     /// where the capsule and transcript go.
     pub monitor: [i32; 4],

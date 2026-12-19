@@ -2885,6 +2885,8 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "gdk-pixbuf",
+ "gdkx11",
+ "gtk",
  "objc2",
  "serde",
  "serde_json",

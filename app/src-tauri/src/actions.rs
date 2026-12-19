@@ -142,6 +142,16 @@ fn close(app: &AppHandle, label: &str) {
     }
 }
 
+fn draw_windows(app: &AppHandle) -> impl Iterator<Item = tauri::WebviewWindow> {
+    app.webview_windows().into_iter().filter(|(label, _)| label.starts_with("draw-")).map(|(_, w)| w)
+}
+
+fn close_draw_windows(app: &AppHandle) {
+    for w in draw_windows(app) {
+        let _ = w.close();
+    }
+}
+
 /// Apply one state-machine input. Returns false when the current phase ignores it.
 pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let shared = core(app);
@@ -192,6 +202,9 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
         Ok(()) => {
             c.phase = to;
             c.notice = None;
+            if let Some(rec) = c.rec.as_ref().filter(|_| to == Phase::Recording) {
+                prepare_draw(app, rec);
+            }
         }
         Err(e) if keeps_recording => {
             eprintln!("showtell: {from:?} to {to:?} failed: {e:#}");
@@ -201,7 +214,7 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
                 "The recording could not resume and is still paused. Try again, or stop to keep what you have."
             };
             c.notice = Some(notice.into());
-            close(app, "draw");
+            close_draw_windows(app);
             toast(app, notice, &format!("{e:#}"));
         }
         Err(e) => {
@@ -214,7 +227,7 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
             }
             close(app, "capsule");
             close(app, "overlay");
-            close(app, "draw");
+            close_draw_windows(app);
             show_panel(app);
         }
     }
@@ -314,7 +327,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         live: None,
         live_src: Arc::new(Mutex::new(LiveSource::default())),
         last_call_sound_us: wall_us(),
-        freeze_count: 0,
+        drawings: 0,
         monitor: mon,
     };
     start_segment(&mut rec)?;
@@ -401,14 +414,38 @@ fn resume(c: &mut Core) -> Result<()> {
     start_segment(rec)
 }
 
+/// Every drawing gets a window of its own.
+fn draw_label(rec: &Recording) -> String {
+    format!("draw-{}", rec.drawings)
+}
+
+/// The still of the screen that an X11 drawing is made on.
+fn freeze_path(rec: &Recording) -> PathBuf {
+    rec.session.work_dir.join(format!("freeze-{:02}.png", rec.drawings + 1))
+}
+
+/// A new window takes about a second to react to the pointer, and strokes made
+/// before that are lost. So on X11 the surface for the next drawing is made
+/// ahead of time and stays hidden until it is needed.
+fn prepare_draw(app: &AppHandle, rec: &Recording) {
+    if rec.session.cfg.backend == Backend::X11 {
+        if let Err(e) = ensure_draw(app, rec) {
+            eprintln!("showtell: the next draw surface could not be made ahead of time: {e:#}");
+        }
+    }
+}
+
 /// X11 freezes the screen and draws on a still grabbed from the recorded source,
 /// which is burned into the video. ScreenCaptureKit leaves showtell out of the
 /// video, so the draw surface is a transparent window aligned to the recorded
 /// display or window. Both canvases are sized in video pixels, so annotations
 /// land in video pixels at every resolution and on Retina.
-fn open_draw(app: &AppHandle, c: &mut Core) -> Result<()> {
-    let rec = c.rec.as_mut().context("no recording")?;
-    let d = rec.session.cfg.clone();
+fn ensure_draw(app: &AppHandle, rec: &Recording) -> Result<tauri::WebviewWindow> {
+    let label = draw_label(rec);
+    if let Some(w) = win(app, &label) {
+        return Ok(w);
+    }
+    let d = &rec.session.cfg;
     // ScreenCaptureKit follows a moved window. X11 records the area the window
     // had when recording started, so the surface goes there.
     let [bx, by, bw, bh] = if d.backend == Backend::ScreenCaptureKit && d.source_kind == SourceKind::Window {
@@ -421,21 +458,12 @@ fn open_draw(app: &AppHandle, c: &mut Core) -> Result<()> {
     let url = format!("draw.html?w={}&h={}", d.width, d.height);
     let builder = match d.backend {
         Backend::X11 => {
-            let (sw, sh) = d.source_size();
-            rec.freeze_count += 1;
-            let shot = rec.session.work_dir.join(format!("freeze-{:02}.png", rec.freeze_count));
-            let shot_str = shot.to_string_lossy().into_owned();
-            let inp = format!("{}+{},{}", d.display, bx.max(0), by.max(0));
-            showtell_media::ffmpeg::run(&[
-                "-f", "x11grab", "-video_size", &format!("{sw}x{sh}"), "-i", &inp,
-                "-frames:v", "1", "-update", "1", &shot_str,
-            ])?;
-            let url = format!("{url}&shot={}", urlenc(&shot_str));
+            let url = format!("{url}&shot={}", urlenc(&freeze_path(rec).to_string_lossy()));
             let full_x_screen = d.source_kind == SourceKind::Display
                 && bx == 0
                 && by == 0
-                && capture::display_size(&d.display) == Some((sw, sh));
-            let b = WebviewWindowBuilder::new(app, "draw", WebviewUrl::App(url.into())).inner_size(bw, bh);
+                && capture::display_size(&d.display) == Some(d.source_size());
+            let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into())).inner_size(bw, bh).visible(false);
             if full_x_screen {
                 b.fullscreen(true)
             } else {
@@ -443,7 +471,7 @@ fn open_draw(app: &AppHandle, c: &mut Core) -> Result<()> {
             }
         }
         Backend::ScreenCaptureKit => {
-            let b = WebviewWindowBuilder::new(app, "draw", WebviewUrl::App(url.into()))
+            let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
                 .inner_size(bw, bh)
                 .visible_on_all_workspaces(true);
             #[cfg(target_os = "macos")]
@@ -464,7 +492,50 @@ fn open_draw(app: &AppHandle, c: &mut Core) -> Result<()> {
         float(&w, DRAW_LEVEL);
         let _ = w.set_ignore_cursor_events(false);
     }
-    let _ = w.set_focus();
+    Ok(w)
+}
+
+/// Show a window made ahead of time and give it the keyboard. GNOME keeps the
+/// keyboard with the app the user last typed in unless the request carries a
+/// newer time, and Esc would go there. Tauri sends the time of the last click or
+/// key in showtell itself, so this sends the X server's.
+#[cfg(target_os = "linux")]
+fn show_with_keyboard(w: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use gtk::prelude::*;
+    let shown = w.clone();
+    w.run_on_main_thread(move || {
+        let Ok(win) = shown.gtk_window() else { return };
+        win.show_all();
+        let now = win.window().map_or(0, |w| {
+            w.set_events(w.events() | gtk::gdk::EventMask::PROPERTY_CHANGE_MASK);
+            w.downcast::<gdkx11::X11Window>().map_or(0, |w| gdkx11::functions::x11_get_server_time(&w))
+        });
+        win.present_with_time(now);
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_with_keyboard(w: &tauri::WebviewWindow) -> tauri::Result<()> {
+    w.show()?;
+    w.set_focus()
+}
+
+fn open_draw(app: &AppHandle, c: &mut Core) -> Result<()> {
+    let rec = c.rec.as_ref().context("no recording")?;
+    let w = ensure_draw(app, rec)?;
+    let d = &rec.session.cfg;
+    if d.backend == Backend::X11 {
+        let (sw, sh) = d.source_size();
+        let [bx, by, ..] = d.logical_bounds();
+        let inp = format!("{}+{},{}", d.display, bx.max(0), by.max(0));
+        showtell_media::ffmpeg::run(&[
+            "-f", "x11grab", "-video_size", &format!("{sw}x{sh}"), "-i", &inp,
+            "-frames:v", "1", "-update", "1", &freeze_path(rec).to_string_lossy(),
+        ])?;
+        show_with_keyboard(&w)?;
+    } else {
+        let _ = w.set_focus();
+    }
     if let Some(cap) = win(app, "capsule") {
         let _ = cap.set_always_on_top(true);
     }
@@ -479,8 +550,9 @@ fn urlenc(s: &str) -> String {
 
 /// Freeze-and-mark: leaving draw mode clears the marks, and `t_cleared` records it.
 fn close_draw(app: &AppHandle, c: &mut Core) {
-    close(app, "draw");
+    close_draw_windows(app);
     if let Some(rec) = c.rec.as_mut() {
+        rec.drawings += 1;
         let now = wall_us();
         for a in rec.session.annotations.iter_mut() {
             if let WallAnnotation::Drawn { cleared_us, .. } = a {
@@ -601,7 +673,7 @@ fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
     rec.session.save()?;
     close(app, "capsule");
     close(app, "overlay");
-    close(app, "draw");
+    close_draw_windows(app);
     show_panel(app);
     c.active_source_name = None;
     c.source_fallback = None;
@@ -661,12 +733,14 @@ pub fn open_bundle(app: &AppHandle, path: PathBuf) -> bool {
 /// Where the windows that float over the recorded screen are, in physical pixels. Asking waits for
 /// the main thread, so call it without holding the core lock.
 fn floating_areas(app: &AppHandle) -> Vec<[i32; 4]> {
-    let area = |label| {
-        let w = win(app, label).filter(|w| w.is_visible().unwrap_or(false))?;
+    let area = |w: tauri::WebviewWindow| {
+        if !w.is_visible().unwrap_or(false) {
+            return None;
+        }
         let (at, size) = (w.inner_position().ok()?, w.inner_size().ok()?);
         Some([at.x, at.y, size.width as i32, size.height as i32])
     };
-    ["capsule", "overlay", "draw"].into_iter().filter_map(area).collect()
+    ["capsule", "overlay"].into_iter().filter_map(|label| win(app, label)).chain(draw_windows(app)).filter_map(area).collect()
 }
 
 /// Meters, the "No call audio" watch and where showtell's own windows are in the video, four times

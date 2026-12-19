@@ -23,9 +23,15 @@ const params = new URLSearchParams(location.search);
 const shot = params.get("shot");
 canvas.width = Number(params.get("w")) || window.innerWidth;
 canvas.height = Number(params.get("h")) || window.innerHeight;
-if (shot) shotImg.src = mediaUrl(shot);
+if (shot) whenShown(() => { shotImg.src = mediaUrl(shot); });
 else if (params.has("w")) document.documentElement.classList.add("live");
 else document.body.classList.add("dotgrid");
+
+/** On X11 this page waits in a hidden window, and the still is taken just before the window shows. */
+function whenShown(run) {
+	if (!document.hidden) run();
+	else document.addEventListener("visibilitychange", run, { once: true });
+}
 
 function position(e) {
 	const x = Math.round(e.clientX * canvas.width / canvas.clientWidth);

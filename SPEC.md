@@ -151,6 +151,8 @@ These keys work only while draw mode holds the keyboard. The global chords keep 
 
 `video.overlay` in the manifest says which case applies, so readers never branch on the OS.
 
+A new window takes about a second to react to the pointer, and strokes made before that are lost. So with freeze-and-mark the window for the next drawing is made ahead of time, hidden: when the recording starts, and again each time you leave draw mode or resume. The D chord then only takes the still and shows the window, which accepts strokes after about 200 ms at 1920x1080 and 320 ms at 3840x2160. Each drawing gets a window of its own, because a window that is shown again shows its last picture first, and that would be in the video.
+
 ### Meeting mode and the live transcript overlay
 
 ![Meeting mode with the live transcript overlay](design/mockups/png/c-meeting.png)
