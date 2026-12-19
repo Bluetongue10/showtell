@@ -165,6 +165,13 @@ The capsule in Meeting mode shows separate YOU and CALL meters and an overlay to
 
 Paused turns the capsule amber and freezes the timer. Processing runs these steps in order: finalise the video, transcribe, merge and dedupe, align imports, pick key frames (which also [looks through the video for scene changes](#screenshot-cadence)), render frames and the contact sheet, then write `captions.vtt`, `README.md` and, last, `manifest.json`. The panel shows each step with progress and an estimate. An error dialog names the step that failed and keeps the raw capture, so Retry resumes from that step.
 
+**When showtell goes away.** A capture never outlives the process that started it.
+
+- **Asked to leave while recording.** The panel is closed, or the app gets SIGTERM, SIGINT or SIGHUP, as at logout. It stops the capture, keeps it in `.work/`, and exits without processing it. `showtell record` does the same on Ctrl-C, and prints the command that makes the bundle.
+- **Killed or crashed.** The capture ends at the same moment. Linux kills ffmpeg when the process that started it is gone. On macOS `showtell-sck` stops when its stdin closes, and ffmpeg then finishes its file.
+
+`showtell process <work_dir>` makes a bundle from either one. `session.json` names each segment from the moment it starts, and ffmpeg writes its file out every second, so only the last second or so is missing after a sudden death. A segment that nobody stopped has no stop time and ends where its files do. The app does not yet look for unfinished captures when it starts.
+
 ### Screenshot cadence
 
 Agents look at the key frames, not the video. A user who clicks through screens without drawing still needs pictures of them, so processing also takes a key frame when the screen changes. The **Screenshot cadence** setting says how often it looks:
