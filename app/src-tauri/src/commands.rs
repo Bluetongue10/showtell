@@ -52,7 +52,10 @@ pub fn list_sources() -> Value {
 #[derive(Serialize)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct SourceStill {
-    image: String,
+    /// `None` when the still looks the same as the one the panel already shows.
+    image: Option<String>,
+    /// Names what the still looks like. The panel sends it back with its next request.
+    tag: String,
     width: u32,
     height: u32,
     /// Wall-clock milliseconds when the still was grabbed.
@@ -91,10 +94,11 @@ impl Drop for GrabSlot {
 }
 
 /// A still of `area`, the `[x, y, width, height]` of a discovered display or
-/// window, at most `max_edge` pixels on its long edge. Only while the panel
+/// window, at most `max_edge` pixels on its long edge. `known` is the tag of the
+/// still the panel shows, whose image is not sent again. Only while the panel
 /// shows the setup screen, so a recording or a hidden panel grabs nothing.
 #[tauri::command(async)]
-pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32) -> Result<SourceStill, PreviewError> {
+pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32, known: Option<String>) -> Result<SourceStill, PreviewError> {
     if core(&app).lock().unwrap().phase != Phase::Idle {
         return Err(PreviewError::Paused("The preview is off outside the setup screen.".into()));
     }
@@ -105,26 +109,35 @@ pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32) -> Result<S
     let Some(_slot) = GrabSlot::take() else {
         return Err(PreviewError::Paused("Other stills are being grabbed.".into()));
     };
-    grab_still(area, max_edge.clamp(64, 1600))
+    grab_still(area, max_edge.clamp(64, 1600), known)
 }
 
 #[cfg(target_os = "linux")]
-fn grab_still(area: [i32; 4], max_edge: u32) -> Result<SourceStill, PreviewError> {
-    use base64::Engine;
+fn grab_still(area: [i32; 4], max_edge: u32, known: Option<String>) -> Result<SourceStill, PreviewError> {
     if std::env::var_os("DISPLAY").is_none() {
         return Err(PreviewError::Unsupported("Live preview needs an X11 display.".into()));
     }
     let still = showtell_media::preview::grab_x11(area, max_edge).map_err(|err| PreviewError::Failed(format!("{err:#}")))?;
-    Ok(SourceStill {
-        image: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&still.jpeg)),
-        width: still.width,
-        height: still.height,
-        taken_ms: still.taken_ms,
-    })
+    let (width, height, taken_ms, tag) = (still.width, still.height, still.taken_ms, format!("{:016x}", still.tag));
+    let image = match known {
+        Some(known) if known == tag => None,
+        _ => Some(jpeg_url(still).map_err(|err| PreviewError::Failed(format!("the still could not be encoded: {err}")))?),
+    };
+    Ok(SourceStill { image, tag, width, height, taken_ms })
+}
+
+/// The still as a JPEG data URL, encoded by the image library GTK already loads.
+#[cfg(target_os = "linux")]
+fn jpeg_url(still: showtell_media::preview::Still) -> Result<String, gdk_pixbuf::glib::Error> {
+    use base64::Engine;
+    let (width, height) = (still.width as i32, still.height as i32);
+    let pixels = gdk_pixbuf::Pixbuf::from_mut_slice(still.rgb, gdk_pixbuf::Colorspace::Rgb, false, 8, width, height, width * 3);
+    let jpeg = pixels.save_to_bufferv("jpeg", &[("quality", "80")])?;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn grab_still(_: [i32; 4], _: u32) -> Result<SourceStill, PreviewError> {
+fn grab_still(_: [i32; 4], _: u32, _: Option<String>) -> Result<SourceStill, PreviewError> {
     Err(PreviewError::Unsupported("Live preview is not available on this system yet.".into()))
 }
 
