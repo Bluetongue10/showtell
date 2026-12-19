@@ -131,8 +131,7 @@ fn screencapturekit_segment_processes_into_a_bundle_with_inked_frames() {
             cleared_us: None,
         }],
     };
-    let bundle = dir.join("out.showtell");
-    showtell_media::pipeline::process(&showtell_media::transcribe::Engine::load, &session, &bundle, |_| {})
+    let bundle = showtell_media::pipeline::process(&showtell_media::transcribe::Engine::load, &session, &dir, |_| {})
         .unwrap_or_else(|f| panic!("{}: {:#}", f.step, f.error));
     for track in ["mic", "system"] {
         let pcm = ffmpeg::read_wav16k(&bundle.join(format!("audio/{track}.wav"))).unwrap();
