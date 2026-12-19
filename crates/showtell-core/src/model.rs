@@ -309,6 +309,15 @@ pub enum FrameReason {
     End,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CadenceName {
+    Lite,
+    Balanced,
+    Heavy,
+    Custom,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Frame {
     pub id: String,
