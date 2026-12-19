@@ -444,7 +444,9 @@ pub fn own_window_covers(s: &RecordingSession, tl: &Timeline, grid: scenes::Grid
     covers.collect()
 }
 
-/// Look through the finished video for scene changes and pick the key frames.
+/// Look through the finished video for scene changes and pick the key frames. When ffmpeg cannot look
+/// through it, the bundle is made without scene changes and has no cadence, which is not worth losing
+/// the recording for.
 pub fn pick_frames(
     video: &Path,
     grid: scenes::Grid,
@@ -453,13 +455,21 @@ pub fn pick_frames(
     annotations: &[Annotation],
     words: &[Word],
     duration_ms: u64,
-) -> Result<(Vec<Frame>, ScreenshotCadence)> {
+) -> (Vec<Frame>, Option<ScreenshotCadence>) {
     let interval_ms = cadence.interval_ms();
     let mut scenes = scenes::SceneDetector::new(grid, interval_ms, keyframes::fixed_times(annotations, duration_ms), covers);
-    ffmpeg::probe_screen(video, (grid.cols, grid.rows), interval_ms, |probe| scenes.push(probe))?;
-    let changes = scenes.finish();
-    let frames = keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames());
-    Ok((frames, ScreenshotCadence { name: cadence.name(), interval_ms, changes_found: changes.len() as u32 }))
+    let (changes, used) = match ffmpeg::probe_screen(video, (grid.cols, grid.rows), interval_ms, |probe| scenes.push(probe)) {
+        Ok(()) => {
+            let changes = scenes.finish();
+            let used = ScreenshotCadence { name: cadence.name(), interval_ms, changes_found: changes.len() as u32 };
+            (changes, Some(used))
+        }
+        Err(e) => {
+            eprintln!("showtell: warning: no key frames for scene changes, because the video could not be looked through: {e:#}");
+            (vec![], None)
+        }
+    };
+    (keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames()), used)
 }
 
 /// Make the bundle of a kept capture in `library`. Doing it again replaces that bundle.
@@ -549,10 +559,14 @@ pub fn process(
         let annotations = to_annotations(&s.annotations, &tl)?;
         let [_, _, w, h] = s.cfg.logical_bounds();
         let grid = scenes::Grid::for_screen(w.max(0) as u32, h.max(0) as u32);
-        let picked = pick_frames(&video_in, grid, own_window_covers(s, &tl, grid), s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms())?;
+        let picked = pick_frames(&video_in, grid, own_window_covers(s, &tl, grid), s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms());
         Ok((annotations, picked))
     })());
-    p.steps[3].detail = format!("{} frames · {} scene changes found", frames.len(), screenshot_cadence.changes_found);
+    let found = match &screenshot_cadence {
+        Some(c) => format!("{} scene changes found", c.changes_found),
+        None => "could not look for scene changes".into(),
+    };
+    p.steps[3].detail = format!("{} frames · {found}", frames.len());
 
     let mut audio_tracks = vec![AudioTrack {
         id: TrackId::Mic, file: "audio/mic.wav".into(), device: s.cfg.mic_label.clone(), sample_rate: 16000, channels: 1,
@@ -577,7 +591,7 @@ pub fn process(
         pauses: tl.pauses(),
         annotations,
         frames,
-        screenshot_cadence: Some(screenshot_cadence),
+        screenshot_cadence,
         contact_sheet: None,
         readme: "README.md".into(),
         extra: Default::default(),

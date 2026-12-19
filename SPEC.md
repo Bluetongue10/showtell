@@ -209,7 +209,7 @@ A screen that keeps moving over at least a third of its area, such as a full-scr
 
 **What fits.** Every annotation group, every mark, the start and the end get a key frame, even when that goes over the maximum. Scene changes take the places that are left. When there are more changes than places, showtell drops them one at a time, always the one whose neighbouring key frames are closest together. The rest stay spread over the whole recording, and a burst of clicks does not push out later screens. Agents read at most 20 images per turn, which is why only a cadence faster than Balanced goes above 20.
 
-**What the bundle says.** `screenshot_cadence` in `manifest.json` holds the `name`, the `interval_ms` and `changes_found`. When `frames` has fewer `scene_change` entries than `changes_found`, the others did not fit and are only in the video. `README.md` says the same in one line and lists each frame with its reason and time. Bundles from before this setting have no `screenshot_cadence`, and their frames show only annotations, marks, the start and the end.
+**What the bundle says.** `screenshot_cadence` in `manifest.json` holds the `name`, the `interval_ms` and `changes_found`. When `frames` has fewer `scene_change` entries than `changes_found`, the others did not fit and are only in the video. `README.md` says the same in one line and lists each frame with its reason and time. Bundles from before this setting have no `screenshot_cadence`, and their frames show only annotations, marks, the start and the end. The same goes for a bundle whose video ffmpeg could not look through: processing warns and goes on without scene changes.
 
 ### Review and copy for agent
 

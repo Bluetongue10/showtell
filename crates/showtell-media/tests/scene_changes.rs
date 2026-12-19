@@ -42,7 +42,8 @@ fn a_faster_cadence_finds_the_cuts_sooner_and_pictures_the_new_screens() {
     let expected: [(&str, &[u64]); 4] = [("lite", &[]), ("balanced", &[2_500, 5_000]), ("heavy", &[2_500, 4_750]), ("0.2", &[2_400, 4_600])];
     for (cadence, expected) in expected {
         let cadence: Cadence = cadence.parse().unwrap();
-        let (frames, used) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], cadence, &[], &[], DURATION_MS).unwrap();
+        let (frames, used) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], cadence, &[], &[], DURATION_MS);
+        let used = used.unwrap();
         let scenes: Vec<u64> = frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect();
         assert_eq!(scenes, expected, "{cadence}");
         assert_eq!((used.name, used.interval_ms, used.changes_found), (cadence.name(), cadence.interval_ms(), expected.len() as u32));
@@ -58,7 +59,7 @@ fn a_faster_cadence_finds_the_cuts_sooner_and_pictures_the_new_screens() {
 fn a_marked_screen_gets_no_second_frame() {
     let (dir, video) = video("scene-marked");
     let mark = Annotation::Mark { id: "m1".into(), t: 2_800, label: None, at: None };
-    let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], Cadence::Balanced, &[mark], &[], DURATION_MS).unwrap();
+    let (frames, _) = pipeline::pick_frames(&video, Grid::for_video(1280, 720), vec![], Cadence::Balanced, &[mark], &[], DURATION_MS);
     let got: Vec<_> = frames.iter().map(|f| (f.t, f.reason)).collect();
     assert_eq!(got, [(500, FrameReason::Start), (2_800, FrameReason::Mark), (5_000, FrameReason::SceneChange), (7_500, FrameReason::End)]);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -107,7 +108,7 @@ fn text_in_showtells_own_window_makes_no_frames() {
     let tl = Timeline { spans: vec![(5_000_000, 45_000_000, 0)], video_short_ms: 0 };
     let grid = Grid::for_screen(1280, 720);
     let scenes = |covers| -> Vec<u64> {
-        let (frames, _) = pipeline::pick_frames(&video, grid, covers, Cadence::Balanced, &[], &[], 40_000).unwrap();
+        let (frames, _) = pipeline::pick_frames(&video, grid, covers, Cadence::Balanced, &[], &[], 40_000);
         frames.iter().filter(|f| f.reason == FrameReason::SceneChange).map(|f| f.t).collect()
     };
     let without = scenes(vec![]);
@@ -117,7 +118,10 @@ fn text_in_showtells_own_window_makes_no_frames() {
 }
 
 #[test]
-fn a_video_that_cannot_be_read_is_an_error() {
-    let err = pipeline::pick_frames(Path::new("/nonexistent.mp4"), Grid::for_video(1280, 720), vec![], Cadence::Lite, &[], &[], 1_000).unwrap_err();
-    assert!(err.to_string().contains("could not probe /nonexistent.mp4"), "{err:#}");
+fn a_video_that_cannot_be_looked_through_still_gets_its_other_frames() {
+    let mark = Annotation::Mark { id: "m1".into(), t: 2_800, label: None, at: None };
+    let (frames, used) = pipeline::pick_frames(Path::new("/nonexistent.mp4"), Grid::for_video(1280, 720), vec![], Cadence::Lite, &[mark], &[], DURATION_MS);
+    let got: Vec<_> = frames.iter().map(|f| (f.t, f.reason)).collect();
+    assert_eq!(got, [(500, FrameReason::Start), (2_800, FrameReason::Mark), (7_500, FrameReason::End)]);
+    assert_eq!(used, None, "nothing looked for scene changes");
 }
