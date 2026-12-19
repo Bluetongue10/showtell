@@ -9,7 +9,7 @@ use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
 use showtell_media::sources::{self, DiscoveredSources};
 use showtell_media::transcribe::Engine;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -156,8 +156,11 @@ fn close_draw_windows(app: &AppHandle) {
 pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let shared = core(app);
     let mut c = shared.lock().unwrap();
-    let Some(to) = next(c.phase, input) else { return false };
+    // A capture that has ended cannot be paused. Stopping keeps what it has.
+    let ended = input == Input::TogglePause && c.rec.as_mut().is_some_and(|r| r.capture.ended().is_some());
+    let Some(to) = next(c.phase, if ended { Input::Stop } else { input }) else { return false };
     let from = c.phase;
+    c.notice = None;
     let res = match (from, to) {
         (_, Phase::Countdown) => start_countdown(app, &mut c),
         (Phase::Countdown, Phase::Recording) => begin_recording(app, &mut c),
@@ -201,7 +204,6 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     match res {
         Ok(()) => {
             c.phase = to;
-            c.notice = None;
             if let Some(rec) = c.rec.as_ref().filter(|_| to == Phase::Recording) {
                 prepare_draw(app, rec);
             }
@@ -218,12 +220,13 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
             toast(app, notice, &format!("{e:#}"));
         }
         Err(e) => {
-            c.error = Some(ErrorInfo { step: if from == Phase::Countdown { "screen capture".into() } else { format!("{from:?} to {to:?}") }, message: format!("{e:#}") });
+            c.error = Some(ErrorInfo { step: if from == Phase::Countdown || is_capturing(from) { "screen capture".into() } else { format!("{from:?} to {to:?}") }, message: format!("{e:#}") });
             c.phase = Phase::Error;
             c.active_source_name = None;
             c.source_fallback = None;
             if let Some(mut r) = c.rec.take() {
                 let _ = r.capture.stop_segment();
+                c.last_session_dir = Some(r.session.work_dir);
             }
             close(app, "capsule");
             close(app, "overlay");
@@ -658,9 +661,8 @@ pub fn toggle_overlay(app: &AppHandle) {
 
 fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
     let mut rec = c.rec.take().context("no recording")?;
-    if rec.session.running().is_some() {
-        stop_segment(&mut rec)?;
-    }
+    let ended = rec.capture.ended();
+    let stopped = if rec.session.running().is_some() { stop_segment(&mut rec) } else { Ok(()) };
     if let Some(live) = rec.live.take() {
         let path = rec.session.work_dir.join("live-latency.json");
         live.stop(move |lat| {
@@ -671,6 +673,17 @@ fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
             let _ = std::fs::write(path, serde_json::to_vec_pretty(&v).unwrap_or_default());
         });
     }
+    if let Some(why) = ended {
+        if let Err(e) = pipeline::measure_timeline(&rec.session) {
+            eprintln!("showtell: the capture in {} is empty: {e:#}", rec.session.work_dir.display());
+            bail!("It ended by itself before anything was recorded. {why}");
+        }
+        c.notice = Some(format!("The screen capture ended by itself, so the recording stopped there. The bundle has what was recorded until then. {why}"));
+        c.last_session_dir = Some(rec.session.work_dir.clone());
+    } else {
+        c.last_session_dir = Some(rec.session.work_dir.clone());
+        stopped?;
+    }
     rec.session.save()?;
     close(app, "capsule");
     close(app, "overlay");
@@ -678,7 +691,6 @@ fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
     show_panel(app);
     c.active_source_name = None;
     c.source_fallback = None;
-    c.last_session_dir = Some(rec.session.work_dir.clone());
     spawn_processing(app, c, rec.session);
     Ok(())
 }
@@ -744,8 +756,8 @@ fn floating_areas(app: &AppHandle) -> Vec<[i32; 4]> {
     ["capsule", "overlay"].into_iter().filter_map(|label| win(app, label)).chain(draw_windows(app)).filter_map(area).collect()
 }
 
-/// Meters, the "No call audio" watch and where showtell's own windows are in the video, four times
-/// a second.
+/// Meters, the "No call audio" watch, where showtell's own windows are in the video, and whether the
+/// capture still runs, four times a second.
 pub fn spawn_ticker(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(250));
@@ -762,6 +774,11 @@ pub fn spawn_ticker(app: AppHandle) {
         let meeting_like = c.rec.as_ref().map(|r| r.session.cfg.system.is_some()).unwrap_or(false);
         let level = |p: &Option<PathBuf>| p.as_ref().map(|p| ((rms_db(&tail_raw(p, 150)) + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
         let Some(rec) = c.rec.as_mut() else { continue };
+        if rec.capture.ended().is_some() {
+            drop(c);
+            dispatch(&app, Input::Stop);
+            continue;
+        }
         let now = wall_us();
         rec.session.saw_own_windows(&own_windows, std::mem::replace(&mut rec.last_look_us, now), now);
         let (mic, sys) = match rec.session.running() {

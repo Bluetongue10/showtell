@@ -553,7 +553,7 @@ export function openDialog({ title, body, actions, onAction }) {
 	};
 	modal.onkeydown = (e) => { if (e.key === "Escape" && !working) close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
 	modal.oninput = (e) => e.target.removeAttribute("aria-invalid");
-	modal.querySelector("input")?.focus();
+	(modal.querySelector("input") ?? modal.querySelector(".def"))?.focus();
 }
 
 function importDialog() {
@@ -755,12 +755,15 @@ function apply(next) {
 	if (!setup) return;
 	const refresh = state?.transcriber_ready !== next.transcriber_ready;
 	const selectionChanged = state?.review_path !== next.review_path;
+	const cutShort = next.phase === "processing" && next.notice && next.notice !== state?.notice;
 	state = next;
 	if (refresh) renderChrome();
 	if (selectionChanged) renderLibrary();
 	updateLogo(next.phase);
 	clock = { base: state.elapsed_ms || 0, at: performance.now(), running: state.phase === "recording" || state.phase === "drawing" };
 	render();
+	// Processing can be over in seconds, so this stays until it has been read.
+	if (cutShort) openDialog({ title: "showtell · recording cut short", body: esc(next.notice), actions: [{ act: "cancel", label: "OK", def: true }] });
 }
 
 setInterval(() => {

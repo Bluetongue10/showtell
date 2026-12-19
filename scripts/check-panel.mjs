@@ -783,6 +783,14 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await open("capsule.html?phase=recording", CAP);
 	check((await capsule()) === null, "capsule: nothing extra shows when the source is found and there is no notice");
 
+	// A recording that ended by itself is processed, and the panel says so until that has been read.
+	await viewport(1280, 800);
+	const cut = "<img src=x onerror=window.pwned=1>The screen capture ended by itself";
+	await open(`index.html?phase=processing&notice=${encodeURIComponent(cut)}`, `!!document.querySelector("#modal.open")`);
+	const told = await evaluate(`({ text: document.querySelector("#modal .body").innerText, img: !!document.querySelector("#modal img"), focus: document.activeElement.textContent })`);
+	await press("Enter");
+	check(told.text === cut && !told.img && told.focus === "OK" && await evaluate(`!document.querySelector("#modal.open")`), `processing: a recording cut short says why, and Enter closes that (${JSON.stringify(told)})`);
+
 	// 8. A long source name in the review header ends in an ellipsis inside the page.
 	for (const [w, h] of [[1280, 800], [960, 640]]) {
 		await viewport(w, h);

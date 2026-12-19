@@ -456,6 +456,8 @@ pub trait Capture: Send {
     /// May set `files.pts_epoch_us`.
     fn start_segment(&mut self, files: &mut SegmentFiles) -> Result<()>;
     fn stop_segment(&mut self) -> Result<()>;
+    /// Why the running segment ended by itself, if it did.
+    fn ended(&mut self) -> Option<String>;
 }
 
 pub struct FfmpegCapture {
@@ -634,6 +636,14 @@ impl Capture for FfmpegCapture {
         }
         result
     }
+
+    fn ended(&mut self) -> Option<String> {
+        let status = self.child.as_mut()?.try_wait().ok()??;
+        // A signal comes from outside, and then the log has nothing on it.
+        let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+        let last_words = log.lines().rev().find(|l| !l.trim().is_empty()).filter(|_| status.code().is_some());
+        Some(last_words.map_or_else(|| format!("ffmpeg ended with {status}"), |l| format!("ffmpeg ended with: {}", l.trim())))
+    }
 }
 
 impl FfmpegCapture {
@@ -726,7 +736,7 @@ impl FfmpegCapture {
         loop {
             if let Some(status) = child.try_wait()? {
                 if !status.success() && status.code() != Some(255) {
-                    bail!("ffmpeg exited with {status}; see {}", self.log.display());
+                    bail!("The capture did not stop cleanly: ffmpeg exited with {status}; see {}", self.log.display());
                 }
                 return Ok(());
             }

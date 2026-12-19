@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 pub struct SegmentRecord {
     pub files: SegmentFiles,
     pub spawn_wall_us: u64,
-    /// `None` while the segment runs. It stays `None` when the process died before it could stop the
-    /// segment, which then ends where its files do.
+    /// `None` while the segment runs. It stays `None` when the capture or the process died before the
+    /// segment was stopped. It then ends where its files do.
     pub stop_wall_us: Option<u64>,
 }
 
@@ -90,9 +90,11 @@ impl RecordingSession {
         Ok(())
     }
 
-    /// Stop the running segment, if there is one, and save the session even when that fails.
+    /// Stop the running segment, if there is one, and save the session even when that fails. A
+    /// segment that had ended by itself gets no stop time, because it ended before now.
     pub fn stop_segment(&mut self, capture: &mut impl Capture) -> Result<()> {
-        if let Some(segment) = self.segments.last_mut().filter(|s| s.stop_wall_us.is_none()) {
+        let ended = capture.ended().is_some();
+        if let Some(segment) = self.segments.last_mut().filter(|s| s.stop_wall_us.is_none() && !ended) {
             segment.stop_wall_us = Some(wall_us());
         }
         let stopped = capture.stop_segment();

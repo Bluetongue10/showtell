@@ -167,6 +167,8 @@ The capsule in Meeting mode shows separate YOU and CALL meters and an overlay to
 
 Paused turns the capsule amber and freezes the timer. Processing runs these steps in order: finalise the video, transcribe, merge and dedupe, align imports, pick key frames (which also [looks through the video for scene changes](#screenshot-cadence)), render frames and the contact sheet, then write `captions.vtt`, `README.md` and, last, `manifest.json`. The panel shows each step with progress and an estimate. An error dialog names the step that failed and keeps the raw capture, so Retry resumes from that step.
 
+**When the capture ends by itself.** ffmpeg can fail at the start, or die later. The app looks four times a second and then stops the recording. If anything was recorded, also before a pause, it makes the bundle of that and a dialog says that the recording was cut short and why. If nothing was, the error dialog gives ffmpeg's last words.
+
 **When showtell goes away.** A capture never outlives the process that started it.
 
 - **Asked to leave while recording.** The panel is closed, or the app gets SIGTERM, SIGINT or SIGHUP, as at logout. It stops the capture, keeps it in `.work/`, and exits without processing it. `showtell record` does the same on Ctrl-C, and prints the command that makes the bundle.

@@ -100,7 +100,7 @@ pub struct AppState {
     pub overlay_visible: bool,
     pub source_name: Option<String>,
     pub source_fallback: Option<String>,
-    /// A short sentence about an action that failed while the recording went on.
+    /// What went wrong while recording, when the recording goes on or what there is of it is kept.
     pub notice: Option<String>,
     pub processing: Option<Progress>,
     pub review_path: Option<String>,
