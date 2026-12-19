@@ -199,9 +199,9 @@ The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `recor
 
 **What counts as a change.** After the video is final, one ffmpeg pass shrinks it to a small greyscale picture at each interval, with cells 12 UI pixels wide. Each picture is compared with the last key frame. A new key frame with the reason `scene_change` is taken when all of these hold:
 
-- At least 144 cells changed, which is about 20,000 square UI pixels, or 2.5% of a small window. A dialog or an open menu passes. A cursor, a clock or a spinner does not.
+- Enough cells changed. 144 cells are enough anywhere, which is about 20,000 square UI pixels, or 2.5% of a small window. 48 cells are enough when they lie together in a block at least 8 cells (about 100 UI pixels) wide and high. So a dialog or an open menu passes, also one in the colour of the page, which changes it only at its text, border and shadow. A cursor, a clock, a spinner, a tooltip or one typed line does not.
 - The change holds still until the next picture. A fade, a scroll or a window animation is pictured once, when it ends.
-- The change is not in a spot that changed five times in the last 30 s. A video in a corner drops out after a few seconds. A change across at least a third of the screen always counts, so clicking quickly through pages does not drop out.
+- The change is not in a spot that changed five times in the last 30 s. A video in a corner drops out after a few seconds. A block with fewer than 144 changed cells does not count either when something moved in it more than five times in that time, as a small webcam does. A change across at least a third of the screen always counts, so clicking quickly through pages does not drop out.
 
 A screen that keeps moving over at least a third of its area, such as a full-screen video, is pictured once every 20 intervals.
 

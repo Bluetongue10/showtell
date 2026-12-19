@@ -1,10 +1,10 @@
 //! Finds the moments a recorded screen changed, from small greyscale probes of the video
 //! taken at a fixed interval.
 //!
-//! A change counts when it covers about as much of the screen as a dialog, holds still
-//! until the next probe, and is not in a spot that keeps moving. That leaves out a
-//! blinking cursor, a spinner, a clock and a video in a corner, and it waits for a fade
-//! or a scroll to finish. SPEC.md, "Screenshot cadence", states the rule for readers.
+//! A change counts when it covers about as much of the screen as a dialog, or lies together
+//! as an open menu does, holds still until the next probe, and is not in a spot that keeps
+//! moving. That leaves out a blinking cursor, a spinner, a clock and a video in a corner, and
+//! it waits for a fade or a scroll to finish. SPEC.md, "Screenshot cadence", states the rule for readers.
 //!
 //! Where showtell's own windows are in the video, a [`Cover`] leaves their cells out.
 
@@ -20,10 +20,21 @@ const CELL_PX: u32 = 12;
 const CHANGED: u8 = 8;
 /// A cell holds still when its grey level moves by no more than this until the next probe.
 const STEADY: u8 = 4;
-/// Changed cells that make a new screen. At 1920x1080 a small dialog on a page of its own
-/// colour changed 236 cells and an open menu 165. A cursor, a clock and a spinner together
-/// changed 15. At 100 cells a person moving in a corner webcam starts to count.
+/// Changed cells that make a new screen wherever they are. At 1920x1080 a cursor, a clock and
+/// a spinner together changed 15. At 100 cells a person moving in a corner webcam starts to
+/// count.
 const ENOUGH_CELLS: usize = 144;
+/// Changed cells that make a new screen when they lie together in a block at least
+/// `BLOCK_SIDE` cells wide and high. A menu or a dialog in the colour of the page changes it
+/// only at its text, its border and its shadow: 180x170 to 220x260 menus changed 53 to 132
+/// cells, and a 440x150 dialog on a dark page 78. A line of text changed up to 92 cells, in two
+/// rows.
+const BLOCK_CELLS: usize = 48;
+const BLOCK_SIDE: usize = 8;
+/// Cells this far apart still lie together, such as the text and the buttons of a dialog.
+const BLOCK_GAP: usize = 4;
+/// So many moved cells at one probe are motion in a block. A blinking cursor moves fewer.
+const BLOCK_MOTION: usize = 3;
 /// A cell that changed this often within `BUSY_WINDOW_MS` is in motion.
 const BUSY_CHANGES: u16 = 5;
 const BUSY_WINDOW_MS: Ms = 30_000;
@@ -86,7 +97,39 @@ impl Grid {
         }
         touched.iter().filter(|t| **t).count() * 3 >= touched.len()
     }
+
+    /// The cells that `cell` picks, in groups of those that lie together, each with the block
+    /// it fills.
+    fn groups(self, cell: impl Fn(usize) -> bool) -> Vec<(Vec<usize>, Block)> {
+        let mut left: Vec<bool> = (0..self.cells()).map(cell).collect();
+        let mut groups = vec![];
+        for first in 0..left.len() {
+            if !std::mem::take(&mut left[first]) {
+                continue;
+            }
+            let mut group = vec![first];
+            let mut done = 0;
+            while let Some(&i) = group.get(done) {
+                done += 1;
+                let near = |at: usize, end: usize| at.saturating_sub(BLOCK_GAP)..(at + BLOCK_GAP + 1).min(end);
+                for row in near(i / self.cols, self.rows) {
+                    let cols = near(i % self.cols, self.cols).map(|col| row * self.cols + col);
+                    group.extend(cols.filter(|&j| std::mem::take(&mut left[j])));
+                }
+            }
+            let span = |at: fn(usize, usize) -> usize| {
+                let of = |i: &usize| at(*i, self.cols);
+                group.iter().map(of).min().unwrap_or(0)..group.iter().map(of).max().unwrap_or(0) + 1
+            };
+            let block = (span(|i, cols| i % cols), span(|i, cols| i / cols));
+            groups.push((group, block));
+        }
+        groups
+    }
 }
+
+/// A rectangle of cells, as columns and rows.
+type Block = (Range<usize>, Range<usize>);
 
 /// A block of cells that does not show the user's screen for a while. What was under it is
 /// compared with its last picture once the cover is gone.
@@ -202,8 +245,10 @@ impl SceneDetector {
         }
         let differs = |i: usize| !covered[i] && now[i].abs_diff(self.last_picture[i]) > CHANGED;
         let counts = |i: usize| differs(i) && (page_change || self.change_count[i] < BUSY_CHANGES);
-        let settled = count(now.len(), |i| counts(i) && holds(i));
-        let new_screen = settled >= self.grid.enough() && settled * 2 >= count(now.len(), counts);
+        let settled = |i: usize| counts(i) && holds(i);
+        let settled_count = count(now.len(), settled);
+        let new_screen = settled_count * 2 >= count(now.len(), counts)
+            && (settled_count >= self.grid.enough() || self.shows_a_block(now, &covered, holds, settled));
         self.restless = if !new_screen && self.grid.is_wide(differs) { self.restless + 1 } else { 0 };
         if new_screen || self.restless == RESTLESS_PROBES {
             self.keep_picture(now, &covered);
@@ -214,6 +259,21 @@ impl SceneDetector {
                 self.changes.push(t);
             }
         }
+    }
+
+    /// Whether enough of the `settled` cells lie together in a block that has come to rest.
+    fn shows_a_block(&self, now: &[u8], covered: &[bool], holds: impl Fn(usize) -> bool, settled: impl Fn(usize) -> bool) -> bool {
+        // A menu that is a shade lighter than the page holds its items together.
+        let shade = |i: usize| !covered[i] && holds(i) && now[i].abs_diff(self.last_picture[i]) > STEADY;
+        self.grid.groups(|i| settled(i) || shade(i)).into_iter().any(|(group, (cols, rows))| {
+            if cols.len().min(rows.len()) < BLOCK_SIDE || group.iter().filter(|&&i| settled(i)).count() < BLOCK_CELLS {
+                return false;
+            }
+            let cells: Vec<usize> = rows.flat_map(|row| cols.clone().map(move |col| row * self.grid.cols + col)).filter(|&i| !covered[i]).collect();
+            let moves = |cell: &dyn Fn(usize) -> bool| cells.iter().filter(|&&i| cell(i)).count() >= BLOCK_MOTION;
+            let motion = self.recent.iter().filter(|moved| moves(&|i| moved[i])).count();
+            !moves(&|i| !holds(i)) && motion <= BUSY_CHANGES.into()
+        })
     }
 
     fn keep_picture(&mut self, now: &[u8], covered: &[bool]) {
@@ -314,6 +374,73 @@ mod tests {
         let dialog = with_rect(page(2), [60, 35, 35, 13], |i| if i % 3 == 0 { 120 } else { 255 });
         let probes = [held(page(1), 6), held(page(2), 4), held(dialog, 4), held(page(2), 6)].concat();
         assert_eq!(changes(&probes), [3000, 5000, 7000]);
+    }
+
+    /// What a 220x260 menu with the page's colour changes at 1920x1080: the text of its eight items.
+    fn with_menu(p: Vec<u8>, ink: u8) -> Vec<u8> {
+        let items = [(0, 4), (2, 11), (5, 6), (7, 6), (10, 9), (12, 6), (15, 8), (18, 5)];
+        items.into_iter().fold(p, |p, (row, width)| with_rect(p, [75, 30 + row, width, 1 + row % 2], |_| ink))
+    }
+
+    /// A page with no text, such as an empty document.
+    fn blank(grey: u8) -> Vec<u8> {
+        vec![grey; HD.cells()]
+    }
+
+    fn differing(a: &[u8], b: &[u8]) -> usize {
+        count(a.len(), |i| a[i].abs_diff(b[i]) > CHANGED)
+    }
+
+    #[test]
+    fn a_menu_in_the_colour_of_the_page_is_a_change() {
+        for (page, ink) in [(blank(250), 190), (blank(30), 70)] {
+            let menu = with_menu(page.clone(), ink);
+            assert_eq!(differing(&page, &menu), 75);
+            assert_eq!(changes(&[held(page.clone(), 6), held(menu, 4), held(page, 8)].concat()), [3000, 5000]);
+        }
+    }
+
+    #[test]
+    fn a_dialog_a_shade_lighter_than_the_page_holds_its_text_and_buttons_together() {
+        // The text at the left and the buttons at the right are twelve cells apart.
+        let parts = |p| with_rect(with_rect(p, [65, 40, 12, 2], |_| 80), [89, 48, 9, 3], |_| 90);
+        let shade = |p| with_rect(p, [62, 38, 38, 14], |_| 36);
+        let with_dialog = |p| [held(blank(30), 6), held(p, 4), held(blank(30), 6)].concat();
+        assert_eq!(changes(&with_dialog(parts(shade(blank(30))))), [3000, 5000]);
+        assert_eq!(changes(&with_dialog(parts(blank(30)))), [] as [Ms; 0], "two small changes far apart");
+    }
+
+    #[test]
+    fn a_typed_line_changes_as_many_cells_as_a_menu_and_does_not_count() {
+        let line = with_rect(blank(250), [22, 75, 48, 2], |_| 180);
+        assert_eq!(differing(&blank(250), &line), 96);
+        assert_eq!(changes(&[held(blank(250), 6), held(line, 10)].concat()), [] as [Ms; 0]);
+    }
+
+    #[test]
+    fn a_menu_counts_while_the_pointer_passes_over_its_items() {
+        let item = |n: usize| with_rect(with_menu(blank(250), 190), [71, 29 + n * 3, 18, 2], |_| 120);
+        let probes = [held(blank(250), 10), (0..4).map(item).collect(), held(item(4), 6), held(blank(250), 6)].concat();
+        assert_eq!(changes(&probes), [5000]);
+    }
+
+    /// A 240x180 webcam: a head that sways by up to a cell.
+    fn with_webcam(p: Vec<u8>, n: usize) -> Vec<u8> {
+        let sway = (n as f64 * 0.45).sin() * 0.6 + (n as f64 * 1.15).sin() * 0.4;
+        with_rect(p, [136, 71, 20, 15], |i| {
+            let (x, y) = ((i % COLS) as f64 - 146.0 - sway, (i / COLS) as f64 - 80.0);
+            let edge = (5.0 - x.hypot(y * 0.7)).clamp(0.0, 1.0);
+            (110.0 + 70.0 * edge) as u8 + noise(i, n) % 3
+        })
+    }
+
+    #[test]
+    fn a_person_in_a_small_webcam_is_never_a_change() {
+        let probes: Vec<_> = (0..240).map(|n| with_webcam(page(1), n)).collect();
+        assert!(probes.iter().any(|p| differing(&probes[1], p) >= BLOCK_CELLS / 2), "it moves");
+        assert_eq!(changes(&probes), [] as [Ms; 0]);
+        let probes: Vec<_> = (0..240).map(|n| with_webcam(if (100..108).contains(&n) { with_menu(blank(250), 190) } else { blank(250) }, n)).collect();
+        assert_eq!(changes(&probes), [50_000, 54_000], "a menu opened beside it");
     }
 
     #[test]
