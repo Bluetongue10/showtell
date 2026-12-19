@@ -107,7 +107,7 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .source-notes { padding: 8px 12px; border-top: 1px solid var(--rule); background: #FBEFD2; font-size: 12px; line-height: 1.45; color: #74530A; }
 .source-notes p + p { margin-top: 4px; }
 
-/* Rail options are .opt blocks: a label over a segmented control. Another option goes before #res-opt. */
+/* Rail options are .opt blocks: a label over a segmented control. */
 .rail { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 20px 24px 20px; border-left: 1px solid var(--rule); background: rgba(252, 250, 242, .4); }
 .rail h2 { font-size: 22px; line-height: 1.25; letter-spacing: -.02em; margin-bottom: 12px; }
 .seg { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--paper-3); }
@@ -128,34 +128,52 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .rv { font-size: 12px; color: var(--graphite); white-space: nowrap; }
 .toggle { cursor: pointer; display: inline-block; }
 .opt { margin-top: 14px; }
-.opt:last-of-type { margin-bottom: 16px; }
+#res-opt { margin-bottom: 16px; }
 .opt > .label { margin-bottom: 8px; font-size: 14px; }
+.opt > .label .value { float: right; font-family: var(--f-mono); font-size: 13px; line-height: 20px; color: var(--rec-ink); }
+.cad-slot { position: relative; }
+.seg.cad > button { flex: 1 1 auto; gap: 4px; font-size: 13px; }
+.seg.cad .ic { width: 14px; height: 14px; margin-right: -3px; }
+.cad-about { margin-top: 7px; font-size: 12.5px; color: var(--graphite); }
+.cad-about[hidden] { display: none; }
+.cad-pop { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; padding: 10px 12px; border-color: var(--muted); box-shadow: var(--shadow-float); }
+.cad-pop[hidden] { display: none; }
+.cad-pop label { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+.cad-pop input { flex: 1; min-width: 0; height: 32px; padding: 0 8px 0 10px; font-family: var(--f-mono); background: #FFFFFF; border: 1px solid var(--rule); border-radius: 8px; outline: none; }
+.cad-pop input:focus { border-color: var(--ink); }
+.cad-pop input[aria-invalid="true"] { border-color: var(--rec); }
+.cad-pop p { margin-top: 7px; font-size: 12px; color: var(--graphite); }
+.cad-pop p.bad { color: var(--rec-ink); }
 .start { flex: none; width: 100%; height: auto; min-height: 56px; margin-top: auto; padding: 8px 12px; flex-direction: column; gap: 4px; border-radius: 10px; }
 .start-main { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
 .start .dot { width: 13px; height: 13px; border-radius: 50%; background: #FFFFFF; }
 .start .keys { display: flex; gap: 3px; }
 .start .kbd { height: 18px; min-width: 18px; padding: 0 5px; border: 1px solid rgba(255, 255, 255, .45); border-bottom-width: 1px; border-radius: 4px; background: rgba(255, 255, 255, .1); color: #FFFFFF; font-size: 10.5px; }
 .summary { margin-top: 12px; font-family: var(--f-mono); font-size: 12px; line-height: 1.6; color: var(--graphite); }
-.summary span { white-space: nowrap; }
+.summary span { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 
 .setup.expanded { grid-template-columns: minmax(0, 1fr); }
 .setup.expanded .rail, .setup.expanded .stage-hd, .setup.expanded .src-warn, .setup.expanded .sources { display: none; }
 .setup.expanded .shot { inset: 58px 28px 24px; }
 
-@media (max-height: 720px) {
+@media (max-height: 799px) {
 	.stage { gap: 10px; padding-top: 12px; padding-bottom: 18px; }
-	.rail { padding-top: 14px; padding-bottom: 14px; }
+	.rail { padding-top: 12px; padding-bottom: 12px; }
 	.rail h2 { margin-bottom: 9px; }
-	.seg.modes > button { height: 36px; }
+	.seg.modes > button { height: 34px; }
 	.mode-about { margin-top: 6px; font-size: 13px; }
 	.rows { margin-top: 10px; padding: 4px 0; gap: 2px; }
 	.opt { margin-top: 8px; }
-	.opt:last-of-type { margin-bottom: 10px; }
+	#res-opt { margin-bottom: 10px; }
 	.opt > .label { margin-bottom: 6px; }
 	.opt .seg > button { height: 30px; }
 	.start { min-height: 50px; padding: 6px 12px; }
-	.summary { margin-top: 8px; font-size: 11.5px; line-height: 1.5; }
+	/* The tracking keeps "Mic + system audio · live transcript" on one line in WebKitGTK, which sets it wider than Chrome does. */
+	.summary { margin-top: 8px; font-size: 11.5px; line-height: 1.5; letter-spacing: -.02em; }
 }
+
+/* The narrow rail has room for half the hint on one line; the seconds are beside the label too. */
+@media (max-width: 1260px) { .cad-about .probe { display: none; } }
 
 /* library drawer */
 .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 380px; z-index: 40; display: flex; flex-direction: column; background: var(--card); border-left: 1px solid var(--rule); box-shadow: -28px 0 48px -32px rgba(37, 34, 28, .5); }

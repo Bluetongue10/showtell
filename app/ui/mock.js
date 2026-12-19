@@ -74,7 +74,19 @@ const settings = {
 	overlay_layout: params.get("layout") === "caption" ? "caption" : "side",
 	resolution: params.get("resolution") || "1080p",
 	source: { kind: "display" },
+	screenshot_cadence: "balanced",
 };
+
+/** The backend's rule for a cadence: a name, or 0.2 to 10 seconds, always as a string. Returns it as the backend saves it, or throws. */
+function parseCadence(value) {
+	if (typeof value !== "string") throw `invalid args \`settings\` for command \`set_settings\`: invalid type: ${JSON.stringify(value)}, expected a string`;
+	const text = value.trim().toLowerCase();
+	if (["lite", "balanced", "heavy"].includes(text)) return text;
+	const number = text.replace(/s$/, "");
+	const ms = number.trim() === number && number !== "" ? Math.round(Number(number) * 1000) : NaN;
+	if (!(ms >= 200 && ms <= 10000)) throw `invalid args \`settings\` for command \`set_settings\`: unknown cadence "${text}"; use lite, balanced, heavy or 0.2 to 10 seconds`;
+	return String(ms / 1000);
+}
 
 const sources = {
 	displays: [
@@ -91,7 +103,8 @@ const sources = {
 
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
 // d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable,
-// ?lib=empty starts with no recordings, ?frames=40 fills the reviewed recording with that many key frames.
+// ?lib=empty starts with no recordings, ?keep saves settings over a reload, as settings.json does, ?frames=40 fills the
+// reviewed recording with that many key frames.
 const SRC = params.get("src");
 if (SRC === "zero") sources.windows = [];
 if (SRC === "one") sources.displays = sources.displays.slice(0, 1);
@@ -107,6 +120,7 @@ if (SRC === "long") {
 		{ id: "7004", app: "Safari", title: `<img src=x onerror="window.pwned=1"> & "quotes"`, x: 0, y: 0, width: 800, height: 600, pixel_width: 800, pixel_height: 600, pid: 4 },
 	];
 }
+if (params.has("keep")) Object.assign(settings, JSON.parse(sessionStorage.getItem("settings")));
 if (params.has("notes")) sources.notes = ["Windows cannot be listed because xprop is not installed."];
 if (params.get("sel") === "gonewin") settings.source = { kind: "window", id: "99999", app: "Zoom", title: "Zoom Meeting" };
 if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "42", name: "Dell U2720Q" };
@@ -250,7 +264,14 @@ const handlers = {
 	get_setup: () => ({ ...setup, source_fallback: sourceFallback() }),
 	list_sources: () => sources,
 	preview_source: previewSource,
-	set_settings: ({ settings: s }) => { Object.assign(settings, s); state.mode = settings.mode; emit("state", state); },
+	set_settings: ({ settings: s }) => {
+		// Settings without a cadence are saved as Balanced.
+		const screenshot_cadence = parseCadence("screenshot_cadence" in s ? s.screenshot_cadence : "balanced");
+		Object.assign(settings, s, { screenshot_cadence });
+		if (params.has("keep")) sessionStorage.setItem("settings", JSON.stringify(settings));
+		state.mode = settings.mode;
+		emit("state", state);
+	},
 	list_library: () => library,
 	open_bundle: ({ path }) => setPhase("review", { review_path: path }),
 	load_bundle: ({ path }) => ({ path, manifest, transcript }),

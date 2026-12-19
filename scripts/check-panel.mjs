@@ -17,7 +17,7 @@ const AREA = { d1: "0,0,1440,900", d2: "1440,0,2560,1440" };
 // Every block of the setup screen that must not overlap another or leave the window.
 const BLOCKS = ".stage-hd, .src-warn, .preview, .disp-cards > *, .sources > .win-slot, .sources > .region, .rail h2, #modes, #mode-about, #rows > *, .rail .opt, .rail .start, #summary";
 // Labels that must show whole. Device names (.rs) are the system's data and may end in an ellipsis with a tooltip.
-const LABELS = ".setup .nm, .setup .sc-dims, .setup .rn, .setup .rv, .setup .seg > button, .start-main, .setup .keys, #summary span, .setup .opt > .label, #mode-about, .live-badge, .src-dims, .appbar .libbtn, #engine";
+const LABELS = ".setup .nm, .setup .sc-dims, .setup .rn, .setup .rv, .setup .seg > button, .start-main, .setup .keys, #summary span, .setup .opt > .label, #mode-about, #cad-about, .live-badge, .src-dims, .appbar .libbtn, #engine";
 
 await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async ({ base, check, send, evaluate, waitFor, screenshot }) => {
 	await send("Page.enable");
@@ -270,7 +270,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await press("Tab");
 		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.className.split(" ")[0] || a.tagName); })()`));
 	}
-	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "system_audio", "live", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
+	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "system_audio", "live", "screenshot_cadence:lite", "screenshot_cadence:balanced", "screenshot_cadence:heavy", "custom-cadence", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
 	check(need.every((n) => reached.includes(n)), `Tab reaches every setup control (missing: ${need.filter((n) => !reached.includes(n)).join(", ") || "none"})`);
 	await shot("fix5-keyboard-focus.png");
 
@@ -403,7 +403,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	lb = await lib();
 	check(lb.count === null && /^No recordings yet/.test(lb.empty ?? ""), `library: with no recordings the count hides and the drawer says where they will land (${lb.empty})`);
 
-	// 12. The rail: modes, toggles, the real shortcut, honest wording, and room for one more option row.
+	// 12. The rail: modes, toggles, the real shortcut and honest wording.
 	await open("index.html?phase=idle", SETUP);
 	await click('[data-mode="meeting"]');
 	const m = (await saved()).at(-1);
@@ -428,10 +428,136 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		check(l.outside.length === 0 && !l.scrolls && l.clipped.length === 0, `${mode} at 960×640: everything needed to start shows whole without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
 		await shot(`panel-${mode}-960x640.png`);
 	}
-	await evaluate(`document.getElementById("res-opt").insertAdjacentHTML("beforebegin", '<div class="opt" id="spare-opt"><div class="label">Another option</div><div class="seg"><button aria-pressed="true">One</button><button aria-pressed="false">Two</button><button aria-pressed="false">Three</button></div></div>'), true`);
-	l = await layout();
-	check(fits(l).length === 0, `meeting at 960×640: one more option row above Resolution still fits without scrolling${fits(l).map((o) => ` [${o}]`).join("")}`);
-	await shot("panel-spare-row-960x640.png");
+
+	// 13. Screenshot cadence: each choice is saved as the string the backend takes, whatever is typed for Custom.
+	const cadence = () => evaluate(`(() => {
+		const about = document.getElementById("cad-about"), pop = document.getElementById("cad-pop"), field = document.getElementById("cad-secs"), a = document.activeElement;
+		return {
+			pressed: [...document.querySelectorAll('#cad-seg [aria-pressed="true"]')].map((b) => b.textContent),
+			value: document.getElementById("cad-value").textContent,
+			about: about.hidden ? null : about.innerText.trim(),
+			summary: document.querySelector("#summary div:last-child").textContent,
+			open: !pop.hidden, expanded: document.getElementById("cad-custom").getAttribute("aria-expanded"),
+			field: field.value, invalid: field.getAttribute("aria-invalid"), note: document.getElementById("cad-note").textContent,
+			focus: a.id || a.dataset.value || a.dataset.act || a.tagName, toast: document.querySelector(".toast")?.textContent ?? null,
+		};
+	})()`);
+	const savedCadences = async () => (await saved()).map((s) => s.screenshot_cadence);
+	const type = async (text) => {
+		await evaluate(`document.getElementById("cad-secs").select(), true`);
+		if (text === "") await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+		for (const ch of text) await send("Input.dispatchKeyEvent", { type: "char", text: ch });
+		await settle();
+	};
+	const reload = async () => {
+		await evaluate("window.before = true");
+		await send("Page.reload");
+		await waitFor(`!window.before && document.readyState === "complete" && ${SETUP}`, "the reload");
+	};
+	const CHOICES = [
+		["lite", "Lite", "2s", "A 2s probe. Skips screens you only pass through."],
+		["balanced", "Balanced", "0.5s", "A 0.5s probe. Good for most walkthroughs."],
+		["heavy", "Heavy", "0.25s", "A 0.25s probe. For fast clicking, up to 40 frames."],
+	];
+	await viewport(1280, 800);
+	await open("index.html?phase=idle", SETUP);
+	let c = await cadence();
+	check(c.pressed.join() === "Balanced" && c.value === "0.5s" && c.about === CHOICES[1][3], `cadence: Balanced is the default (${c.pressed}, ${c.value}, ${c.about})`);
+	for (const [id, label, value, about] of CHOICES) {
+		await open("index.html?phase=idle&keep", SETUP);
+		await click(`#cad-seg [data-value="${id}"]`);
+		c = await cadence();
+		check(c.pressed.join() === label && c.value === value && c.about === about && c.summary === `${label} · ${value} cadence`, `cadence ${label}: it alone is pressed, and the value, hint and summary follow (${c.pressed} | ${c.value} | ${c.about} | ${c.summary})`);
+		const sent = await savedCadences();
+		check(sent.length === 1 && sent[0] === id, `cadence ${label}: saved as ${JSON.stringify(id)} (${JSON.stringify(sent)})`);
+		await reload();
+		c = await cadence();
+		check(c.pressed.join() === label && c.value === value, `cadence ${label}: still chosen after a reload (${c.pressed}, ${c.value})`);
+	}
+
+	await open("index.html?phase=idle&keep", SETUP);
+	await evaluate(`document.getElementById("cad-custom").focus(), true`);
+	await press("Enter");
+	c = await cadence();
+	check(c.open && c.expanded === "true" && c.focus === "cad-secs" && c.field === "1.5" && c.pressed.join() === "Custom" && (await savedCadences()).join() === "1.5", `cadence Custom: Enter picks it at 1.5 s and puts focus in its field (${c.focus}, ${c.field}, ${await savedCadences()})`);
+	await shot("cadence-custom-open.png");
+	await type("3.25");
+	c = await cadence();
+	check((await savedCadences()).at(-1) === "3.25" && c.value === "3.25s" && c.summary === "Custom · 3.25s cadence" && c.about === "A 3.25s probe. Choose 0.2 to 10 seconds.", `cadence Custom: a typed 3.25 is saved as "3.25" and the rail follows (${JSON.stringify((await savedCadences()).at(-1))}, ${c.value}, ${c.about})`);
+	await press("ArrowUp");
+	check((await savedCadences()).at(-1) === "3.3", `cadence Custom: the Up arrow steps it (${(await savedCadences()).at(-1)})`);
+	await press("Enter");
+	c = await cadence();
+	check(!c.open && c.focus === "cad-custom", `cadence Custom: Enter closes the field and returns focus to Custom (${c.focus})`);
+	await reload();
+	c = await cadence();
+	check(c.pressed.join() === "Custom" && c.value === "3.3s", `cadence Custom: still 3.3 s after a reload (${c.pressed}, ${c.value})`);
+	await click("#cad-custom");
+	for (const [typed, want, note] of [["0", "0.2", "0.2s is the shortest."], ["0.1", "0.2", "0.2s is the shortest."], ["-4", "0.2", "0.2s is the shortest."], ["10.5", "10", "10s is the longest."], ["60", "10", "10s is the longest."], ["1e9", "10", "10s is the longest."], ["", "10", "Type a number. Still 10s."], ["abc", "10", "Type a number. Still 10s."], ["0.333", "0.33", "0.2 to 10. Below 0.5, up to 40 frames."], ["10", "10", "0.2 to 10. Below 0.5, up to 40 frames."], ["0.2", "0.2", "0.2 to 10. Below 0.5, up to 40 frames."]]) {
+		if (typed === "abc") await type("");
+		await type(typed);
+		c = await cadence();
+		const kept = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.settings.screenshot_cadence)`);
+		check(kept === want && c.value === `${want}s` && c.note === note && c.invalid === String(note.endsWith("est.") || note.startsWith("Type")), `cadence Custom: typing ${JSON.stringify(typed)} leaves ${kept} s saved and says "${c.note}"`);
+	}
+	await press("Escape");
+	const sent = await savedCadences();
+	const valid = (v) => typeof v === "string" && (["lite", "balanced", "heavy"].includes(v) || (/^\d+(\.\d+)?$/.test(v) && Number(v) >= 0.2 && Number(v) <= 10));
+	check(sent.length > 8 && sent.every(valid) && c.toast === null, `cadence Custom: every one of the ${sent.length} values sent while typing is a string the backend takes (${sent.filter((x) => !valid(x)).map((x) => JSON.stringify(x)).join() || "no bad one"}; ${c.toast ?? "no error shown"})`);
+	await click("#cad-custom");
+	await press("Tab");
+	c = await cadence();
+	check(!c.open && c.focus === "native", `cadence Custom: Tab leaves the field, closes it and lands on Resolution (${c.focus})`);
+	await click("#cad-custom");
+	const lite = await evaluate(`(() => { const r = document.querySelector('#cad-seg [data-value="lite"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+	for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: lite[0], y: lite[1], button: "left", clickCount: 1 });
+	await settle();
+	c = await cadence();
+	check(!c.open && c.pressed.join() === "Lite", `cadence: one click on Lite with the field open closes it and picks Lite (${c.pressed})`);
+	await click("#cad-custom");
+	c = await cadence();
+	check(c.field === "0.2" && c.value === "0.2s", `cadence Custom: coming back to it keeps the last number (${c.field})`);
+
+	const answers = await mock(`Promise.all([1.5, "0.1", "10.1", "fast", "", null, "lite", "1.50"].map((v) => m.invoke("get_setup").then((s) => m.invoke("set_settings", { settings: { ...s.settings, screenshot_cadence: v } })).then(() => "saved", (e) => /expected a string|unknown cadence/.test(e) ? "refused" : String(e))))`);
+	check(answers.join() === "refused,refused,refused,refused,refused,refused,saved,saved", `the mock refuses a number, a value outside 0.2 to 10 and an unknown name, as the backend does (${answers})`);
+	const dropped = await mock(`m.invoke("get_setup").then(({ settings: { screenshot_cadence, ...rest } }) => m.invoke("set_settings", { settings: rest })).then(() => m.invoke("get_setup")).then((s) => s.settings.screenshot_cadence)`);
+	check(dropped === "balanced", `the mock saves settings without a cadence as Balanced, as the backend does (${dropped})`);
+
+	await open("index.html?phase=idle", SETUP);
+	await click('#cad-seg [data-value="heavy"]');
+	for (const sel of ['[data-mode="meeting"]', '[data-setting="overlay_layout"][data-value="caption"]', '[data-setting="system_audio"]', '[data-setting="live"]', '[data-mode="walkthrough"]', '[data-setting="resolution"][data-value="720p"]', '[data-pick-display="2"]', "#win-card", '[data-pick-window="4201"]']) {
+		await click(sel);
+		await settle();
+	}
+	const writes = await saved();
+	check(writes.length === 9 && writes.every((w) => w.screenshot_cadence === "heavy"), `cadence Heavy: it goes along with all ${writes.length} settings writes, from the mode to the picked window (${writes.map((w) => w.screenshot_cadence)})`);
+
+	// Start and the summary stay whole in view in every state, and the hint line shows only where it fits.
+	const bottom = () => evaluate(`["start", "summary"].map((k) => document.querySelector("." + k).getBoundingClientRect()).every((r) => r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth) && document.querySelector(".start").getBoundingClientRect().top >= document.getElementById("res-opt").getBoundingClientRect().bottom + 8`);
+	for (const [w, h] of [[1280, 800], [960, 640]]) for (const mode of ["walkthrough", "meeting"]) {
+		await viewport(w, h);
+		await open(`index.html?phase=idle&mode=${mode}`, SETUP);
+		const bad = [], hints = [];
+		for (const sel of ['[data-value="lite"]', '[data-value="balanced"]', '[data-value="heavy"]', "#cad-custom"]) {
+			await click(`#cad-seg ${sel}`);
+			l = await layout();
+			hints.push((await cadence()).about);
+			if (!(await bottom()) || fits(l).length) bad.push(`${sel}: ${fits(l).join("; ") || "Start or the summary is cut off"}`);
+		}
+		check(bad.length === 0, `cadence at ${w}×${h}, ${mode}: with each choice, Start and the summary show whole and the rail does not scroll${bad.map((b) => ` [${b}]`).join("")}`);
+		const want = w === 1280 ? [...CHOICES.map((x) => x[3]), "A 1.5s probe. Choose 0.2 to 10 seconds."] : mode === "walkthrough" ? [...CHOICES.map((x) => x[3].replace(/^.*? probe\. /, "")), "Choose 0.2 to 10 seconds."] : [null, null, null, null];
+		check(JSON.stringify(hints) === JSON.stringify(want), `cadence at ${w}×${h}, ${mode}: the hint line is ${w === 1280 ? "whole" : mode === "walkthrough" ? "short" : "left out"} (${hints.join(" | ")})`);
+		await shot(`cadence-${mode}-${w}x${h}.png`);
+	}
+	check(await evaluate(`document.querySelector('#cad-seg [data-value="heavy"]').title`) === CHOICES[2][3], "cadence: where the hint is left out, hovering a choice still shows it");
+	const tight = [];
+	for (const w of [960, 1280]) for (const h of [640, 680, 720, 721, 760, 799, 800, 900]) {
+		await viewport(w, h);
+		await open(`index.html?phase=idle&mode=meeting&src=long&sel=w7001`, SETUP);
+		l = await layout();
+		if (l.scrolls || l.outside.length || !(await bottom())) tight.push(`${w}×${h}`);
+	}
+	check(tight.length === 0, `rail: no window height from 640 to 900 pushes Start or the summary out of view, even with a very long window title (${tight.join(", ") || "none"})`);
 
 	// A Heavy recording can have 40 key frames: the Frames tab keeps them in even rows with whole captions.
 	for (const [w, h] of [[1280, 800], [960, 640]]) {
