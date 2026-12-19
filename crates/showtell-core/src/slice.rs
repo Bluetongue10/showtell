@@ -93,13 +93,14 @@ impl Transcript {
     }
 
     /// Every place a speaker says `query`, ignoring case and punctuation. The phrase may cross
-    /// segments, must start at the start of a word, and may end inside one.
+    /// segments, must start at the start of a word, and may end inside one. Where a script has no
+    /// spaces, every character may start a word.
     pub fn find(&self, query: &str, speakers: &[String]) -> Vec<Match> {
         let needle = words_only(query);
         if needle.is_empty() {
             return vec![];
         }
-        let needle = format!(" {needle}");
+        let free = needle.starts_with(unspaced);
 
         let mut runs: Vec<(&str, Vec<Tok>)> = vec![];
         let mut current: HashMap<&str, usize> = HashMap::new();
@@ -122,15 +123,18 @@ impl Transcript {
             let mut hay = String::new();
             let mut starts = vec![];
             for t in toks {
-                starts.push(hay.len());
                 let w = words_only(&t.text);
-                if !w.is_empty() {
-                    hay.push(' ');
-                    hay.push_str(&w);
-                }
+                push_word(&mut hay, &w);
+                starts.push(hay.len() - w.len());
             }
             let token_at = |byte: usize| starts.partition_point(|&s| s <= byte) - 1;
-            for (byte, _) in hay.match_indices(&needle) {
+            let mut from = 0;
+            while let Some(byte) = hay[from..].find(&needle).map(|i| from + i) {
+                let starts_word = free || hay[..byte].chars().next_back().is_none_or(|c| c == ' ' || unspaced(c));
+                from = byte + if starts_word { needle.len() } else { hay[byte..].chars().next().map_or(1, char::len_utf8) };
+                if !starts_word {
+                    continue;
+                }
                 let (first, last) = (token_at(byte), token_at(byte + needle.len() - 1));
                 let (a, b) = (first.saturating_sub(CONTEXT_WORDS), (last + CONTEXT_WORDS + 1).min(toks.len()));
                 let text = toks[a..b].iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -146,10 +150,33 @@ impl Transcript {
     }
 }
 
-/// Lowercase words with single spaces between them. Apostrophes go, so "dont" finds "don't".
+/// Lowercase words with single spaces between them, and none beside a script that has no spaces.
+/// Apostrophes go, so "dont" finds "don't".
 pub fn words_only(s: &str) -> String {
     let s: String = s.chars().filter(|c| !matches!(c, '\'' | '’')).flat_map(char::to_lowercase).collect();
-    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    let mut out = String::new();
+    s.split(|c: char| !c.is_alphanumeric()).for_each(|w| push_word(&mut out, w));
+    out
+}
+
+/// A space beside Japanese, Chinese or Thai is a line break or the writer's taste, so it is left out.
+fn push_word(text: &mut String, word: &str) {
+    let (before, after) = (text.chars().next_back(), word.chars().next());
+    if before.zip(after).is_some_and(|(b, a)| !unspaced(b) && !unspaced(a)) {
+        text.push(' ');
+    }
+    text.push_str(word);
+}
+
+/// Whether a character belongs to a script that is written without spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{0e00}'..='\u{0eff}' // Thai and Lao
+        | '\u{1000}'..='\u{109f}' // Burmese
+        | '\u{1780}'..='\u{17ff}' // Khmer
+        | '\u{3005}'..='\u{3007}' // Signs that stand for a Chinese character
+        | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}' // Kana
+        | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}') // Chinese characters
 }
 
 #[cfg(test)]
@@ -224,6 +251,44 @@ mod tests {
         assert!(t.find("button twice", &[]).is_empty(), "7 s of silence separates them");
         assert!(t.find("button", &["priya".into()]).is_empty());
         assert!(t.find("?!", &[]).is_empty());
+    }
+
+    #[test]
+    fn find_looks_inside_text_written_without_spaces() {
+        let mut t = Transcript::empty("ja");
+        t.granularity = Granularity::Cue;
+        let cues = [
+            "支払いボタンが灰色のままです",
+            // A caption breaks its lines anywhere, and some writers put a space beside Latin letters.
+            "次のAPIを呼ぶと支払\nいが終わり、OKボタン",
+            "ปุ่มชำระเงินเป็นสีเทา",
+            "点击付款按钮 twice",
+        ];
+        for (i, text) in cues.into_iter().enumerate() {
+            let start_ms = i as u64 * 10_000;
+            t.segments.push(Segment { start_ms, end_ms: start_ms + 4000, track: TrackId::Import, speaker: "priya".into(), text: text.into(), words: None });
+        }
+        let cues_with = |query: &str| t.find(query, &[]).iter().map(|m| m.t_ms / 10_000).collect::<Vec<_>>();
+        assert_eq!(cues_with("支払い"), [0, 1]);
+        assert_eq!(cues_with("ボタン"), [0, 1]);
+        assert_eq!(cues_with("灰色のまま。"), [0]);
+        assert_eq!(cues_with("支払い ボタン"), [0]);
+        assert_eq!(cues_with("終わりok ボタン"), [1]);
+        assert_eq!(cues_with("api"), [1], "a Latin word between such characters starts a word");
+        assert_eq!(cues_with("API を"), [1]);
+        assert_eq!(cues_with("ชำระเงิน"), [2]);
+        assert_eq!(cues_with("按钮"), [3]);
+        assert_eq!(cues_with("按钮 twi"), [3]);
+        assert!(cues_with("pi").is_empty() && cues_with("wice").is_empty(), "the middle of a Latin word still does not match");
+        assert!(cues_with("ボタンです").is_empty());
+    }
+
+    #[test]
+    fn a_part_of_a_word_does_not_hide_the_word_after_it() {
+        let t = talk(&[(0, "you", "banana"), (200, "you", "anana")]);
+        assert_eq!(t.find("anana", &[])[0].t_ms, 200);
+        let t = talk(&[(0, "you", "ha"), (200, "you", "ha"), (400, "you", "ha"), (600, "you", "ha")]);
+        assert_eq!(t.find("ha ha", &[]).iter().map(|m| m.t_ms).collect::<Vec<_>>(), [0, 400]);
     }
 
     #[test]
