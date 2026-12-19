@@ -111,7 +111,14 @@ pub fn extract_filtered(video: &Path, t_ms: u64, filter: &str, out_png: &Path) -
     let filters = format!("tpad=stop_mode=clone:stop=1080000,fps=1/3600:round=up:start_time=0,{filter}");
     // Frames are extracted several at a time, and every decoder thread holds its own pictures.
     let input = ["-threads", "2", "-noaccurate_seek", "-ss", &t, "-i", &video.to_string_lossy()];
-    run(&[&BUNDLE_VIDEO[..], &input, &["-vf", &filters, "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()]].concat())
+    // ffmpeg succeeds without writing a file when it finds no picture, and an old file must not pass
+    // for a new one.
+    let _ = std::fs::remove_file(out_png);
+    run(&[&BUNDLE_VIDEO[..], &input, &["-vf", &filters, "-frames:v", "1", "-update", "1", &out_png.to_string_lossy()]].concat())?;
+    if !out_png.is_file() {
+        bail!("{} has no picture at {:.3} s", video.display(), t_ms as f64 / 1000.0);
+    }
+    Ok(())
 }
 
 /// Decode `video` once and hand `each` a `cols` x `rows` greyscale picture of it at every

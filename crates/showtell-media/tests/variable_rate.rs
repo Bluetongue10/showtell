@@ -69,6 +69,17 @@ fn a_frame_is_the_picture_on_screen_at_its_time() {
 }
 
 #[test]
+fn a_picture_that_was_not_written_is_an_error() {
+    let s = Scratch::new("none", 1);
+    let png = s.0.join("f01.png");
+    std::fs::write(&png, "the frame of an earlier run").unwrap();
+    // ffmpeg succeeds here, and writes nothing.
+    let err = ffmpeg::extract_filtered(&s.0.join("video.mp4"), 1500, "select=0", &png).unwrap_err();
+    assert!(err.to_string().ends_with("video.mp4 has no picture at 1.500 s"), "{err}");
+    assert!(!png.exists());
+}
+
+#[test]
 fn an_import_gets_a_constant_rate_and_a_frame_of_every_screen() {
     let s = Scratch::new("import", 10);
     let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transcripts/demo.srt");

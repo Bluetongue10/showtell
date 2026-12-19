@@ -57,9 +57,10 @@ fn fixed_picks(anns: &[Annotation], duration_ms: Ms) -> Vec<Pick> {
             annotations: g.iter().map(|a| a.id().to_owned()).collect(),
         })
         .collect();
-    let start = EDGE_MS.min(duration_ms.saturating_sub(TWO_FRAMES_MS));
-    let end = duration_ms.saturating_sub(EDGE_MS);
-    for (t, reason) in [(start, FrameReason::Start), (end, FrameReason::End)] {
+    let from_start = EDGE_MS.min(duration_ms.saturating_sub(TWO_FRAMES_MS));
+    let from_end = duration_ms.saturating_sub(EDGE_MS);
+    // Under a second, the two cross.
+    for (t, reason) in [(from_start.min(from_end), FrameReason::Start), (from_start.max(from_end), FrameReason::End)] {
         if !picks.iter().any(|p| p.t == t) {
             picks.push(Pick { t, reason, annotations: vec![] });
         }
@@ -162,6 +163,17 @@ mod tests {
         assert_eq!(t(&[mark], 5000), 4933);
         assert_eq!(t(&[bx("a1", 5000)], 5000), 4933);
         assert_eq!(t(&[], 400), 333, "a recording shorter than its start frame");
+    }
+
+    #[test]
+    fn the_start_comes_before_the_end_in_the_shortest_recording() {
+        use FrameReason as R;
+        let of = |duration| reasons(&select_frames(&[], &[], duration, &[], 20));
+        assert_eq!(of(1500), [(500, R::Start), (1000, R::End)]);
+        assert_eq!(of(1000), [(500, R::Start)]);
+        assert_eq!(of(700), [(200, R::Start), (500, R::End)]);
+        assert_eq!(of(300), [(0, R::Start), (233, R::End)]);
+        assert_eq!(of(40), [(0, R::Start)]);
     }
 
     fn reasons(frames: &[Frame]) -> Vec<(Ms, FrameReason)> {
