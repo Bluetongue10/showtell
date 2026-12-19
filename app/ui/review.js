@@ -14,6 +14,18 @@ export function clipboardText(path, target, task) {
 	return target === "cursor" ? p : `${target} "${p}"`;
 }
 
+/**
+ * Why the player gave up. WebKitGTK plays through GStreamer: the H.264 decoder is in gstreamer1.0-libav, and
+ * gstreamer1.0-plugins-bad has the WebVTT encoder it needs for a file with a subtitle track, as our recordings have.
+ * Only the decoder can be asked about; a missing encoder looks the same as an unreadable file.
+ */
+function videoProblem(video) {
+	const decodes = video.canPlayType('video/mp4; codecs="avc1.640028"') !== "";
+	const cause = decodes ? "The video file could not be opened, or this computer is missing a media plugin." : "This computer has no H.264 decoder, so the video cannot play here. The key frames and transcript still work.";
+	const install = document.documentElement.dataset.os === "linux" ? " On Ubuntu or Debian, run: sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad, then restart showtell." : "";
+	return { text: decodes ? "video unavailable" : "video needs an H.264 decoder", hint: cause + install };
+}
+
 function speakerStyles(speakers) {
 	const out = {};
 	let n = 0;
@@ -171,9 +183,11 @@ export async function renderReview(main, path, ctx) {
 	function showFallback() {
 		view.videoOk = false;
 		const f = nearestFrame(view.now);
+		const why = videoProblem(video);
+		const tag = (text) => `<span class="tag fallback" title="${esc(why.hint)}">${text}</span>`;
 		player.innerHTML = f
-			? `<img id="still" src="${esc(fileUrl(joinPath(path, f.file)))}" alt=""><span class="tag fallback">key frame ${esc(f.id)} · ${fmtTime(f.t)} · video unavailable</span>`
-			: `<span class="tag fallback">video unavailable, no key frames</span>`;
+			? `<img id="still" src="${esc(fileUrl(joinPath(path, f.file)))}" alt="">${tag(`key frame ${esc(f.id)} · ${fmtTime(f.t)} · ${why.text}`)}`
+			: tag(`${why.text}, no key frames`);
 	}
 
 	function setNow(ms) {
