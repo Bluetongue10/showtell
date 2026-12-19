@@ -19,9 +19,14 @@ The CLI does not fall back: an unknown `--display` or `--window` is an error.
 
 The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, plus `app` and `title` for windows).
 
-## Choose how often screenshots are taken
+## Choose how much detail your agent gets
 
-After you stop, showtell looks through the video and adds a key frame each time the screen changed, so your agent sees the pages and dialogs you clicked through even when you drew nothing. **Screenshot cadence** sets how often it looks: **Lite** every 2 s, **Balanced** (default) every 0.5 s, **Heavy** every 0.25 s, or a custom 0.2 to 10 seconds. On the command line, pass `--cadence lite|balanced|heavy|<seconds>` to `showtell record`, `process` or `import`. A bundle holds up to 20 key frames, or 40 when the cadence is faster than Balanced. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
+After you stop, showtell looks through the video and adds a key frame each time the screen changed, so your agent sees the pages and dialogs you clicked through even when you drew nothing. **Detail** sets how closely it looks:
+
+- **Full** (default) looks every 0.5 s and always catches a screen that stays up for a second.
+- **Light** looks every 2 s and skips screens you leave quickly, so there are fewer screenshots for your agent to read.
+
+On the command line, pass `--cadence balanced` for Full or `--cadence lite` for Light to `showtell record`, `process` or `import`. It also takes `heavy` (every 0.25 s) and a number of seconds from 0.2 to 10. A bundle holds up to 20 key frames, or 40 when it looks more often than every 0.5 s. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
 
 ## Use recordings from a coding agent
 

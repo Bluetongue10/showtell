@@ -113,8 +113,8 @@ The setup screen answers "what will be recorded" first. The design picture above
 
 - **Stage.** The chosen monitor or window is the title, with its size and aspect ratio. Below it is a live preview of exactly that source. A row of cards follows: one per monitor (number, name, size and a live thumbnail), then **Window**, which opens a list of open windows above it, then **Region**, disabled with "Not yet". The chosen card is the one with the coral border. A saved monitor or window that is gone keeps its card and name, tagged "Not connected" or "Closed", with a sentence that says what records instead. When the cards do not fit one row, they first drop their thumbnails, then wrap.
 - **Live preview.** On Linux X11 the panel asks the backend (`preview_source`) for a JPEG still of the source that would record about once a second, sized to the preview, and for each other monitor's thumbnail every 15 s. The X server does the shrinking, and a still that looks the same as the last one is answered without an image, so an idle screen costs almost nothing. One request per source is in flight at a time, at most two grabs run at once, and nothing is grabbed unless the panel is visible, idle and on the setup screen. A source whose still fails says so only on its own card or preview. While a window is the source, the panel also lists the open windows again after its preview changes, at most every 3 s, and every 15 s on an unchanged screen, so the preview follows a window that moves and the stage says when it closes. Elsewhere the command answers "not available" and the stage shows a still card with the source's name and the reason. The enlarge button gives the preview the rail's room; Escape puts it back.
-- **Rail.** "Recording mode" with Walkthrough and Meeting and one line on what each does. Then a row each for the microphone (always recorded, with its device), System audio (a switch) and Live transcript (a switch, "On this device", with its Side panel or Caption bar layout when on). Then option rows, each a label over a segmented control: [Screenshot cadence](#screenshot-cadence) with its seconds beside the label and a hint line under it, then Resolution. The Start button sits at the bottom with the real start shortcut in keycaps, and three summary lines say what will record and at what size, with which audio and transcript, and at which cadence. Start and the summary are always in view: the rail tightens below 800 px of height, the hint loses its first half below 1261 px of width, and it disappears when there is no line free for it, as in Meeting mode at 960×640.
-- **Custom cadence.** Custom opens a number field under the row. Each valid number is saved as it is typed, so a recording started by shortcut uses what the rail shows. The decimal mark can be a point or a comma, and the Up and Down arrow keys go to the next tenth. A number outside 0.2 to 10 is saved as the nearest limit, and the field says so. An empty field changes nothing. Enter, Escape or moving on closes it.
+- **Rail.** "Recording mode" with Walkthrough and Meeting and one line on what each does. Then a row each for the microphone (always recorded, with its device), System audio (a switch) and Live transcript (a switch, "On this device", with its Side panel or Caption bar layout when on). Then option rows, each a label over a segmented control: **Detail**, with Full and Light and one line on what the choice means, then Resolution. The Start button sits at the bottom with the real start shortcut in keycaps, and three summary lines say what will record and at what size, with which audio and transcript, and in which detail. All of this is always in view: the rail tightens below 800 px of height, and a long source name in the summary ends in an ellipsis beside its size.
+- **Detail.** How closely showtell looks for changed screens when it takes the key frames. Full saves the [screenshot cadence](#screenshot-cadence) `balanced`, and Light saves `lite`. The settings file can also hold `heavy` or a number of seconds. Then neither choice is pressed, the line under them says how often it checks and how many screenshots it keeps at most, and the saved value stays until the user picks Full or Light.
 - **Library.** The header's Library button shows how many recordings there are and opens a drawer with the bundles in `~/Recordings/showtell`, newest first, each with a thumbnail, title, mode and duration, and "Import video and transcript…" at its foot.
 
 Everything needed to start shows without scrolling at 1280x800 and at 960x640. The window list, the drawer and the enlarged preview close with Escape and return focus to the button that opened them.
@@ -188,14 +188,14 @@ It is never earlier than `t_end`, unless the video ends there. Drawings do not f
 
 ### Screenshot cadence
 
-Agents look at the key frames, not the video. A user who clicks through screens without drawing still needs pictures of them, so processing also takes a key frame when the screen changes. The **Screenshot cadence** setting says how often it looks:
+Agents look at the key frames, not the video. A user who clicks through screens without drawing still needs pictures of them, so processing also takes a key frame when the screen changes. The screenshot cadence says how often it looks. The panel offers two of them, as **Detail**:
 
-| Cadence | Looks every | Always catches a screen that stays up for | Key frames, at most |
-|---|---|---|---|
-| Lite | 2 s | 4 s | 20 |
-| Balanced (default) | 0.5 s | 1 s | 20 |
-| Heavy | 0.25 s | 0.5 s | 40 |
-| Custom | 0.2 to 10 s | twice the interval | 40 below 0.5 s, otherwise 20 |
+| Cadence | In the panel | Looks every | Always catches a screen that stays up for | Key frames, at most |
+|---|---|---|---|---|
+| `lite` | Light | 2 s | 4 s | 20 |
+| `balanced` (default) | Full | 0.5 s | 1 s | 20 |
+| `heavy` | | 0.25 s | 0.5 s | 40 |
+| Seconds | | 0.2 to 10 s | twice the interval | 40 below 0.5 s, otherwise 20 |
 
 The setting is `screenshot_cadence` in `settings.json` and `--cadence` on `record`, `process` and `import`. Both take `lite`, `balanced`, `heavy` or a number of seconds such as `1.5`, which can be a string or a plain number in JSON. A recording keeps the cadence it was made with, so Retry uses the same one. A setting whose value this version cannot read keeps its default, the others stay as saved, and the panel shows what is in force. A kept capture with such a cadence is processed as Balanced.
 

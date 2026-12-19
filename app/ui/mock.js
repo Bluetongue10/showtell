@@ -74,7 +74,7 @@ const settings = {
 	overlay_layout: params.get("layout") === "caption" ? "caption" : "side",
 	resolution: params.get("resolution") || "1080p",
 	source: { kind: "display" },
-	screenshot_cadence: "balanced",
+	screenshot_cadence: params.get("cadence") || "balanced",
 };
 
 /** The backend's rule for a cadence: a name, or 0.2 to 10 seconds, always as a string. Returns it as the backend saves it, or throws. */
@@ -112,7 +112,7 @@ const sources = {
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
 // d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable, ?failarea=x,y,w,h
 // makes them fail for one area, as for a monitor that was unplugged after the list was read, ?frozen keeps the screen
-// unchanged until the sources change,
+// unchanged until the sources change, ?cadence= is the saved cadence, such as heavy or 1.5,
 // ?lib=empty starts with no recordings, ?keep saves settings over a reload, as settings.json does, ?frames=40 fills the
 // reviewed recording with that many key frames.
 const SRC = params.get("src");

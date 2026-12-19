@@ -10,13 +10,11 @@ let setup = null;
 let library = [];
 let shown = "";
 /**
- * What is open over the setup screen: null, "windows" (the window list), "library" (the drawer), "cadence" (the
- * custom cadence's field) or "preview" (the enlarged preview). Opening one closes the others. Browsing the window
- * list saves nothing until a row is picked.
+ * What is open over the setup screen: null, "windows" (the window list), "library" (the drawer) or "preview" (the
+ * enlarged preview). Opening one closes the others. Browsing the window list saves nothing until a row is picked.
  */
 let open = null;
-const OPENER = { windows: "#win-card", cadence: "#cad-custom", library: '[data-act="toggle-library"]', preview: '[data-act="expand-preview"]' };
-const CADENCE_SLOT = "#cad-custom, #cad-pop";
+const OPENER = { windows: "#win-card", library: '[data-act="toggle-library"]', preview: '[data-act="expand-preview"]' };
 let clock = { base: 0, at: 0, running: false };
 
 const RECORDING = new Set(["countdown", "recording", "drawing", "paused"]);
@@ -28,16 +26,17 @@ const MODES = {
 	walkthrough: { label: "Walkthrough", icon: "pen", about: "Narrate and draw for your agent." },
 	meeting: { label: "Meeting", icon: "users", about: "Both sides of a call, with a live transcript." },
 };
-/** Screenshot cadences by the name settings use. Custom is saved as its seconds, such as "1.5". */
-const CADENCE = {
-	lite: { label: "Lite", secs: "2", about: "Skips screens you only pass through." },
-	balanced: { label: "Balanced", secs: "0.5", about: "Good for most walkthroughs." },
-	heavy: { label: "Heavy", secs: "0.25", about: "For fast clicking, up to 40 frames." },
+/** How closely processing looks for changed screens, by the cadence that settings save. */
+const DETAIL = {
+	balanced: { label: "Full", about: "A screenshot of each screen you stop on.", title: "Looks for a changed screen every 0.5 s." },
+	lite: { label: "Light", about: "Fewer screenshots for your agent to read.", title: "Looks for a changed screen every 2 s, so it skips the ones you leave quickly." },
 };
-const CUSTOM_LIMITS = { min: 0.2, max: 10 };
-const cadenceOf = (saved) => CADENCE[saved] ?? { label: "Custom", secs: saved, about: `Choose ${CUSTOM_LIMITS.min} to ${CUSTOM_LIMITS.max} seconds.` };
-/** The seconds Custom starts from: the last custom value this window saw. */
-let customSecs = "1.5";
+/** The settings file can hold "heavy" or seconds too. Neither choice is pressed then, and the rail says what is saved. */
+function detailOf(cadence) {
+	if (DETAIL[cadence]) return { ...DETAIL[cadence], summary: `${DETAIL[cadence].label} detail` };
+	const secs = cadence === "heavy" ? "0.25" : cadence;
+	return { about: `Checks every ${secs} s, up to ${Number(secs) < 0.5 ? 40 : 20} screenshots.`, summary: `Custom detail, every ${secs} s` };
+}
 const MODE_ICON = { meeting: "users", walkthrough: "pen", import: "import" };
 const MODE_WORD = { meeting: "meeting", walkthrough: "walkthrough", import: "imported" };
 
@@ -238,30 +237,22 @@ function syncSetup() {
 		`<button data-mode="${id}" aria-pressed="${s.mode === id}">${icon(m.icon)}${m.label}</button>`).join(""));
 	setHTML(root.querySelector("#mode-about"), MODES[s.mode]?.about || "");
 	setHTML(root.querySelector("#rows"), railRows(s));
-	const cadence = cadenceOf(s.screenshot_cadence);
-	const custom = !CADENCE[s.screenshot_cadence];
-	if (custom) customSecs = s.screenshot_cadence;
-	setHTML(root.querySelector("#cad-value"), `${esc(cadence.secs)}s`);
-	for (const b of root.querySelectorAll("#cad-seg [data-value]")) b.setAttribute("aria-pressed", String(b.dataset.value === s.screenshot_cadence));
-	const customBtn = root.querySelector("#cad-custom");
-	customBtn.setAttribute("aria-pressed", String(custom));
-	customBtn.setAttribute("aria-expanded", String(open === "cadence"));
-	root.querySelector("#cad-pop").hidden = open !== "cadence";
-	root.querySelector("#cad-secs").setAttribute("aria-valuenow", customSecs);
-	setHTML(root.querySelector("#cad-about"), `<span class="probe">A ${esc(cadence.secs)}s probe. </span>${esc(cadence.about)}`);
+	const detail = detailOf(s.screenshot_cadence);
+	for (const b of root.querySelectorAll("#detail-seg button")) b.setAttribute("aria-pressed", String(b.dataset.value === s.screenshot_cadence));
+	setHTML(root.querySelector("#detail-about"), esc(detail.about));
 	setHTML(root.querySelector("#res-seg"), resolutions.map((r) =>
 		`<button data-setting="resolution" data-value="${r.id}" aria-pressed="${r.id === s.resolution}" title="${size(r.width, r.height)}">${RESOLUTION[r.id]}</button>`).join(""));
 	const parts = (...xs) => xs.map((x) => `<span>${esc(x)}</span>`).join(" · ");
 	setHTML(root.querySelector("#summary"), `<div>${parts(active.target.name, size(out.width, out.height), `${setup.display.fps} fps`)}</div>`
 		+ `<div>${parts(s.system_audio ? "Mic + system audio" : "Mic", s.live ? "live transcript" : "transcript after stop")}</div>`
-		+ `<div>${parts(cadence.label, `${cadence.secs}s cadence`)}</div>`);
+		+ `<div>${parts(detail.summary)}</div>`);
 
 	if (focused && !focused.isConnected) {
 		const again = key && root.querySelector(key);
 		if (again && !again.closest("[hidden]")) again.focus();
 		else if (open === "windows" && focusInPop) focusFirstRow(pop);
 	}
-	fit();
+	fitCards();
 	paintPreview();
 }
 
@@ -277,21 +268,8 @@ function fitCards() {
 	if (wraps()) row.classList.remove("tight");
 }
 
-/** The cadence's hint line shows only when the rail has room for it, so Start and the summary always stay in view. */
-function fitRail() {
-	const rail = main.querySelector(".rail");
-	if (!rail) return;
-	const about = rail.querySelector("#cad-about");
-	about.hidden = false;
-	about.hidden = rail.scrollHeight > rail.clientHeight;
-}
-
-function fit() {
-	fitCards();
-	fitRail();
-}
-window.addEventListener("resize", fit);
-document.fonts.addEventListener("loadingdone", fit);
+window.addEventListener("resize", fitCards);
+document.fonts.addEventListener("loadingdone", fitCards);
 
 // Live preview. Each source has one still at a time and one request in flight. The source that would record
 // refreshes about once a second, the other display cards every 15 s, and nothing is asked for outside the
@@ -442,11 +420,6 @@ function openPanel(next) {
 	if (open === "windows") {
 		focusFirstRow(main.querySelector(".source-pop"));
 		refreshSources({ silent: true });
-	} else if (open === "cadence") {
-		const field = main.querySelector("#cad-secs");
-		field.value = customSecs;
-		noteCustom("");
-		field.select();
 	} else if (open === "library") {
 		(drawer.querySelector(".rec-item.on") || drawer.querySelector(".rec-item") || drawer.querySelector('[data-act="import"]')).focus();
 		// A recording added from outside the app sends no event.
@@ -470,48 +443,6 @@ function saveSource(source) {
 	if (open === "windows") closeOpen({ returnFocus: true });
 	else syncSetup();
 	return call("set_settings", { settings: setup.settings });
-}
-
-function saveCadence(cadence) {
-	if (cadence === setup.settings.screenshot_cadence) return;
-	setup.settings = { ...setup.settings, screenshot_cadence: cadence };
-	syncSetup();
-	return call("set_settings", { settings: setup.settings });
-}
-
-/** Says why the cadence is not the number in the field, or with no reason, what the field takes. */
-function noteCustom(why) {
-	main.querySelector("#cad-secs").setAttribute("aria-invalid", String(!!why));
-	const note = main.querySelector("#cad-note");
-	note.classList.toggle("bad", !!why);
-	note.textContent = why || `${CUSTOM_LIMITS.min} to ${CUSTOM_LIMITS.max}. Below ${CADENCE.balanced.secs}, up to 40 frames.`;
-}
-
-/** The seconds in the custom field, written with a decimal point or comma, or null when it is not a number. */
-function readCustom(field) {
-	const text = field.value.trim().replace(",", ".");
-	return text && Number.isFinite(Number(text)) ? Number(text) : null;
-}
-const clampCustom = (secs) => Math.min(CUSTOM_LIMITS.max, Math.max(CUSTOM_LIMITS.min, secs));
-
-/**
- * Saves the custom cadence as it is typed, so a recording started by shortcut uses what the rail shows.
- * The backend refuses a value outside the limits along with every other setting, so the nearest limit is saved instead.
- */
-function typeCustom(field) {
-	const typed = readCustom(field);
-	if (typed === null) return noteCustom(`Type a number. Still ${customSecs}s.`);
-	const secs = clampCustom(Math.round(typed * 100) / 100);
-	saveCadence(String(secs));
-	noteCustom(typed < CUSTOM_LIMITS.min ? `${secs}s is the shortest.` : typed > CUSTOM_LIMITS.max ? `${secs}s is the longest.` : "");
-}
-
-/** The arrow keys go to the next tenth of a second up or down, as in a number field. */
-function stepCustom(field, key) {
-	const hundredths = Math.round((readCustom(field) ?? Number(customSecs)) * 100);
-	const tenths = key === "ArrowUp" ? Math.floor(hundredths / 10) + 1 : Math.ceil(hundredths / 10) - 1;
-	field.value = clampCustom(tenths / 10);
-	typeCustom(field);
 }
 
 const call = (cmd, args) => invoke(cmd, args).catch((err) => { toast({ text: `${cmd} failed`, detail: String(err), bad: true }); throw err; });
@@ -678,20 +609,11 @@ function renderSetup() {
 			<div class="seg modes" id="modes" role="group" aria-label="Recording mode"></div>
 			<p class="mode-about" id="mode-about"></p>
 			<div class="rows" id="rows"></div>
-			<div class="opt" id="cad-opt">
-				<div class="label">Screenshot cadence<span class="value" id="cad-value"></span></div>
-				<div class="cad-slot">
-					<div class="seg cad" id="cad-seg" role="group" aria-label="Screenshot cadence">
-						${Object.entries(CADENCE).map(([id, c]) => `<button data-setting="screenshot_cadence" data-value="${id}" title="A ${c.secs}s probe. ${c.about}">${c.label}</button>`).join("")}
-						<button id="cad-custom" data-act="custom-cadence" aria-haspopup="dialog" aria-controls="cad-pop" title="Set your own probe, ${CUSTOM_LIMITS.min} to ${CUSTOM_LIMITS.max} seconds.">Custom${icon("chevron")}</button>
-					</div>
-					<div class="card cad-pop" id="cad-pop" role="dialog" aria-label="Custom screenshot cadence" hidden>
-						<!-- Not type="number": WebKitGTK drops a decimal comma there, so "0,5" would read as 5. -->
-						<label>Probe every<input id="cad-secs" type="text" inputmode="decimal" role="spinbutton" aria-valuemin="${CUSTOM_LIMITS.min}" aria-valuemax="${CUSTOM_LIMITS.max}" autocomplete="off" spellcheck="false" aria-describedby="cad-note">seconds</label>
-						<p id="cad-note" role="status"></p>
-					</div>
-				</div>
-				<p class="cad-about" id="cad-about"></p>
+			<div class="opt" id="detail-opt">
+				<div class="label">Detail</div>
+				<div class="seg" id="detail-seg" role="group" aria-label="Detail" aria-describedby="detail-about">${Object.entries(DETAIL).map(([id, d]) =>
+					`<button data-setting="screenshot_cadence" data-value="${id}" title="${d.title}">${d.label}</button>`).join("")}</div>
+				<p class="detail-about" id="detail-about"></p>
 			</div>
 			<div class="opt" id="res-opt"><div class="label">Resolution</div><div class="seg dark" id="res-seg" role="group" aria-label="Resolution"></div></div>
 			<button class="btn rec start" data-act="start"><span class="start-main"><span class="dot"></span>Start recording</span><span class="keys" title="Starts and stops recording from any app">${kbds(shortcut("toggle"))}</span></button>
@@ -813,10 +735,6 @@ document.addEventListener("keydown", (e) => {
 		e.preventDefault();
 		return closeOpen({ returnFocus: true });
 	}
-	if (open === "cadence" && e.target.id === "cad-secs" && ["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) {
-		e.preventDefault();
-		return e.key === "Enter" ? closeOpen({ returnFocus: true }) : stepCustom(e.target, e.key);
-	}
 	if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest?.("#win-card")) {
 		e.preventDefault();
 		return openPanel("windows");
@@ -831,13 +749,10 @@ document.addEventListener("keydown", (e) => {
 	focusRow(next);
 });
 
-document.addEventListener("input", (e) => { if (e.target.id === "cad-secs") typeCustom(e.target); });
-
-/** Moving focus out of the window list, the cadence field or the library closes it, so nothing open strands focus. */
+/** Moving focus out of the window list or the library closes it, so nothing open strands focus. */
 document.addEventListener("focusout", (e) => {
 	const to = e.relatedTarget;
 	if (!to) return;
-	if (open === "cadence" && !to.closest(CADENCE_SLOT)) closeOpen();
 	if (open === "windows" && e.target.closest?.(".win-slot") && !to.closest(".win-slot")) closeOpen();
 	if (open === "library" && e.target.closest?.("#library-drawer") && !to.closest("#library-drawer") && !to.closest(OPENER.library)) closeOpen();
 });
@@ -845,7 +760,6 @@ document.addEventListener("focusout", (e) => {
 document.addEventListener("click", async (e) => {
 	const t = e.target;
 	if (open === "windows" && !t.closest(".win-slot")) closeOpen();
-	if (open === "cadence" && !t.closest(CADENCE_SLOT)) closeOpen();
 	if (open === "library" && !t.closest("#library-drawer") && !t.closest(OPENER.library) && !t.closest("#modal")) closeOpen();
 	const lib = t.closest(".rec-item");
 	if (lib) {
@@ -893,11 +807,6 @@ document.addEventListener("click", async (e) => {
 	const act = t.closest("[data-act]")?.dataset.act;
 	if (!act || t.closest("#modal")) return;
 	if (act === "toggle-windows") return open === "windows" ? closeOpen({ returnFocus: true }) : openPanel("windows");
-	if (act === "custom-cadence") {
-		if (open === "cadence") return closeOpen({ returnFocus: true });
-		saveCadence(customSecs);
-		return openPanel("cadence");
-	}
 	if (act === "toggle-library") return open === "library" ? closeOpen({ returnFocus: true }) : openPanel("library");
 	if (act === "close-library") return closeOpen({ returnFocus: true });
 	if (act === "expand-preview") return open === "preview" ? closeOpen({ returnFocus: true }) : openPanel("preview");
