@@ -12,6 +12,17 @@ use showtell_core::Manifest;
 pub const WALK: &str = "01JFBFIXTUREWALKTHROUGH000";
 pub const MEET: &str = "01JFBFIXTUREMEETING0000000";
 
+pub struct Out {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+}
+
+pub fn finish(mut c: Command) -> Out {
+    let o = c.output().unwrap();
+    Out { code: o.status.code().unwrap(), out: String::from_utf8(o.stdout).unwrap(), err: String::from_utf8(o.stderr).unwrap() }
+}
+
 /// A library of its own, holding copies of both fixtures, so that no test writes into the repo.
 pub struct Lib(pub PathBuf);
 
@@ -29,6 +40,10 @@ impl Lib {
         let mut c = Command::new(env!("CARGO_BIN_EXE_showtell"));
         c.args(args).env("SHOWTELL_LIBRARY", &self.0).env("HOME", self.0.join("no-home"));
         c
+    }
+
+    pub fn run(&self, args: &[&str]) -> Out {
+        finish(self.command(args))
     }
 
     pub fn add(&self, name: &str, edit: impl FnOnce(&mut Manifest)) {

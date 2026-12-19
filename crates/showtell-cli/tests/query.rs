@@ -6,22 +6,12 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{Lib, MEET, WALK};
+use common::{finish, Lib, MEET, WALK};
 use serde_json::Value;
 use showtell_core::bundle::{read_bundle, write_bundle_files};
 use showtell_core::Segment;
 
-struct Out {
-    code: i32,
-    out: String,
-    err: String,
-}
-
 impl Lib {
-    fn run(&self, args: &[&str]) -> Out {
-        finish(self.command(args))
-    }
-
     /// Runs a command that must succeed, and returns its output with the library root as `LIB`.
     fn ok(&self, args: &[&str]) -> String {
         let o = self.run(args);
@@ -34,11 +24,6 @@ impl Lib {
         assert_eq!(o.code, 0, "{args:?}: {}", o.err);
         serde_json::from_str(&o.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", o.out))
     }
-}
-
-fn finish(mut c: Command) -> Out {
-    let o = c.output().unwrap();
-    Out { code: o.status.code().unwrap(), out: String::from_utf8(o.stdout).unwrap(), err: String::from_utf8(o.stderr).unwrap() }
 }
 
 #[test]

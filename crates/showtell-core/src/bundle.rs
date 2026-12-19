@@ -5,6 +5,7 @@ use anyhow::Context;
 
 use crate::attach::slug;
 use crate::captions::render_vtt;
+use crate::library::Recording;
 use crate::model::{Manifest, Transcript};
 use crate::readme::render_readme;
 
@@ -85,14 +86,12 @@ pub fn write_bundle_files(dir: &Path, m: &Manifest, t: &Transcript) -> anyhow::R
     Ok(())
 }
 
+/// Reads a bundle to change it and write it back. A manifest that names a file outside the bundle is
+/// refused, because `write_bundle_files` writes to the files it names.
 pub fn read_bundle(dir: &Path) -> anyhow::Result<(Manifest, Transcript)> {
-    let mp = dir.join("manifest.json");
-    let m: Manifest = serde_json::from_slice(&std::fs::read(&mp).with_context(|| format!("reading {}", mp.display()))?)
-        .with_context(|| format!("parsing {}", mp.display()))?;
-    let tp = dir.join(&m.transcript.file);
-    let t: Transcript = serde_json::from_slice(&std::fs::read(&tp).with_context(|| format!("reading {}", tp.display()))?)
-        .with_context(|| format!("parsing {}", tp.display()))?;
-    Ok((m, t))
+    let rec = Recording::load(dir)?;
+    let t = rec.transcript()?;
+    Ok((rec.manifest, t))
 }
 
 #[cfg(test)]
