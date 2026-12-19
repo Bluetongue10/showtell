@@ -7,7 +7,7 @@ mod media;
 mod state;
 
 use std::sync::{Arc, Mutex};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 fn main() {
     #[cfg(target_os = "macos")]
@@ -63,6 +63,7 @@ fn main() {
             hotkeys::register(&handle);
             hotkeys::serve(handle.clone());
             actions::spawn_ticker(handle.clone());
+            leave_on_signals(handle.clone())?;
             std::thread::spawn(move || {
                 if let Err(e) = actions::engine() {
                     eprintln!("showtell: transcriber not ready: {e:#}");
@@ -71,8 +72,27 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("run showtell");
+        .build(tauri::generate_context!())
+        .expect("run showtell")
+        .run(|app, event| match event {
+            // The panel is the app. While recording, the capsule would stay behind without it.
+            RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "panel" => {
+                api.prevent_close();
+                let app = app.clone();
+                std::thread::spawn(move || actions::leave(&app));
+            }
+            _ => {}
+        });
+}
+
+fn leave_on_signals(app: AppHandle) -> std::io::Result<()> {
+    let asked = showtell_media::process::quit_requests()?;
+    std::thread::spawn(move || {
+        if asked.recv().is_ok() {
+            actions::leave(&app);
+        }
+    });
+    Ok(())
 }
 
 /// Apps opened from Finder get a minimal PATH, without Homebrew's ffmpeg.

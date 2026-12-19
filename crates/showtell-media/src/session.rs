@@ -2,7 +2,7 @@
 //! stamped in wall-clock µs. `session.json` in the work folder is enough to
 //! rerun processing after a crash or a failed step.
 
-use crate::capture::{CaptureConfig, SegmentFiles};
+use crate::capture::{wall_us, Capture, CaptureConfig, SegmentFiles};
 use showtell_core::{Annotation, Cadence, Mode};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 pub struct SegmentRecord {
     pub files: SegmentFiles,
     pub spawn_wall_us: u64,
-    pub stop_wall_us: u64,
+    /// `None` while the segment runs. It stays `None` when the process died before it could stop the
+    /// segment, which then ends where its files do.
+    pub stop_wall_us: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +67,40 @@ impl RecordingSession {
     pub fn load(work_dir: &Path) -> Result<Self> {
         let p = work_dir.join("session.json");
         Ok(serde_json::from_slice(&std::fs::read(&p).with_context(|| format!("read {}", p.display()))?)?)
+    }
+
+    /// Start the next segment. `session.json` names it from now on, so the capture can be
+    /// processed even when this process dies before it stops the segment.
+    pub fn start_segment(&mut self, capture: &mut impl Capture) -> Result<()> {
+        let mut files = SegmentFiles::in_dir(&self.work_dir, self.segments.len() + 1, self.cfg.system.is_some());
+        let spawn_wall_us = wall_us();
+        capture.start_segment(&mut files)?;
+        self.segments.push(SegmentRecord { files, spawn_wall_us, stop_wall_us: None });
+        if let Err(e) = self.save() {
+            self.segments.pop();
+            let _ = capture.stop_segment();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Stop the running segment, if there is one, and save the session even when that fails.
+    pub fn stop_segment(&mut self, capture: &mut impl Capture) -> Result<()> {
+        if let Some(segment) = self.segments.last_mut().filter(|s| s.stop_wall_us.is_none()) {
+            segment.stop_wall_us = Some(wall_us());
+        }
+        let stopped = capture.stop_segment();
+        let saved = self.save();
+        stopped.and(saved)
+    }
+
+    pub fn running(&self) -> Option<&SegmentRecord> {
+        self.segments.last().filter(|s| s.stop_wall_us.is_none())
+    }
+
+    /// How much had been recorded at `at_us`, by the clock. Processing measures the files instead.
+    pub fn recorded_ms(&self, at_us: u64) -> u64 {
+        self.segments.iter().map(|s| at_us.min(s.stop_wall_us.unwrap_or(at_us)).saturating_sub(s.spawn_wall_us) / 1000).sum()
     }
 
     /// Note where showtell's own windows are now. The app calls this several times a second.

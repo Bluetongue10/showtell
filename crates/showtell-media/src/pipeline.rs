@@ -69,11 +69,22 @@ pub fn measure_timeline(s: &RecordingSession) -> Result<Timeline> {
     let mut off = 0u64;
     let mut video_short_ms = 0;
     for seg in &s.segments {
-        let (v0, v1) = ffmpeg::stream_span(&seg.files.video, "v:0")?
-            .with_context(|| format!("{} has no video frames", seg.files.video.display()))?;
+        let video = ffmpeg::stream_span(&seg.files.video, "v:0").transpose();
+        // The process died right after a resume, before any of this segment was written.
+        if seg.stop_wall_us.is_none() && !spans.is_empty() && !matches!(video, Some(Ok(_))) {
+            break;
+        }
+        let (v0, v1) = video.with_context(|| format!("{} has no video frames", seg.files.video.display()))??;
         let to_wall = |t: f64| (t * 1e6) as u64 + seg.files.pts_epoch_us;
         let (v0, v1) = (to_wall(v0), to_wall(v1));
-        let stop = seg.stop_wall_us.max(v0 + 1000);
+        let stop = match seg.stop_wall_us {
+            Some(stop) => stop,
+            None => {
+                let sound = ["a:0", "a:1"].into_iter().filter_map(|a| ffmpeg::stream_span(&seg.files.video, a).ok()?);
+                sound.map(|(_, end)| to_wall(end)).fold(v1, u64::max)
+            }
+        };
+        let stop = stop.max(v0 + 1000);
         // A frame lasts a frame interval past its pts, so only count a real gap.
         let short = stop.saturating_sub(v1) / 1000;
         if short > 1000 {
@@ -125,7 +136,7 @@ fn finalise_video(s: &RecordingSession, tl: &Timeline, out: &Path) -> Result<()>
             concat_in += &format!("[a{i}_{a}]");
         }
     }
-    let k = s.segments.len();
+    let k = tl.spans.len();
     graph += &format!("{concat_in}concat=n={k}:v=1:a={n_audio}[v]");
     for a in 0..n_audio {
         graph += &format!("[t{a}]");

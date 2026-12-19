@@ -122,7 +122,7 @@ fn screencapturekit_segment_processes_into_a_bundle_with_inked_frames() {
         cfg,
         screenshot_cadence: Default::default(),
         work_dir: dir.clone(),
-        segments: vec![SegmentRecord { files, spawn_wall_us: start, stop_wall_us: stop }],
+        segments: vec![SegmentRecord { files, spawn_wall_us: start, stop_wall_us: Some(stop) }],
         annotations: vec![WallAnnotation::Drawn {
             id: "a1".into(),
             ann: serde_json::json!({ "kind": "box", "color": "#22B8F0", "bbox": [40, 40, 200, 100] }),

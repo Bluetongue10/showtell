@@ -275,9 +275,9 @@ fn cmd_record(
     capture_only: bool,
 ) -> anyhow::Result<ExitCode> {
     use showtell_core::Mode;
-    use showtell_media::capture::{wall_us, Capture, CaptureConfig, FfmpegCapture, Probe, SegmentFiles};
-    use showtell_media::session::{RecordingSession, SegmentRecord, WallAnnotation};
-    use showtell_media::{ffmpeg, importer, pipeline};
+    use showtell_media::capture::{wall_us, CaptureConfig, FfmpegCapture, Probe};
+    use showtell_media::session::{RecordingSession, WallAnnotation};
+    use showtell_media::{ffmpeg, importer, pipeline, process};
     use std::time::Duration;
 
     let (selection, strict) = match (display, window) {
@@ -298,11 +298,11 @@ fn cmd_record(
     let title = format!("{} from the CLI", if meeting { "Meeting" } else { "Walkthrough" });
     let mut session = RecordingSession { id, title, mode, created_at, local_stamp, cfg: cfg.clone(), screenshot_cadence, work_dir: work_dir.clone(), segments: vec![], annotations: vec![], own_windows: vec![] };
     let mut capture = FfmpegCapture::new(cfg.clone(), work_dir.join("ffmpeg.log"));
-    let mut files = SegmentFiles::in_dir(&work_dir, 1, cfg.system.is_some());
     eprintln!("recording {} at {}x{} for {seconds} s ({})", cfg.source_name(), cfg.width, cfg.height, cfg.backend.label());
-    let spawn = wall_us();
-    capture.start_segment(&mut files)?;
-    std::thread::sleep(Duration::from_millis(seconds * 500));
+    let asked_to_quit = process::quit_requests()?;
+    let half = Duration::from_millis(seconds * 500);
+    session.start_segment(&mut capture)?;
+    let mut quit = asked_to_quit.recv_timeout(half).ok();
     if demo_annotations {
         let (w, h) = (cfg.width as i64, cfg.height as i64);
         let now = wall_us();
@@ -315,11 +315,17 @@ fn cmd_record(
         });
         session.annotations.push(WallAnnotation::Mark { id: "m1".into(), wall_us: now, at: Some([(w / 2) as i32, (h / 2) as i32]), label: Some("cli".into()) });
     }
-    std::thread::sleep(Duration::from_millis(seconds * 500));
-    let stop = wall_us();
-    capture.stop_segment()?;
-    session.segments.push(SegmentRecord { files: files.clone(), spawn_wall_us: spawn, stop_wall_us: stop });
-    session.save()?;
+    quit = quit.or_else(|| asked_to_quit.recv_timeout(half).ok());
+    session.stop_segment(&mut capture)?;
+    quit = quit.or_else(|| asked_to_quit.try_recv().ok());
+    // From here a signal ends the process again.
+    drop(asked_to_quit);
+    if let Some(signal) = quit {
+        eprintln!("stopped early. Make the bundle of what was recorded with: showtell process {}", work_dir.display());
+        return Ok(ExitCode::from(128 + signal as u8));
+    }
+    let segment = session.segments.last().context("nothing was recorded")?;
+    let (files, spawn, stop) = (&segment.files, segment.spawn_wall_us, segment.stop_wall_us.unwrap_or(segment.spawn_wall_us));
     for (name, stream) in [("video", "v:0"), ("mic", "a:0"), ("system", "a:1")] {
         if let Some((first, last)) = ffmpeg::stream_span(&files.video, stream)? {
             let first_wall = first + files.pts_epoch_us as f64 / 1e6;

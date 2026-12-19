@@ -5,6 +5,7 @@ pub mod live;
 pub mod pipeline;
 #[cfg(target_os = "linux")]
 pub mod preview;
+pub mod process;
 pub mod recorder;
 pub mod session;
 pub mod sources;

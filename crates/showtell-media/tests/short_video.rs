@@ -53,7 +53,7 @@ fn session(name: &str) -> RecordingSession {
         cfg,
         screenshot_cadence: Default::default(),
         work_dir: dir,
-        segments: vec![SegmentRecord { files, spawn_wall_us: EPOCH_US, stop_wall_us: EPOCH_US + STOP_MS * 1000 }],
+        segments: vec![SegmentRecord { files, spawn_wall_us: EPOCH_US, stop_wall_us: Some(EPOCH_US + STOP_MS * 1000) }],
         annotations: vec![WallAnnotation::Mark { id: "m1".into(), wall_us: EPOCH_US + 6_000_000, at: Some([160, 120]), label: None }],
         own_windows: vec![],
     }
@@ -88,6 +88,20 @@ fn a_video_that_ends_early_is_held_to_the_end_of_its_segment() {
         ffmpeg::extract_frame(&video, t, &png).unwrap();
         assert!(png.exists(), "a frame at {t} ms");
     }
+    std::fs::remove_dir_all(&s.work_dir).unwrap();
+}
+
+#[test]
+fn a_segment_nobody_stopped_ends_where_its_files_do() {
+    let mut s = session("never-stopped");
+    s.segments[0].stop_wall_us = None;
+    // The process died right after a resume, before ffmpeg wrote the next file.
+    let files = SegmentFiles::in_dir(&s.work_dir, 2, false);
+    std::fs::write(&files.video, b"").unwrap();
+    s.segments.push(SegmentRecord { files, spawn_wall_us: EPOCH_US + 60_000_000, stop_wall_us: None });
+    let tl = showtell_media::pipeline::measure_timeline(&s).unwrap();
+    assert_eq!(tl.spans.len(), 1);
+    assert!(tl.duration_ms().abs_diff(STOP_MS) < 100, "the sound ran to {STOP_MS} ms, and the timeline has {} ms", tl.duration_ms());
     std::fs::remove_dir_all(&s.work_dir).unwrap();
 }
 

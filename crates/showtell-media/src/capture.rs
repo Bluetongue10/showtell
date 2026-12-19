@@ -3,6 +3,7 @@
 //! the `showtell-sck` helper feeds ScreenCaptureKit video, system audio and the
 //! microphone to ffmpeg through FIFOs. Both write the same segment files.
 
+use crate::process::spawn_tied;
 use crate::sources::{self, DiscoveredSources, ResolvedTarget, SourceSelection};
 use showtell_core::{Overlay, Source, SourceKind};
 use anyhow::{bail, Context, Result};
@@ -544,7 +545,8 @@ impl FfmpegCapture {
         if sck {
             a.extend([s("-colorspace"), s("bt709"), s("-color_primaries"), s("bt709"), s("-color_trc"), s("bt709"), s("-color_range"), s("tv")]);
         }
-        a.extend([s("-g"), s("60"), s("-c:a"), s("pcm_s16le"), f.video.to_string_lossy().into_owned()]);
+        // Written out every second, so a capture that is cut short loses no more than that.
+        a.extend([s("-g"), s("60"), s("-c:a"), s("pcm_s16le"), s("-flush_packets"), s("1"), s("-cluster_time_limit"), s("1000"), f.video.to_string_lossy().into_owned()]);
         let raw = |input: &str, out: &Path| {
             vec![
                 s("-map"), input.to_string(), s("-af"), s("asetpts=STARTPTS+N/SR/TB"), s("-ac"), s("1"), s("-ar"), s("16000"), s("-f"), s("s16le"),
@@ -574,7 +576,8 @@ impl Capture for FfmpegCapture {
             let _ = std::fs::remove_file(&fifo);
             let st = Command::new("mkfifo").arg(&fifo).status().context("mkfifo")?;
             anyhow::ensure!(st.success(), "mkfifo {}", fifo.display());
-            let player = Command::new("ffmpeg")
+            let mut player = Command::new("ffmpeg");
+            player
                 .args(["-hide_banner", "-loglevel", "quiet", "-ss"])
                 .arg(format!("{:.3}", self.fake_mic_played_ms as f64 / 1000.0))
                 .arg("-i")
@@ -583,9 +586,8 @@ impl Capture for FfmpegCapture {
                 .arg(&fifo)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .context("start the SHOWTELL_FAKE_MIC player")?;
+                .stderr(Stdio::null());
+            let player = spawn_tied(player).context("start the SHOWTELL_FAKE_MIC player")?;
             self.fake_mic_player = Some((player, Instant::now()));
         }
         let sck_tracks: Vec<(&str, PathBuf)> = match self.cfg.backend {
@@ -607,14 +609,9 @@ impl Capture for FfmpegCapture {
             anyhow::ensure!(st.success(), "mkfifo {}", fifo.display());
         }
         let log = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
-        let child = Command::new("ffmpeg")
-            .args(self.args(files))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(log.try_clone()?)
-            .spawn()
-            .context("start ffmpeg")?;
-        self.child = Some(child);
+        let mut ffmpeg = Command::new("ffmpeg");
+        ffmpeg.args(self.args(files)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log.try_clone()?);
+        self.child = Some(spawn_tied(ffmpeg).context("start ffmpeg")?);
         if !sck_tracks.is_empty() {
             if let Err(e) = self.start_helper(&sck_tracks, t0, log) {
                 if let Some(mut c) = self.child.take() {
@@ -812,7 +809,7 @@ mod tests {
             "-hide_banner -loglevel warning -y -thread_queue_size 1024 -f x11grab -framerate 30 -video_size 1920x1200 -draw_mouse 1 -i :12+0,0 \
 -thread_queue_size 1024 -f pulse -use_wallclock_as_timestamps 1 -fragment_size 1920 -sample_rate 48000 -channels 1 -i default \
 -thread_queue_size 1024 -f pulse -use_wallclock_as_timestamps 1 -fragment_size 1920 -sample_rate 48000 -channels 1 -i speakers.monitor \
--copyts -map 0:v -map 1:a -map 2:a -c:v libx264 -preset ultrafast -tune zerolatency -crf 23 -pix_fmt yuv420p -g 60 -c:a pcm_s16le /w/seg-001.mkv \
+-copyts -map 0:v -map 1:a -map 2:a -c:v libx264 -preset ultrafast -tune zerolatency -crf 23 -pix_fmt yuv420p -g 60 -c:a pcm_s16le -flush_packets 1 -cluster_time_limit 1000 /w/seg-001.mkv \
 -map 1:a -af asetpts=STARTPTS+N/SR/TB -ac 1 -ar 16000 -f s16le -flush_packets 1 /w/live-mic-001.raw \
 -map 2:a -af asetpts=STARTPTS+N/SR/TB -ac 1 -ar 16000 -f s16le -flush_packets 1 /w/live-system-001.raw"
         );

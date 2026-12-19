@@ -1,5 +1,5 @@
 use showtell_core::{Cadence, Mode};
-use showtell_media::capture::{FfmpegCapture, Resolution, SegmentFiles};
+use showtell_media::capture::{wall_us, FfmpegCapture, Resolution};
 use showtell_media::live::{LiveHandle, LiveSource};
 use showtell_media::pipeline::Progress;
 use showtell_media::recorder::Phase;
@@ -95,8 +95,6 @@ pub enum UndoStep {
 pub struct Recording {
     pub session: RecordingSession,
     pub capture: FfmpegCapture,
-    pub current: Option<(SegmentFiles, u64)>,
-    pub done_ms: u64,
     pub undo: Vec<UndoStep>,
     pub live: Option<LiveHandle>,
     pub live_src: Arc<Mutex<LiveSource>>,
@@ -109,7 +107,7 @@ pub struct Recording {
 
 impl Recording {
     pub fn elapsed_ms(&self) -> u64 {
-        self.done_ms + self.current.as_ref().map(|(_, spawn)| (showtell_media::capture::wall_us().saturating_sub(*spawn)) / 1000).unwrap_or(0)
+        self.session.recorded_ms(wall_us())
     }
 }
 

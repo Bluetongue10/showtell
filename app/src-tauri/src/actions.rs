@@ -1,6 +1,6 @@
 use crate::state::*;
 use showtell_core::{Mode, Overlay, SourceKind};
-use showtell_media::capture::{self, tail_raw, wall_us, Backend, Capture, CaptureConfig, FfmpegCapture, Probe, SegmentFiles};
+use showtell_media::capture::{self, tail_raw, wall_us, Backend, Capture, CaptureConfig, FfmpegCapture, Probe};
 use showtell_media::ffmpeg::rms_db;
 use showtell_media::importer::{new_id, now_stamps};
 use showtell_media::live::{self, LiveSource};
@@ -310,8 +310,6 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
     let mut rec = Recording {
         session,
         capture,
-        current: None,
-        done_ms: 0,
         undo: vec![],
         live: None,
         live_src: Arc::new(Mutex::new(LiveSource::default())),
@@ -344,7 +342,7 @@ fn start_live(app: &AppHandle, rec: &mut Recording) {
                             .annotations
                             .iter()
                             .filter_map(|a| match a {
-                                WallAnnotation::Mark { wall_us, label, .. } => Some(json!({ "t_ms": mark_ms(r, *wall_us), "label": label })),
+                                WallAnnotation::Mark { wall_us, label, .. } => Some(json!({ "t_ms": r.session.recorded_ms(*wall_us), "label": label })),
                                 _ => None,
                             })
                             .collect()
@@ -356,40 +354,41 @@ fn start_live(app: &AppHandle, rec: &mut Recording) {
     }
 }
 
-fn mark_ms(r: &Recording, wall: u64) -> u64 {
-    let mut offset = 0;
-    for segment in &r.session.segments {
-        offset += wall.min(segment.stop_wall_us).saturating_sub(segment.spawn_wall_us) / 1000;
-    }
-    offset + r.current.as_ref().map_or(0, |(_, spawn)| wall.saturating_sub(*spawn) / 1000)
-}
-
 fn start_segment(rec: &mut Recording) -> Result<()> {
-    let idx = rec.session.segments.len() + 1;
+    let seg_offset_ms = rec.elapsed_ms();
     rec.last_call_sound_us = wall_us();
-    let mut files = SegmentFiles::in_dir(&rec.session.work_dir, idx, rec.session.cfg.system.is_some());
-    let spawn = wall_us();
-    rec.capture.start_segment(&mut files)?;
-    {
-        let mut src = rec.live_src.lock().unwrap();
-        src.mic = Some(files.live_mic.clone());
-        src.system = files.live_system.clone();
-        src.seg_offset_ms = rec.done_ms;
-        src.paused = false;
-    }
-    rec.current = Some((files, spawn));
+    rec.session.start_segment(&mut rec.capture)?;
+    let files = &rec.session.running().context("the segment did not start")?.files;
+    *rec.live_src.lock().unwrap() = LiveSource { mic: Some(files.live_mic.clone()), system: files.live_system.clone(), seg_offset_ms, paused: false };
     Ok(())
 }
 
 fn stop_segment(rec: &mut Recording) -> Result<()> {
-    let stop = wall_us();
-    rec.capture.stop_segment()?;
-    if let Some((files, spawn)) = rec.current.take() {
-        rec.done_ms += stop.saturating_sub(spawn) / 1000;
-        rec.session.segments.push(showtell_media::session::SegmentRecord { files, spawn_wall_us: spawn, stop_wall_us: stop });
-    }
     rec.live_src.lock().unwrap().paused = true;
-    rec.session.save()
+    rec.session.stop_segment(&mut rec.capture)
+}
+
+/// How long the app may take to leave before it just ends, which ends the capture too.
+const LEAVE_WITHIN: Duration = Duration::from_secs(12);
+
+/// Stop the capture, keep it for `showtell process`, and exit. This waits for the core lock, and
+/// who holds that may be waiting for the main thread, so never call it there.
+pub fn leave(app: &AppHandle) {
+    std::thread::spawn(|| {
+        std::thread::sleep(LEAVE_WITHIN);
+        std::process::exit(1);
+    });
+    let shared = core(app);
+    let mut c = shared.lock().unwrap_or_else(|e| e.into_inner());
+    c.phase = Phase::Idle;
+    if let Some(mut rec) = c.rec.take() {
+        if let Err(e) = stop_segment(&mut rec) {
+            eprintln!("showtell: stopping the capture failed: {e:#}");
+        }
+        eprintln!("showtell: recording stopped. Make its bundle with: showtell process {}", rec.session.work_dir.display());
+    }
+    drop(c);
+    app.exit(0);
 }
 
 fn pause(c: &mut Core) -> Result<()> {
@@ -586,7 +585,7 @@ pub fn toggle_overlay(app: &AppHandle) {
 
 fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
     let mut rec = c.rec.take().context("no recording")?;
-    if rec.current.is_some() {
+    if rec.session.running().is_some() {
         stop_segment(&mut rec)?;
     }
     if let Some(live) = rec.live.take() {
@@ -689,8 +688,8 @@ pub fn spawn_ticker(app: AppHandle) {
         let level = |p: &Option<PathBuf>| p.as_ref().map(|p| ((rms_db(&tail_raw(p, 150)) + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
         let Some(rec) = c.rec.as_mut() else { continue };
         rec.session.saw_own_windows(&own_windows, wall_us());
-        let (mic, sys) = match &rec.current {
-            Some((f, _)) => (level(&Some(f.live_mic.clone())), level(&f.live_system)),
+        let (mic, sys) = match rec.session.running() {
+            Some(s) => (level(&Some(s.files.live_mic.clone())), level(&s.files.live_system)),
             None => (0.0, 0.0),
         };
         let now = wall_us();
@@ -698,7 +697,7 @@ pub fn spawn_ticker(app: AppHandle) {
             rec.last_call_sound_us = now;
         }
         let silent_for = now.saturating_sub(rec.last_call_sound_us);
-        let paused = rec.current.is_none();
+        let paused = rec.session.running().is_none();
         c.levels = Levels { mic, system: sys };
         c.no_call_audio = meeting_like && !paused && silent_for > 10_000_000;
         drop(c);
