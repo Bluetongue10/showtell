@@ -1,15 +1,17 @@
 //! Questions agents ask of the recordings on disk: which one, and the frame, words or drawings at
-//! a moment in it. The CLI answers with these types, and the MCP server is meant to use the same
-//! ones. Nothing here writes to a bundle.
+//! a moment in it. The CLI and the MCP server both answer with these types. Nothing here writes to a
+//! bundle.
 
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 use crate::keyframes::WORDS_AROUND_MS;
 use crate::model::{Annotation, BBox, Frame, FrameReason, Manifest, Mode, Ms, Speaker, Transcript};
-use crate::slice::Line;
+use crate::slice::{words_only, Line};
 use crate::timecode::{format_time, parse_time};
 use crate::validate::{safe_rel, TIME_SLACK_MS};
 
@@ -46,6 +48,31 @@ pub struct Listing {
     /// Newest first.
     pub recordings: Vec<Recording>,
     /// Folders that hold a manifest that could not be used, and why.
+    pub skipped: Vec<QueryError>,
+}
+
+/// Which recordings to read. The default is all of them.
+#[derive(Debug, Default)]
+pub struct Filter {
+    pub mode: Option<Mode>,
+    /// Made in the last this many ms.
+    pub max_age_ms: Option<Ms>,
+    /// Words in the title, ignoring case and punctuation.
+    pub title: Option<String>,
+}
+
+pub struct Summaries {
+    pub rows: Vec<Summary>,
+    /// How many match, of which `rows` may hold only the newest.
+    pub total: usize,
+    pub skipped: Vec<QueryError>,
+}
+
+pub struct Found {
+    /// The newest recording first, in time order inside each.
+    pub hits: Vec<Hit>,
+    /// How many recordings were searched.
+    pub searched: usize,
     pub skipped: Vec<QueryError>,
 }
 
@@ -124,6 +151,11 @@ pub struct Hit {
     pub speaker: String,
     pub text: String,
     pub path: PathBuf,
+    /// For text output. JSON has the ids these belong to.
+    #[serde(skip)]
+    pub speaker_label: String,
+    #[serde(skip)]
+    pub created_at: String,
 }
 
 impl Library {
@@ -158,6 +190,54 @@ impl Library {
         }
         out.recordings.sort_by(|a, b| b.age_key().cmp(&a.age_key()));
         out
+    }
+
+    pub fn matching(&self, filter: &Filter) -> Listing {
+        let since = filter.max_age_ms.map(|age| OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000 - i128::from(age));
+        let title = filter.title.as_deref().map(words_only);
+        let mut out = self.recordings();
+        out.recordings.retain(|r| {
+            filter.mode.is_none_or(|m| r.manifest.mode == m)
+                && since.is_none_or(|s| r.made_since(s))
+                && title.as_ref().is_none_or(|t| words_only(&r.manifest.title).contains(t))
+        });
+        out
+    }
+
+    /// The newest `limit` recordings that match. One with a broken transcript is listed without its
+    /// speakers, and named in `skipped`.
+    pub fn summaries(&self, filter: &Filter, limit: usize) -> Summaries {
+        let Listing { recordings, mut skipped } = self.matching(filter);
+        let rows = recordings.iter().take(limit).map(|r| {
+            let t = r.transcript().unwrap_or_else(|e| {
+                skipped.push(e);
+                Transcript::empty("")
+            });
+            r.summary(&t)
+        });
+        Summaries { rows: rows.collect(), total: recordings.len(), skipped }
+    }
+
+    /// Every place a word or phrase is said.
+    pub fn search(&self, query: &str, speakers: &[String], filter: &Filter) -> Result<Found> {
+        if words_only(query).is_empty() {
+            return Err(QueryError::Usage("the query has no words in it".into()));
+        }
+        let Listing { recordings, skipped } = self.matching(filter);
+        let mut out = Found { hits: vec![], searched: 0, skipped };
+        for rec in &recordings {
+            match rec.transcript() {
+                Ok(t) => {
+                    out.searched += 1;
+                    // A speaker in one recording may be missing from the next.
+                    if let Ok(speakers) = t.speaker_ids(speakers) {
+                        out.hits.extend(rec.search(&t, query, &speakers));
+                    }
+                }
+                Err(e) => out.skipped.push(e),
+            }
+        }
+        Ok(out)
     }
 
     /// The newest recording, of one mode if given, and made after `after` if given.
@@ -249,7 +329,6 @@ impl Recording {
 
     /// Whether the recording was made at or after a Unix time in ms.
     pub fn made_since(&self, unix_ms: i128) -> bool {
-        use time::{format_description::well_known::Rfc3339, OffsetDateTime};
         OffsetDateTime::parse(&self.manifest.created_at, &Rfc3339).is_ok_and(|t| t.unix_timestamp_nanos() / 1_000_000 >= unix_ms)
     }
 
@@ -388,9 +467,11 @@ impl Recording {
                 id: self.manifest.id.clone(),
                 title: self.manifest.title.clone(),
                 t_ms: h.t_ms,
+                speaker_label: t.speaker_label(&h.speaker).to_owned(),
                 speaker: h.speaker,
                 text: h.text,
                 path: self.dir.clone(),
+                created_at: self.manifest.created_at.clone(),
             })
             .collect()
     }
@@ -503,6 +584,12 @@ mod tests {
         // 2026-12-01T00:00:00Z
         assert!(lib.find("OLD").unwrap().made_since(1_796_083_200_000));
         assert!(!lib.find("OLD").unwrap().made_since(1_796_083_200_001));
+
+        let kept = |f: Filter| lib.matching(&f).recordings.into_iter().map(|r| r.manifest.id).collect::<Vec<_>>();
+        assert_eq!(kept(Filter { mode: Some(Mode::Meeting), ..Filter::default() }), ["NEW2"]);
+        assert_eq!(kept(Filter { title: Some("LOGIN button".into()), ..Filter::default() }).len(), 3);
+        assert!(kept(Filter { title: Some("checkout".into()), ..Filter::default() }).is_empty());
+        assert!(kept(Filter { max_age_ms: Some(0), ..Filter::default() }).is_empty());
     }
 
     #[test]

@@ -26,6 +26,16 @@ pub fn frame_at(rec: &Recording, at: &Moment, t: &Transcript, exact: bool) -> Re
     })
 }
 
+/// The frame for a moment, and every key frame within `window` ms of it.
+pub fn frames_near(rec: &Recording, at: &Moment, window: u64, t: &Transcript, exact: bool) -> Result<Vec<FrameRow>> {
+    let pick = frame_at(rec, at, t, exact)?;
+    let near = rec.manifest.frames.iter().filter(|f| f.t.abs_diff(at.t_ms) <= window).map(|f| rec.key_frame_row(f, t));
+    let mut rows: Vec<FrameRow> = near.filter(|r| r.path != pick.path).collect();
+    rows.push(pick);
+    rows.sort_by_key(|r| r.t_ms);
+    Ok(rows)
+}
+
 /// The area around a drawing or mark, at the moment it was finished and the video's full size.
 pub fn crop_at(rec: &Recording, a: &Annotation, t: &Transcript) -> Result<FrameRow> {
     let Some(area) = crop_area(a, &rec.manifest.video) else {

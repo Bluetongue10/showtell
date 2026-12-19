@@ -5,19 +5,19 @@
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Write as _};
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
-use showtell_core::library::{library_dir, said_around, FrameRow, Library, MarkRow, Moment, QueryError, Recording, Summary};
+use showtell_core::library::{library_dir, said_around, Filter, FrameRow, Library, MarkRow, Moment, QueryError, Recording};
 use showtell_core::readme::{clock, describe_annotation};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
 use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Speaker, Transcript};
 
-use crate::exact_frame::{crop_at, frame_at};
+use crate::exact_frame::{crop_at, frame_at, frames_near};
 
 const POLL: Duration = Duration::from_secs(1);
 /// About ten minutes of talk. Past this, `show` leaves out speech with no drawing, mark or frame.
@@ -183,7 +183,7 @@ enum Format {
 }
 
 #[derive(Serialize)]
-struct TranscriptSlice {
+pub struct TranscriptSlice {
     id: String,
     /// `transcript.json`, which has the word times.
     path: std::path::PathBuf,
@@ -192,7 +192,7 @@ struct TranscriptSlice {
 }
 
 #[derive(Serialize)]
-struct MomentView {
+pub struct MomentView {
     id: String,
     title: String,
     path: std::path::PathBuf,
@@ -231,42 +231,24 @@ pub fn run(q: Query) -> Result<ExitCode> {
     }
 }
 
-fn usage(message: &str) -> anyhow::Error {
+pub fn usage(message: &str) -> anyhow::Error {
     QueryError::Usage(message.into()).into()
 }
 
 fn list(lib: &Library, a: ListArgs) -> Result<String> {
-    let found = lib.recordings();
+    let found = lib.summaries(&Filter { mode: a.mode.map(Mode::from), max_age_ms: a.since, title: None }, a.limit);
     warn_skipped(&found.skipped);
-    let since = a.since.map(|s| now_ms() - i128::from(s));
-    let mode = a.mode.map(Mode::from);
-    let picked: Vec<Recording> = found
-        .recordings
-        .into_iter()
-        .filter(|r| mode.is_none_or(|m| r.manifest.mode == m) && since.is_none_or(|s| r.made_since(s)))
-        .collect();
-    if picked.is_empty() {
+    if found.total == 0 {
         eprintln!("no recordings match in {}", lib.root().display());
     }
-    if picked.len() > a.limit {
-        eprintln!("showing {} of {} recordings; use --limit for more", a.limit, picked.len());
+    if found.total > a.limit {
+        eprintln!("showing {} of {} recordings; use --limit for more", a.limit, found.total);
     }
-    let rows: Vec<Summary> = picked
-        .iter()
-        .take(a.limit)
-        .map(|r| {
-            let t = r.transcript().unwrap_or_else(|e| {
-                warn_skipped(&[e]);
-                Transcript::empty("")
-            });
-            r.summary(&t)
-        })
-        .collect();
     if a.json {
-        return json_rows(&rows);
+        return json_rows(&found.rows);
     }
     let mut out = String::new();
-    for s in rows {
+    for s in found.rows {
         let who: Vec<&str> = s.speakers.iter().map(|s| s.label.as_str()).collect();
         let marks = if s.marks == 1 { "1 mark".to_owned() } else { format!("{} marks", s.marks) };
         let _ = writeln!(out, "{}  {}  {}  {}  {marks}  {}  {}", s.id, made(&s.created_at), clock(s.duration_ms), name(&s.mode), who.join(", "), s.title);
@@ -341,17 +323,21 @@ fn show_whole(rec: &Recording, json: bool) -> Result<String> {
     Ok(out + "\n" + &timeline(&m.annotations, &frames, None, &said, &t))
 }
 
-fn show_moment(rec: &Recording, at: &Moment, json: bool) -> Result<String> {
-    let t = rec.transcript()?;
-    let view = MomentView {
+pub fn moment_view(rec: &Recording, at: &Moment, t: &Transcript) -> Result<MomentView> {
+    Ok(MomentView {
         id: rec.manifest.id.clone(),
         title: rec.manifest.title.clone(),
         path: rec.dir.clone(),
         t_ms: at.t_ms,
-        frame: frame_at(rec, at, &t, false)?,
-        marks: rec.marks(&t, &[], Some(at)).into_iter().map(|m| m.annotation).collect(),
-        said: said_around(&t, at.t_ms),
-    };
+        frame: frame_at(rec, at, t, false)?,
+        marks: rec.marks(t, &[], Some(at)).into_iter().map(|m| m.annotation).collect(),
+        said: said_around(t, at.t_ms),
+    })
+}
+
+fn show_moment(rec: &Recording, at: &Moment, json: bool) -> Result<String> {
+    let t = rec.transcript()?;
+    let view = moment_view(rec, at, &t)?;
     if json {
         return Ok(serde_json::to_string(&view)? + "\n");
     }
@@ -370,37 +356,52 @@ fn timeline(marks: &[Annotation], frames: &[FrameRow], asked: Option<u64>, said:
 
 fn transcript(lib: &Library, a: TranscriptArgs) -> Result<String> {
     let (rec, at) = lib.resolve(&a.of.recording)?;
-    let (from, to) = match &at {
-        Some(_) if a.from.is_some() || a.to.is_some() => return Err(usage("give a moment after the @, or --from and --to, not both")),
-        Some(at) => (at.t_ms.saturating_sub(WORDS_AROUND_MS), at.t_ms + WORDS_AROUND_MS),
-        None => (rec.time(a.from.unwrap_or(0))?.t_ms, a.to.unwrap_or(u64::MAX)),
-    };
-    if from >= to {
-        return Err(usage("--from must be before --to"));
-    }
-    let whole = rec.transcript()?;
-    let speakers = whole.speaker_ids(&a.speaker).map_err(|name| {
-        let known: Vec<String> = whole.speakers.iter().map(|s| format!("{} ({})", s.label, s.id)).collect();
-        QueryError::NotFound(format!("no speaker {name:?} in {}; it has {}", rec.manifest.id, known.join(", ")))
-    })?;
-    let t = whole.slice(from, to, &speakers);
+    let (from, to) = span(&rec, at.as_ref(), a.from, a.to)?;
+    let t = said(&rec, &rec.transcript()?, from, to, &a.speaker)?;
     if t.segments.is_empty() {
         eprintln!("nothing was said there");
     }
     Ok(match if a.json { Format::Json } else { a.format } {
-        Format::Text => t.lines().iter().map(|l| line_text(l, &t) + "\n").collect(),
+        Format::Text => transcript_text(&t),
         Format::Vtt => captions::render_vtt(&t),
         Format::Srt => captions::render_srt(&t),
-        Format::Json => {
-            let slice = TranscriptSlice {
-                id: rec.manifest.id.clone(),
-                path: rec.dir.join(&rec.manifest.transcript.file),
-                segments: t.lines(),
-                speakers: t.speakers,
-            };
-            serde_json::to_string(&slice)? + "\n"
-        }
+        Format::Json => serde_json::to_string(&transcript_slice(&rec, t))? + "\n",
     })
+}
+
+/// The part of a recording to read: around its moment, or between two times.
+pub fn span(rec: &Recording, at: Option<&Moment>, from: Option<u64>, to: Option<u64>) -> Result<(u64, u64)> {
+    let (from, to) = match at {
+        Some(_) if from.is_some() || to.is_some() => return Err(usage("give a moment after the @, or a start and an end, not both")),
+        Some(at) => (at.t_ms.saturating_sub(WORDS_AROUND_MS), at.t_ms + WORDS_AROUND_MS),
+        None => (rec.time(from.unwrap_or(0))?.t_ms, to.unwrap_or(u64::MAX)),
+    };
+    if from >= to {
+        return Err(usage("the start must be before the end"));
+    }
+    Ok((from, to))
+}
+
+/// What the named speakers said between two times.
+pub fn said(rec: &Recording, whole: &Transcript, from: u64, to: u64, speakers: &[String]) -> Result<Transcript> {
+    let speakers = whole.speaker_ids(speakers).map_err(|name| {
+        let known: Vec<String> = whole.speakers.iter().map(|s| format!("{} ({})", s.label, s.id)).collect();
+        QueryError::NotFound(format!("no speaker {name:?} in {}; it has {}", rec.manifest.id, known.join(", ")))
+    })?;
+    Ok(whole.slice(from, to, &speakers))
+}
+
+pub fn transcript_text(t: &Transcript) -> String {
+    t.lines().iter().map(|l| line_text(l, t) + "\n").collect()
+}
+
+pub fn transcript_slice(rec: &Recording, t: Transcript) -> TranscriptSlice {
+    TranscriptSlice {
+        id: rec.manifest.id.clone(),
+        path: rec.dir.join(&rec.manifest.transcript.file),
+        segments: t.lines(),
+        speakers: t.speakers,
+    }
 }
 
 fn marks(lib: &Library, a: MarksArgs) -> Result<String> {
@@ -434,22 +435,17 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
         (moment, None) => moment,
     };
     let t = rec.transcript()?;
-    let key_rows = || rec.manifest.frames.iter().map(|f| rec.key_frame_row(f, &t));
     let rows: Vec<FrameRow> = match &at {
         at if a.crop => {
             let drawn = at.as_ref().and_then(|at| rec.annotation(at));
             vec![crop_at(&rec, drawn.ok_or_else(|| usage("--crop needs a drawing or mark after the @, such as latest@a1"))?, &t)?]
         }
         None if a.window.is_some() || a.exact => return Err(usage("--window and --exact need a time: use --near, or name a moment after the @")),
-        None => key_rows().collect(),
-        Some(at) => {
-            let pick = frame_at(&rec, at, &t, a.exact)?;
-            let window = a.window.unwrap_or(0);
-            let mut rows: Vec<FrameRow> = key_rows().filter(|r| a.window.is_some() && r.t_ms.abs_diff(at.t_ms) <= window && r.path != pick.path).collect();
-            rows.push(pick);
-            rows.sort_by_key(|r| r.t_ms);
-            rows
-        }
+        None => rec.manifest.frames.iter().map(|f| rec.key_frame_row(f, &t)).collect(),
+        Some(at) => match a.window {
+            Some(window) => frames_near(&rec, at, window, &t, a.exact)?,
+            None => vec![frame_at(&rec, at, &t, a.exact)?],
+        },
     };
     if a.json {
         return json_rows(&rows);
@@ -460,45 +456,32 @@ fn frames(lib: &Library, a: FramesArgs) -> Result<String> {
 }
 
 fn search(lib: &Library, a: SearchArgs) -> Result<String> {
-    if showtell_core::slice::words_only(&a.query).is_empty() {
-        return Err(usage("the query has no words in it"));
-    }
-    let found = lib.recordings();
+    let mut found = lib.search(&a.query, &a.speaker, &Filter::default())?;
     warn_skipped(&found.skipped);
-    let (mut hits, mut searched) = (vec![], 0);
-    for rec in &found.recordings {
-        let t = match rec.transcript() {
-            Ok(t) => t,
-            Err(e) => {
-                warn_skipped(&[e]);
-                continue;
-            }
-        };
-        searched += 1;
-        // A speaker in one recording may be missing from the next.
-        let Ok(speakers) = t.speaker_ids(&a.speaker) else { continue };
-        hits.extend(rec.search(&t, &a.query, &speakers).into_iter().map(|h| (made(&rec.manifest.created_at), t.speaker_label(&h.speaker).to_owned(), h)));
+    if found.hits.is_empty() {
+        return Err(QueryError::NotFound(nobody_says(lib, &a.query, found.searched)).into());
     }
-    if hits.is_empty() {
-        return Err(QueryError::NotFound(format!("nobody says {:?} in the {searched} recordings searched in {}", a.query, lib.root().display())).into());
-    }
-    if hits.len() > a.limit {
-        eprintln!("showing {} of {} matches; use --limit for more", a.limit, hits.len());
-        hits.truncate(a.limit);
+    if found.hits.len() > a.limit {
+        eprintln!("showing {} of {} matches; use --limit for more", a.limit, found.hits.len());
+        found.hits.truncate(a.limit);
     }
     if a.json {
-        return json_rows(&hits.into_iter().map(|(_, _, h)| h).collect::<Vec<_>>());
+        return json_rows(&found.hits);
     }
     let mut out = String::new();
     let mut shown = None;
-    for (made, who, h) in &hits {
+    for h in &found.hits {
         if shown != Some(&h.path) {
-            let _ = writeln!(out, "{} ({made})", h.title);
+            let _ = writeln!(out, "{} ({})", h.title, made(&h.created_at));
             shown = Some(&h.path);
         }
-        let _ = writeln!(out, "  {}@{} {who}: {}", h.id, format_time(h.t_ms), h.text);
+        let _ = writeln!(out, "  {}@{} {}: {}", h.id, format_time(h.t_ms), h.speaker_label, h.text);
     }
     Ok(out)
+}
+
+pub fn nobody_says(lib: &Library, query: &str, searched: usize) -> String {
+    format!("nobody says {query:?} in the {searched} recordings searched in {}", lib.root().display())
 }
 
 /// `/abs/frames/f02.png a1`, with the distance when another time was asked for.
@@ -531,17 +514,13 @@ fn made(created_at: &str) -> String {
     format!("{} UTC", created_at.get(..16).unwrap_or(created_at).replace('T', " "))
 }
 
-fn now_ms() -> i128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i128).unwrap_or(0)
-}
-
 /// The name a unit enum has in the bundle's JSON.
-fn name(v: &impl Serialize) -> String {
+pub fn name(v: &impl Serialize) -> String {
     serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// A JSON array with one element a line: cheaper to read than indented JSON, and it greps.
-fn json_rows<T: Serialize>(rows: &[T]) -> Result<String> {
+pub fn json_rows<T: Serialize>(rows: &[T]) -> Result<String> {
     let lines: Vec<String> = rows.iter().map(serde_json::to_string).collect::<Result<_, _>>()?;
     Ok(if lines.is_empty() { "[]\n".into() } else { format!("[\n{}\n]\n", lines.join(",\n")) })
 }
