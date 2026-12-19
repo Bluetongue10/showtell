@@ -94,3 +94,23 @@ fn an_import_gets_a_constant_rate_and_a_frame_of_every_screen() {
     let (first, last) = ffmpeg::stream_span(&dir.join("video.mp4"), "v:0").unwrap().unwrap();
     assert!(first == 0.0 && last > 29.9, "the last picture is held to the end: {first} {last}");
 }
+
+#[test]
+fn an_import_that_fails_leaves_no_folder_behind() {
+    let s = Scratch::new("broken", 1);
+    let video = s.0.join("video.mp4");
+    // Its header can be read, and none of its pictures.
+    let mut bytes = std::fs::read(&video).unwrap();
+    let pictures = bytes.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+    let header = bytes.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    assert!(pictures < header);
+    bytes[pictures..header].fill(0);
+    std::fs::write(&video, bytes).unwrap();
+    let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transcripts/demo.srt");
+    let library = s.0.join("library");
+    for _ in 0..2 {
+        importer::import_media(&video, &srt, &library, None, Default::default()).unwrap_err();
+        let left: Vec<_> = std::fs::read_dir(&library).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}

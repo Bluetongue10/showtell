@@ -59,7 +59,10 @@ pub fn claim_dir(library: &Path, local_stamp: &str, title: &str, id: &str) -> an
         // Making the folder fails when it exists, so two recordings never get the same one.
         match std::fs::create_dir(&dir) {
             Ok(()) => {
-                std::fs::write(dir.join(OWNER_FILE), id).with_context(|| format!("writing in {}", dir.display()))?;
+                if let Err(e) = std::fs::write(dir.join(OWNER_FILE), id) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(e).with_context(|| format!("writing in {}", dir.display()));
+                }
                 return Ok(dir);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}

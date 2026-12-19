@@ -405,7 +405,7 @@ The bundle stays `showtell.bundle/v1`. Nothing has shipped, so meeting support g
   frames/  contact-sheet.png    as in PLAN.md
 ```
 
-The folder is named after the minute the recording started and its title. When another recording already has that name, the new folder ends in `-2`, then `-3` and so on, as in `2026-12-16_2231_checkout-sync-2.showtell`. No recording or import ever writes into another one's folder, even when two are processed at the same time. Processing a kept capture again, with Retry or `showtell process`, replaces the bundle that capture made before. Until `manifest.json` is there, the hidden file `.recording-id` says which recording a folder is for.
+The folder is named after the minute the recording started and its title. When another recording already has that name, the new folder ends in `-2`, then `-3` and so on, as in `2026-12-16_2231_checkout-sync-2.showtell`. No recording or import ever writes into another one's folder, even when two are processed at the same time. Processing a kept capture again, with Retry or `showtell process`, replaces the bundle that capture made before. Until `manifest.json` is there, the hidden file `.recording-id` says which recording a folder is for. An import that fails takes its folder away again, because importing once more starts a new one.
 
 These fields are new in `manifest.json`:
 
