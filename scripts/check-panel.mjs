@@ -299,6 +299,8 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 
 	// 10. The live preview: the source that would record refreshes about once a second, other displays far less,
 	// one request at a time per source, and nothing is asked for while recording, hidden, or off the setup screen.
+	/** Moves the page's clock ahead, so its timers come due without the wait. */
+	const skip = `(ms) => { const now = performance.now.bind(performance); performance.now = () => now() + ms; return true; }`;
 	const inFlightOk = (log) => {
 		const by = Object.groupBy(log, (s) => s.area);
 		return Object.values(by).every((xs) => xs.every((s, i) => i === 0 || s.start >= xs[i - 1].end));
@@ -340,6 +342,23 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await sleep(300);
 	log = (await stills()).filter((s) => s.start > t0);
 	check(log.length >= 1, `preview: it resumes as soon as the window shows again (${log.length})`);
+
+	// The backend grabs two stills at once, so with several monitors the page takes turns and no card stays blank.
+	const thumbs = () => evaluate(`[...document.querySelectorAll(".disp-cards .thumb")].map((t) => t.dataset.still.split(":")[1] + (t.complete && t.naturalWidth > 0 && t.getClientRects().length ? "" : " blank")).join()`);
+	await viewport(1700, 900);
+	for (const [src, want] of [["three", "1,2,3"], ["four", "DP-1,DP-2,DP-3,HDMI-1"]]) {
+		await open(`index.html?phase=idle&src=${src}`, SETUP);
+		await sleep(1500);
+		log = await stills();
+		check((await thumbs()) === want && log.every((s) => !s.refused), `preview with ${src} monitors: every card has its thumbnail within 1.5 s, and no request is refused (${await thumbs()}; ${log.filter((s) => s.refused).length} refused)`);
+	}
+	// Something else takes both slots for 400 ms just as the cards are due.
+	t0 = await evaluate("performance.now()") + 15000;
+	await mock(`(async () => { for (let i = 0; i < 4; i++) { const two = [1, 2].map(() => m.invoke("preview_source", { area: [9, 9, 9, 9], maxEdge: 240 }).catch(() => {})); if (!i) (${skip})(15000); await Promise.all(two); } return true; })()`);
+	await sleep(2000);
+	const turns = Object.values(Object.groupBy((await stills()).filter((s) => s.start >= t0 && s.maxEdge === 240 && s.area !== "9,9,9,9"), (s) => s.area));
+	check(turns.length === 3 && turns.some((xs) => xs[0].refused) && turns.every((xs) => !xs.at(-1).refused && xs.length <= 3), `preview: a card refused because the backend was busy is asked for again in about a second, not 15 (${turns.map((xs) => xs.map((s) => (s.refused ? "refused" : "ok")).join(" then ")).join("; ")})`);
+	await viewport(1280, 800);
 
 	await open("index.html?phase=review", `!!document.querySelector(".rv-title")`);
 	await sleep(1500);

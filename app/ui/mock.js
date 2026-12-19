@@ -121,6 +121,7 @@ if (SRC === "three") sources.displays = [
 	{ id: "2", name: "LG 4K", main: false, x: 1440, y: 0, width: 3840, height: 2160, pixel_width: 3840, pixel_height: 2160 },
 	{ id: "3", name: "Dell Vertical", main: false, x: 5280, y: 0, width: 1080, height: 1920, pixel_width: 1080, pixel_height: 1920 },
 ];
+if (SRC === "four") sources.displays = ["DP-1", "DP-2", "DP-3", "HDMI-1"].map((id, i) => ({ id, name: id, main: i === 0, x: 1920 * i, y: 0, width: 1920, height: 1080, pixel_width: 1920, pixel_height: 1080 }));
 if (SRC === "many") sources.windows = Array.from({ length: 30 }, (_, i) => ({ id: String(5000 + i), app: ["Google Chrome", "Slack", "Finder", "Xcode"][i % 4], title: `Window number ${i + 1}`, x: 0, y: 0, width: 1200, height: 800, pixel_width: 2400, pixel_height: 1600, pid: 600 + i }));
 if (SRC === "long") {
 	sources.windows = [

@@ -283,7 +283,12 @@ document.fonts.addEventListener("loadingdone", fit);
 // refreshes about once a second, the other display cards every 15 s, and nothing is asked for outside the
 // visible setup screen. The backend refuses too, so a hidden or recording panel grabs nothing.
 const PREVIEW_EVERY = { live: 1000, card: 15000 };
-/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, at, max }`. */
+/** The shortest wait before asking again for a still that was refused. "paused" also means the backend was busy, which passes quickly. */
+const RETRY = { paused: 1000, failed: 5000 };
+/** The backend grabs two stills at once and refuses a third, so the page waits for a free slot instead. */
+const MAX_GRABS = 2;
+let grabs = 0;
+/** Stills by source key ("display:HDMI-1"): `{ image, tag, width, height, taken_ms, busy, next, max }`. */
 const stills = new Map();
 /** The backend's last word when it could not give a still: `{ kind: "unsupported" | "failed", message }`. */
 let previewNote = null;
@@ -315,11 +320,10 @@ function fetchStill(job) {
 	const s = stills.get(job.key) || {};
 	stills.set(job.key, s);
 	// A source that was a card and is now the preview needs a larger still at once.
-	const age = performance.now() - (s.at ?? -Infinity);
-	if (s.busy || age < 0 || (age < job.every && s.max === job.max)) return;
-	s.busy = true;
-	s.at = performance.now();
-	s.max = job.max;
+	const now = performance.now();
+	if (s.busy || grabs >= MAX_GRABS || (s.max === job.max && now < s.next)) return;
+	Object.assign(s, { busy: true, next: now + job.every, max: job.max });
+	grabs++;
 	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag })
 		.then((still) => {
 			// No image means it would look the same as the one we have.
@@ -328,14 +332,18 @@ function fetchStill(job) {
 		})
 		.catch((err) => {
 			if (err?.kind === "unsupported" || err?.kind === "failed") previewNote = err;
-			if (err?.kind === "failed") s.at = performance.now() + 4000;
+			if (err?.kind === "paused") s.next = performance.now() + RETRY.paused;
+			if (err?.kind === "failed") s.next = Math.max(s.next, performance.now() + RETRY.failed);
 		})
 		.finally(() => {
 			s.busy = false;
+			grabs--;
 			paintPreview();
+			fetchDueStills();
 		});
 }
 
+/** The preview comes first in the list, so it takes the next free slot before any card. */
 function fetchDueStills() {
 	for (const job of previewJobs()) fetchStill(job);
 }
