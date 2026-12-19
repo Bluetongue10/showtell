@@ -481,7 +481,7 @@ pub fn attach_transcript(app: AppHandle, path: String, file: String) -> R<Value>
     Ok(json!({ "offset_ms": al.offset_ms, "matched_words": al.matched_words, "confidence": al.confidence }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_media(app: AppHandle, video: String, transcript: String) -> R<String> {
     let cadence = core(&app).lock().unwrap().settings.screenshot_cadence;
     let dir = showtell_media::importer::import_media(&repo_path(&video), &repo_path(&transcript), &library_dir(), None, cadence).map_err(e)?;

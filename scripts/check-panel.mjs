@@ -522,6 +522,9 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	dlg = await dialog();
 	check(dlg.bad === "", "import: typing the missing file clears its mark");
 	await press("Enter");
+	await press("Escape");
+	const button = await evaluate(`(({ textContent: says, disabled }) => ({ says, disabled }))(document.querySelector('#modal.open [data-act="import"]'))`);
+	check(button.says === "Importing…" && button.disabled, `import: until it is done the dialog stays and says so (${JSON.stringify(button)})`);
 	await waitFor(`!!document.querySelector(".rv-title")`, "the imported bundle to open in review");
 	check(JSON.stringify(await imports()) === `[{"video":"/tmp/call.mp4","transcript":"/tmp/call.vtt"}]`, `import: both files go to the backend as text, and the new bundle opens (${JSON.stringify(await imports())})`);
 	await open("index.html?phase=idle", SETUP);

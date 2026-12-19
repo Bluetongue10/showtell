@@ -330,7 +330,8 @@ const handlers = {
 	set_title: ({ title }) => { manifest.title = title; },
 	set_mark_label: ({ id, label }) => { const m = manifest.annotations.find((a) => a.id === id); if (m) m.label = label; },
 	attach_transcript: ({ file }) => ({ offset_ms: 1800, matched_words: 2875, confidence: "high", file }),
-	import_media: ({ video, transcript }) => {
+	import_media: async ({ video, transcript }) => {
+		await new Promise((done) => setTimeout(done, 300));
 		for (const [name, path] of Object.entries({ video, transcript })) {
 			if (typeof path !== "string") throw `invalid args \`${name}\` for command \`import_media\`: invalid type: ${JSON.stringify(path) ?? "missing"}, expected a string`;
 			if (!path) throw `${name}: No such file or directory`;

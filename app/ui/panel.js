@@ -522,13 +522,16 @@ export function toast({ text, detail, bad }) {
 	setTimeout(() => el.remove(), 2600);
 }
 
+/** Stays open while its action runs, because that cannot be cancelled. An action with a `busy` label shows it meanwhile. */
 export function openDialog({ title, body, actions, onAction }) {
 	modal.innerHTML = `<div class="retro"><div class="titlebar"><span>${esc(title)}</span><span class="grow"></span><span class="ctl"><i data-act="cancel"></i></span></div>
 		<div class="body">${body}</div>
 		<div class="actions">${actions.map((a) => `<button class="rbtn ${a.def ? "def" : ""}" data-act="${a.act}">${esc(a.label)}</button>`).join("")}</div></div>`;
 	modal.classList.add("open");
 	const close = () => { modal.classList.remove("open"); modal.innerHTML = ""; };
+	let working = false;
 	modal.onclick = async (e) => {
+		if (working) return;
 		const act = e.target.closest("[data-act]")?.dataset.act;
 		if (!act) return;
 		if (act === "cancel") return close();
@@ -538,10 +541,17 @@ export function openDialog({ title, body, actions, onAction }) {
 			return blank.focus();
 		}
 		const values = Object.fromEntries([...modal.querySelectorAll("input[name]")].map((i) => [i.name, i.value.trim()]));
-		for (const b of modal.querySelectorAll("button")) b.disabled = true;
-		try { await onAction(act, values); close(); } catch { for (const b of modal.querySelectorAll("button")) b.disabled = false; }
+		const { label, busy } = actions.find((a) => a.act === act);
+		const button = modal.querySelector(`.actions [data-act="${act}"]`);
+		const work = (on) => {
+			working = on;
+			for (const b of modal.querySelectorAll("button")) b.disabled = on;
+			button.textContent = on && busy ? busy : label;
+		};
+		work(true);
+		try { await onAction(act, values); close(); } catch { work(false); }
 	};
-	modal.onkeydown = (e) => { if (e.key === "Escape") close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
+	modal.onkeydown = (e) => { if (e.key === "Escape" && !working) close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
 	modal.oninput = (e) => e.target.removeAttribute("aria-invalid");
 	modal.querySelector("input")?.focus();
 }
@@ -552,7 +562,7 @@ function importDialog() {
 		body: `Make a bundle from a recording you already have and its transcript. Both files are needed.
 			<label class="rlabel">Video file<input class="rfield" name="video" placeholder="/path/to/call.mp4" required></label>
 			<label class="rlabel">Transcript (.vtt, .srt, .txt)<input class="rfield" name="transcript" placeholder="/path/to/call.zoom.vtt" required></label>`,
-		actions: [{ act: "cancel", label: "Cancel" }, { act: "import", label: "Import", def: true }],
+		actions: [{ act: "cancel", label: "Cancel" }, { act: "import", label: "Import", busy: "Importing…", def: true }],
 		onAction: async (_, v) => {
 			const path = await call("import_media", v);
 			await call("open_bundle", { path });
