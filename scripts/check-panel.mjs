@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The setup screen (what will record, the live preview, the source cards and window list, the rail of settings,
-// the library drawer, keyboard and fit), the capsule's fallback and notice text, the review header, and the draw
-// surface's mapping from screen to video pixels. Runs the UI on its browser mock in headless Chrome.
+// the library drawer, keyboard and fit), the capsule's fallback and notice text, the review header, the draw
+// surface's mapping from screen to video pixels, and the typeface of every window. Runs the UI on its browser mock in headless Chrome.
 //   node scripts/check-panel.mjs [--shots dir] [ui-dir]   (default app/ui; --shots saves a screenshot per scenario)
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -873,4 +873,61 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(JSON.stringify(at) === "[960,600]", `a mark at window point 640,400 lands at video pixel 960,600 (${at})`);
 	const pin = await evaluate(`document.querySelector(".pin")?.style.left`);
 	check(pin === "640px", `the mark's pin shows where the pointer was (${pin})`);
+
+	// 9. Every window sets all its text in Geist, except the command for the agent, which is in Geist Mono.
+	// Both the family the CSS asks for and the font the glyphs came from count, so a font file that does not load,
+	// or a character Geist does not have, fails too.
+	await send("DOM.enable");
+	await send("CSS.enable");
+	const typefaces = async () => {
+		const found = await evaluate(`(() => {
+			const shown = (el) => el.checkVisibility() && el.getClientRects().length > 0;
+			const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join("") || el.value || el.placeholder || "";
+			return [...document.querySelectorAll("body, body *")].filter((el) => !["SCRIPT", "STYLE"].includes(el.tagName) && own(el) && shown(el)).map((el, i) => {
+				el.dataset.typeface = i;
+				const style = getComputedStyle(el);
+				return { i, text: own(el).slice(0, 40), command: !!el.closest(".terminal .task, .terminal .inner"), family: style.fontFamily.split(",")[0].replaceAll('"', ""), digits: style.fontVariantNumeric, heading: !!el.closest(".heading") };
+			});
+		})()`);
+		const { root } = await send("DOM.getDocument", { depth: 0 });
+		for (const t of found) {
+			const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-typeface="${t.i}"]` });
+			t.drawn = (await send("CSS.getPlatformFontsForNode", { nodeId })).fonts.map((f) => f.familyName + (f.isCustomFont ? "" : " (system)"));
+		}
+		return found;
+	};
+	// The placeholder in the preview goes when the first still comes, so the texts are read after that.
+	const STILL = `${SETUP} && !document.getElementById("live-img").hidden`;
+	const SETUP_TYPE = "index.html?phase=idle", REVIEW = `!!document.querySelector("#rv-list").children.length`, CENTRED = `!!document.querySelector(".centred")`;
+	for (const [name, path, ready, ...clicks] of [
+		["setup", SETUP_TYPE, STILL],
+		["setup in Meeting", `${SETUP_TYPE}&mode=meeting`, STILL],
+		["setup with a closed window", `${SETUP_TYPE}&sel=gonewin`, STILL],
+		["the window list", SETUP_TYPE, STILL, "#win-card", '[data-act="refresh-sources"]'],
+		["the custom cadence", SETUP_TYPE, STILL, "#cad-custom"],
+		["the library", SETUP_TYPE, STILL, '[data-act="toggle-library"]'],
+		["the import form", SETUP_TYPE, STILL, '[data-act="toggle-library"]', '#library-drawer [data-act="import"]'],
+		...["countdown", "recording", "paused", "processing"].map((p) => [p, `index.html?phase=${p}`, CENTRED]),
+		["an error", "index.html?phase=error", CENTRED, "summary"],
+		...["transcript", "annotations", "frames"].map((t) => [`review, ${t}`, "index.html?phase=review", REVIEW, `[data-tab="${t}"]`]),
+		...["countdown", "recording", "paused"].map((p) => [`capsule, ${p}`, `capsule.html?phase=${p}&mode=meeting&nocall&notice=Check`, CAP]),
+		["overlay", "overlay.html?mode=meeting", `!!document.querySelector(".ln")`],
+		["overlay as a caption bar", "overlay.html?layout=caption", `!!document.querySelector(".ln2")`],
+		["draw", "draw.html?demo&w=1920&h=1200&shot=assets/clouds-desktop.png", DRAW],
+	]) {
+		await open(path, ready);
+		for (const sel of clicks) await click(sel);
+		await settle();
+		await evaluate("document.fonts.ready.then(() => true)");
+		const text = await typefaces();
+		const wrong = text.filter((t) => {
+			const want = t.command ? "Geist Mono" : "Geist";
+			return t.family !== want || !t.drawn.length || t.drawn.some((f) => f !== want);
+		});
+		check(text.length > 3 && wrong.length === 0, `type, ${name}: all ${text.length} texts are in Geist${wrong.map((t) => ` ["${t.text}" asks for ${t.family}, drawn in ${t.drawn.join(" + ") || "nothing"}]`).join("")}`);
+		const loose = text.filter((t) => /\d/.test(t.text) && !t.heading && t.digits !== "tabular-nums");
+		check(loose.length === 0, `type, ${name}: numbers outside headings have digits of one width${loose.map((t) => ` ["${t.text}"]`).join("")}`);
+	}
+	const kept = await evaluate(`Promise.all(["system.css", "panel.css", "capsule.html", "overlay.html", "draw.html"].map((f) => fetch(f).then((r) => r.text()))).then((all) => [...new Set(all.join().match(/fonts\\/[^)]+/g))].sort())`);
+	check(kept.join() === "fonts/Geist-Variable.woff2,fonts/GeistMono-Variable.woff2", `type: the app loads only Geist and Geist Mono (${kept.join(", ")})`);
 });
