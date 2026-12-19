@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 
-use showtell_core::{align, attach, bundle, import, schema, validate, Import};
+use showtell_core::{align, attach, bundle, import, schema, validate, Cadence, Import};
 use showtell_media::capture::Resolution;
 use showtell_media::sources::{self, SourceSelection};
 
@@ -46,9 +46,18 @@ enum Command {
         title: Option<String>,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// How often to look for a changed screen: lite, balanced, heavy or seconds.
+        #[arg(long, default_value_t)]
+        cadence: Cadence,
     },
     /// Run processing again on a kept capture (`~/Recordings/showtell/.work/<id>`).
-    Process { work_dir: PathBuf },
+    Process {
+        work_dir: PathBuf,
+        /// How often to look for a changed screen: lite, balanced, heavy or seconds.
+        /// Defaults to the cadence the capture was made with.
+        #[arg(long)]
+        cadence: Option<Cadence>,
+    },
     /// List connected monitors and open application windows.
     Sources {
         /// Print machine-readable JSON.
@@ -71,6 +80,9 @@ enum Command {
         /// Window ID to record (see `showtell sources`).
         #[arg(long, conflicts_with = "display")]
         window: Option<String>,
+        /// How often to look for a changed screen: lite, balanced, heavy or seconds.
+        #[arg(long, default_value_t)]
+        cadence: Cadence,
         /// Add a box and a mark halfway through, to exercise frame rendering.
         #[arg(long)]
         demo_annotations: bool,
@@ -108,11 +120,11 @@ fn main() -> ExitCode {
         Command::Schema { kind } => cmd_schema(kind),
         Command::Attach { bundle, file } => cmd_attach(&bundle, &file),
         Command::Sources { json } => cmd_sources(json),
-        Command::Record { seconds, meeting, resolution, display, window, demo_annotations, capture_only } => {
-            cmd_record(seconds, meeting, resolution, display.as_deref(), window.as_deref(), demo_annotations, capture_only)
+        Command::Record { seconds, meeting, resolution, display, window, cadence, demo_annotations, capture_only } => {
+            cmd_record(seconds, meeting, resolution, display.as_deref(), window.as_deref(), cadence, demo_annotations, capture_only)
         }
-        Command::Import { video, transcript, title, out } => cmd_import(&video, &transcript, title.as_deref(), out.as_deref()),
-        Command::Process { work_dir } => cmd_process(&work_dir),
+        Command::Import { video, transcript, title, out, cadence } => cmd_import(&video, &transcript, title.as_deref(), out.as_deref(), cadence),
+        Command::Process { work_dir, cadence } => cmd_process(&work_dir, cadence),
         Command::Toggle => cmd_control("toggle"),
         Command::Draw => cmd_control("draw"),
         Command::Pause => cmd_control("pause"),
@@ -187,16 +199,17 @@ fn cmd_attach(dir: &Path, file: &Path) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_import(video: &Path, transcript: &Path, title: Option<&str>, out: Option<&Path>) -> anyhow::Result<ExitCode> {
+fn cmd_import(video: &Path, transcript: &Path, title: Option<&str>, out: Option<&Path>, cadence: Cadence) -> anyhow::Result<ExitCode> {
     let out = out.map(Path::to_path_buf).unwrap_or_else(showtell_media::pipeline::library_dir);
-    let dir = showtell_media::importer::import_media(video, transcript, &out, title, Default::default())?;
+    let dir = showtell_media::importer::import_media(video, transcript, &out, title, cadence)?;
     println!("{}", dir.display());
     cmd_validate(&dir)
 }
 
-fn cmd_process(work_dir: &Path) -> anyhow::Result<ExitCode> {
+fn cmd_process(work_dir: &Path, cadence: Option<Cadence>) -> anyhow::Result<ExitCode> {
     use showtell_media::{pipeline, session::RecordingSession, transcribe::Engine};
-    let session = RecordingSession::load(work_dir)?;
+    let mut session = RecordingSession::load(work_dir)?;
+    session.screenshot_cadence = cadence.unwrap_or(session.screenshot_cadence);
     let dir = pipeline::library_dir().join(bundle::bundle_dir_name(&session.local_stamp, &session.title));
     let mut last = String::new();
     let result = pipeline::process(&Engine::load, &session, &dir, |p| {
@@ -258,6 +271,7 @@ fn cmd_record(
     resolution: Resolution,
     display: Option<&str>,
     window: Option<&str>,
+    screenshot_cadence: Cadence,
     demo_annotations: bool,
     capture_only: bool,
 ) -> anyhow::Result<ExitCode> {
@@ -283,7 +297,7 @@ fn cmd_record(
     std::fs::create_dir_all(&work_dir)?;
     let mode = if meeting { Mode::Meeting } else { Mode::Walkthrough };
     let title = format!("{} from the CLI", if meeting { "Meeting" } else { "Walkthrough" });
-    let mut session = RecordingSession { id, title, mode, created_at, local_stamp, cfg: cfg.clone(), screenshot_cadence: Default::default(), work_dir: work_dir.clone(), segments: vec![], annotations: vec![] };
+    let mut session = RecordingSession { id, title, mode, created_at, local_stamp, cfg: cfg.clone(), screenshot_cadence, work_dir: work_dir.clone(), segments: vec![], annotations: vec![] };
     let mut capture = FfmpegCapture::new(cfg.clone(), work_dir.join("ffmpeg.log"));
     let mut files = SegmentFiles::in_dir(&work_dir, 1, cfg.system.is_some());
     eprintln!("recording {} at {}x{} for {seconds} s ({})", cfg.source_name(), cfg.width, cfg.height, cfg.backend.label());
@@ -321,7 +335,7 @@ fn cmd_record(
         println!("{}", work_dir.display());
         return Ok(ExitCode::SUCCESS);
     }
-    cmd_process(&work_dir)
+    cmd_process(&work_dir, None)
 }
 
 fn control_socket() -> PathBuf {
@@ -356,6 +370,19 @@ mod tests {
         }
 
         assert!(Cli::try_parse_from(["showtell", "record", "--resolution", "4k"]).is_err());
+    }
+
+    #[test]
+    fn record_process_and_import_take_a_cadence() {
+        let parse = |args: &str| Cli::try_parse_from(args.split(' ')).map(|c| c.command);
+        assert!(matches!(parse("showtell record").unwrap(), Command::Record { cadence: Cadence::Balanced, .. }));
+        assert!(matches!(parse("showtell record --cadence heavy").unwrap(), Command::Record { cadence: Cadence::Heavy, .. }));
+        assert!(matches!(parse("showtell process dir").unwrap(), Command::Process { cadence: None, .. }));
+        assert!(matches!(parse("showtell process dir --cadence lite").unwrap(), Command::Process { cadence: Some(Cadence::Lite), .. }));
+        let Command::Import { cadence, .. } = parse("showtell import v.mp4 --transcript t.vtt --cadence 1.5").unwrap() else { panic!() };
+        assert_eq!(cadence.interval_ms(), 1500);
+        assert!(parse("showtell record --cadence 0").is_err());
+        assert!(parse("showtell record --cadence often").is_err());
     }
 
     #[test]
