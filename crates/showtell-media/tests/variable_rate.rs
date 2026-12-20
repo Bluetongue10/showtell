@@ -13,7 +13,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     /// Holds `video.mp4`: red, then green, then blue, each for `seconds` and each with one picture.
-    /// The sound goes on to the end.
+    /// The sound goes on to the end. It is lossless, because an AAC encoder may add some ms to it, as
+    /// the one on macOS does.
     fn new(name: &str, seconds: u64) -> Scratch {
         let dir = std::env::temp_dir().join(format!("showtell-variable-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -23,7 +24,7 @@ impl Scratch {
             args.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("color={colour}:s=320x200:r=1:d={seconds}")]);
         }
         args.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("anullsrc=r=8000:d={}", seconds * 3)]);
-        args.extend(["-filter_complex", &format!("concat=n=3,select=not(mod(n\\,{seconds}))[v]"), "-map", "[v]", "-map", "3:a", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", ffmpeg::AAC].map(String::from));
+        args.extend(["-filter_complex", &format!("concat=n=3,select=not(mod(n\\,{seconds}))[v]"), "-map", "[v]", "-map", "3:a", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "alac"].map(String::from));
         args.push(dir.join("video.mp4").to_string_lossy().into_owned());
         ffmpeg::run(&args.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
         Scratch(dir)
