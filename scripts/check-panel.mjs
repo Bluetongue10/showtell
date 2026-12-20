@@ -453,7 +453,8 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await click('[data-act="expand-preview"]');
 	t0 = await evaluate("performance.now()");
 	await mock(`m.setSources({ windows: [] })`);
-	await sleep(3000);
+	// The sources may have been listed just before this, and then are not listed again for 3 s.
+	await sleep(5000);
 	v = await seen();
 	check(v.warn === `Window "Terminal — zsh — cargo test" is no longer open; recording ${MAIN} instead.`, `preview of a window: when it closes, the stage says so without focus, even with the preview enlarged (${v.warn})`);
 	check((await liveAreas()).at(-1) === AREA.d1, `preview of a window: once it closes, the preview shows what records instead (${(await liveAreas()).join(" → ")})`);

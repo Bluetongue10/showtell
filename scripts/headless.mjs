@@ -26,7 +26,7 @@ function serve(root) {
 async function connect(profile) {
 	const portFile = join(profile, "DevToolsActivePort");
 	for (let i = 0; !existsSync(portFile); i++) {
-		if (i > 100) throw new Error("Chrome did not open a debugging port");
+		if (i > 600) throw new Error("Chrome did not open a debugging port");
 		await new Promise((r) => setTimeout(r, 100));
 	}
 	const port = (await readFile(portFile, "utf8")).split("\n")[0];

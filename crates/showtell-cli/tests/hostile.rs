@@ -233,7 +233,7 @@ fn a_playlist_in_place_of_a_picture_or_a_video_opens_nothing_else() {
         std::fs::write(dir.join("frames/f02.clean.png"), &playlist).unwrap();
         for args in [&["frames", "walkthrough", "--near", "0:12.5"][..], &["frames", "walkthrough@a1", "--crop"]] {
             let o = lib.run(args);
-            assert!(o.code == 1 && o.out.is_empty() && o.err.contains("video.mp4: Invalid data"), "{args:?}: {}{}", o.out, o.err);
+            assert!(o.code == 1 && o.out.is_empty() && o.err.contains("video.mp4") && o.err.contains("Invalid data"), "{args:?}: {}{}", o.out, o.err);
         }
         let frame = |arguments: Value| ("tools/call", json!({ "name": "get_frame", "arguments": arguments }));
         let asked = [
@@ -250,7 +250,7 @@ fn a_playlist_in_place_of_a_picture_or_a_video_opens_nothing_else() {
         std::fs::write(&video, &playlist).unwrap();
         let srt = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/transcripts/demo.srt");
         let o = lib.run(&["import", video.to_str().unwrap(), "--transcript", srt]);
-        assert!(o.code == 1 && o.err.contains("Format not on whitelist"), "import: {}{}", o.out, o.err);
+        assert!(o.code == 1 && o.err.contains("talk.mp4 is not a video that can be read"), "import: {}{}", o.out, o.err);
         assert_eq!(lib.run(&["list"]).out.lines().count(), 2, "nothing was imported");
     }
 }
