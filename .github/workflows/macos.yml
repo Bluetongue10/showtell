@@ -37,7 +37,7 @@ jobs:
         with:
           key: linux
       - name: cargo test
-        run: cargo test --release --workspace
+        run: cargo test --release --workspace --no-fail-fast
 
   macos:
     runs-on: macos-15
@@ -55,9 +55,10 @@ jobs:
         with:
           key: macos
       - name: cargo build
+        id: build
         run: cargo build --release --workspace
       - name: cargo test
-        run: cargo test --release --workspace
+        run: cargo test --release --workspace --no-fail-fast
       - name: Bundle the app
         working-directory: app
         run: npx --yes @tauri-apps/cli@2 build --bundles app,dmg
@@ -90,6 +91,8 @@ jobs:
           path: ~/Library/Application Support/showtell/models
           key: parakeet-tdt-0.6b-v3-Q8_0
       - name: Smoke test on fixtures and a short capture
+        # Also after a failed test, so that one run shows everything that is wrong.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 25
         run: scripts/ci-macos-smoke.sh
       - uses: actions/upload-artifact@v4
