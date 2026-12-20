@@ -3,6 +3,11 @@
     "active": true,
     "targets": ["app", "dmg"],
     "externalBin": ["binaries/showtell-sck"],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE.md": "NOTICE.md",
+      "../../THIRD-PARTY-LICENSES.md": "THIRD-PARTY-LICENSES.md"
+    },
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",

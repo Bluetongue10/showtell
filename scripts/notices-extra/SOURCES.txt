@@ -1,0 +1,8 @@
+alloc-stdlib 0.2.4 LICENSE https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE
+dlopen2 0.8.2 LICENSE https://raw.githubusercontent.com/OpenByteDev/dlopen2/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE
+objc2-repo LICENSE-MIT.txt https://raw.githubusercontent.com/madsmtm/objc2/7ae07cf7fd238026137ace8e62f94a43cab4870a/LICENSE-MIT.txt (repository head on 2026-12-21; used for block2, dispatch2, objc2 and the objc2-* crates, whose published packages carry no licence text and whose release commits hold only an explanatory LICENSE.md)
+unic-char-property 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT
+unic-char-range 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT
+unic-common 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT
+unic-ucd-ident 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-MIT
+unic-ucd-version 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT

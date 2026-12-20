@@ -78,6 +78,7 @@ jobs:
           app=target/release/bundle/macos/showtell.app
           ls -l "$app/Contents/MacOS"
           test -x "$app/Contents/MacOS/showtell-sck"
+          for f in LICENSE NOTICE.md THIRD-PARTY-LICENSES.md; do test -s "$app/Contents/Resources/$f"; done
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier"

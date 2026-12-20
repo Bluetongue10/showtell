@@ -136,3 +136,14 @@ Meeting:
 4. Stop. Review shows YOU and CALL rows, and `showtell validate ~/Recordings/showtell/<bundle>` prints `ok`.
 
 The [One stroke artwork](assets/logo/) holds the app icon and its recording version, in which the record dot blinks.
+
+## Licence
+
+showtell is MIT licensed. [LICENSE](LICENSE) has the text. Copyright (c) 2026 Kaito Nakamichi. That covers the source, the documentation, the app artwork (the Showtell "Pixel pulse" mark in `assets/logo/`, `app/ui/assets/` and `app/src-tauri/icons/`), the fixtures and the design files.
+
+It builds on other people's work, under their own licences:
+
+- [NOTICE.md](NOTICE.md) covers the Geist fonts (SIL Open Font License 1.1), the speech model and the programs showtell runs but does not ship.
+- [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) has the licence text of every Rust crate and every C and C++ component linked into the app and the CLI. The macOS app carries all three files in `Contents/Resources`.
+- Speech recognition uses NVIDIA's Parakeet TDT 0.6B v3 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted to GGUF and quantised to Q8_0 by handy-computer. The app downloads it on first use. It is not part of this repository or of the app bundle.
+- ffmpeg is a separate program that you install. showtell runs it and does not ship it, so its licence is not part of showtell's.
