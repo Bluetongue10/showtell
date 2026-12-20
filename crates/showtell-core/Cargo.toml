@@ -13,3 +13,6 @@ anyhow.workspace = true
 thiserror.workspace = true
 tiny-skia = "0.12"
 time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

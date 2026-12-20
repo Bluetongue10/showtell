@@ -375,8 +375,39 @@ impl Library {
 /// When a file was written here. A copy or an unpacked zip may keep an old time of writing, or one
 /// ahead of this clock, but is created when it comes.
 fn came(file: &Path) -> Option<SystemTime> {
-    let (now, file) = (SystemTime::now(), file.metadata().ok()?);
-    [file.created(), file.modified()].into_iter().flatten().filter(|t| *t <= now).max()
+    let (now, meta) = (SystemTime::now(), file.metadata().ok()?);
+    [meta.created().ok(), meta.modified().ok(), added(file)].into_iter().flatten().filter(|t| *t <= now).max()
+}
+
+/// When a file was put in its folder, which Finder shows as Date Added. On macOS the time a file was
+/// created does not tell when it came: an old time of writing takes it back along, and Finder copies it.
+#[cfg(target_os = "macos")]
+fn added(file: &Path) -> Option<SystemTime> {
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C, packed(4))]
+    struct Answer {
+        length: u32,
+        added: libc::timespec,
+    }
+    let file = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both are plain integers, for which zero is a value.
+    let (mut ask, mut answer) = unsafe { std::mem::zeroed::<(libc::attrlist, Answer)>() };
+    ask.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    ask.commonattr = libc::ATTR_CMN_ADDEDTIME;
+    // SAFETY: the path ends in a zero byte, and the call writes no more than the size of `answer`.
+    let failed = unsafe { libc::getattrlist(file.as_ptr(), (&raw mut ask).cast(), (&raw mut answer).cast(), size_of::<Answer>(), 0) };
+    let Answer { length, added } = answer;
+    // A disk that does not keep this time gives an error or no time.
+    if failed != 0 || length as usize != size_of::<Answer>() {
+        return None;
+    }
+    SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(added.tv_sec.try_into().ok()?, added.tv_nsec.try_into().ok()?))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn added(_: &Path) -> Option<SystemTime> {
+    None
 }
 
 /// Why each was skipped.
@@ -727,6 +758,27 @@ mod tests {
         assert_eq!(kept(Filter { title: Some("LOGIN button".into()), ..Filter::default() }).len(), 3);
         assert!(kept(Filter { title: Some("checkout".into()), ..Filter::default() }).is_empty());
         assert!(kept(Filter { max_age_ms: Some(0), ..Filter::default() }).is_empty());
+    }
+
+    #[test]
+    fn a_file_comes_when_it_is_put_here_whatever_its_times_say() {
+        let s = Scratch::new();
+        let (old, copy) = (s.0.join("old.mp4"), s.0.join("copy.mp4"));
+        for file in [&old, &copy] {
+            // File times go up in steps of a few ms.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let before = SystemTime::now() - std::time::Duration::from_millis(20);
+            if file == &old {
+                // As from a zip.
+                std::fs::File::create(file).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+            } else {
+                // On macOS this keeps both times, as a copy made in Finder does.
+                std::fs::copy(&old, file).unwrap();
+            }
+            let meta = file.metadata().unwrap();
+            let times = format!("created {:?}, written {:?}, added {:?}", meta.created(), meta.modified(), added(file));
+            assert!(came(file).is_some_and(|t| t >= before), "{}: {times}, and it came after {before:?}", file.display());
+        }
     }
 
     #[test]
