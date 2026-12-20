@@ -224,13 +224,11 @@ Review shows the following:
 - **Timeline.** One lane per speaker, plus lanes for annotations and frames. Click to seek.
 - **Tabs.** Transcript, Annotations and Frames, with search. Transcript rows show inline tags for the marks and drawings made during that line. Click a row to seek.
 - **Actions.** Copy path, Reveal in folder, Export captions .vtt, and Attach transcript….
-- **The "Give this to your agent" panel.** It has a task line you can edit, the prompt that will be copied, and **Copy for agent**. The prompt shows whole when the window has room for it, and scrolls when it does not.
+- **The "Give this to your agent" panel.** It shows the prompt that will be copied, and **Copy for agent**. There is no task field: the prompt only tells an agent how to reference the recording's files. The prompt shows whole when the window has room for it, and scrolls when it does not.
 
-"Copy for agent" copies the prompt exactly as shown. It is the same for every agent, and the user pastes it into the chat they have open. The task line defaults to "Fix the issues marked in the recording.":
+"Copy for agent" copies the prompt exactly as shown. It is the same for every agent, and the user pastes it into the chat they have open. The user adds their own request in the chat, before or after the paste:
 
 ```
-<task line>
-
 Read the recording with these commands, starting with the first. To see the screen, open the pictures of what was drawn or marked, and others only if you need them.
 
 showtell show <id>
@@ -254,7 +252,7 @@ When a recording leaves Processing, showtell tells the user. This covers Meeting
 | Bundle written | Transcript ready | `<title> · <duration>`, for example "Checkout sync with Priya and Sam · 23:41" | **Open review** (also the click action), **Copy for agent**, **Send to** followed by the default app's name |
 | A processing step failed | Processing failed at `<step>` | `<title> · the recording is saved` | **Retry** (also the click action), **Open** |
 
-- **Copy for agent** copies the prompt with the default task, as the Review button does.
+- **Copy for agent** copies the same prompt as the Review button.
 - **Send to** does the same copy, then brings that app to the front: `open -b` on macOS, the app's executable or AUMID on Windows, and its `.desktop` file through `gtk-launch` on Linux. For a CLI app, it opens nothing and the toast says "Paste it into your agent's chat". showtell never types into another app.
 - **Retry** resumes from the failed step, because the raw capture is kept. A failure never writes `manifest.json`, so agents and the MCP server never see a half-written bundle. The Library shows the recording as "needs retry".
 - Cancelled recordings send nothing.
@@ -521,7 +519,7 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 - Controls and names are 12 to 16 px at weights 500 to 600. Details such as sizes, the summary and paths are 11 to 14 px at weight 400, in `graphite`.
 - Digits have one width (`tabular-nums`) everywhere but in headings, so timers, timecodes and sizes line up and do not move as they change. The timer is the largest text on the recording screen (64 px at weight 500).
 - Uppercase labels, such as speakers and timeline lanes, are weight 600 at 0.05 to 0.07em.
-- Geist Mono is only for the prompt the user copies for an agent: the task line and the prompt in Review's dark panel. `scripts/check-panel.mjs` fails when any other text uses it.
+- Geist Mono is only for the prompt the user copies for an agent: the prompt in Review's dark panel. `scripts/check-panel.mjs` fails when any other text uses it.
 - Both faces come from the `geist` npm package 1.10.0, under the SIL Open Font License.
 - The report uses Geist 600 at -0.045em tracking for its large headlines, which is the Jev headline treatment.
 

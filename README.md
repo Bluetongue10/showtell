@@ -1,6 +1,6 @@
 # <img src="assets/logo/logo.svg" width="44" alt=""> showtell
 
-Record a monitor or an open application window, narrate a walkthrough, or capture both sides of a meeting. Draw on the screen and mark moments while recording. Review the video, transcript, and key frames together, then use **Copy for agent** to copy a prompt with your task, and paste it into the chat of any coding agent.
+Record a monitor or an open application window, narrate a walkthrough, or capture both sides of a meeting. Draw on the screen and mark moments while recording. Review the video, transcript, and key frames together, then use **Copy for agent** to copy instructions for referencing the recording, and paste them into the chat of any coding agent.
 
 ## Choose a monitor or window
 
@@ -30,7 +30,7 @@ On the command line, pass `--cadence balanced` for Full or `--cadence lite` for 
 
 ## Use recordings from a coding agent
 
-**Copy for agent** in Review copies one prompt that works in any agent. It holds your task and the `showtell` commands below for that recording, and no speech or pictures. An agent that does not find `showtell` reads the recording's `README.md` instead.
+**Copy for agent** in Review copies one prompt that works in any agent. It tells the agent how to reference the recording's files: the `showtell` commands below for that recording, and no speech or pictures. An agent that does not find `showtell` reads the recording's `README.md` instead.
 
 The `showtell` CLI finds a recording and prints the part an agent needs, as short text with absolute file paths. `latest` and `show` print the folder that holds the frames once, then one short line for each frame with its time, its file name and the drawing or the reason it was taken for. A bundle can have 40 frames, so this keeps the text small. `--json` and `frames --path` print the full path of every frame.
 

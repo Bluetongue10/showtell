@@ -322,9 +322,6 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .terminal.agent { flex: 0 1 auto; min-height: 220px; display: flex; flex-direction: column; }
 .terminal .head { padding: 8px 10px 10px; }
 .terminal .head .grow { flex: 1; }
-.terminal .task { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; height: 32px; background: #2C2822; border-radius: 10px; font-family: var(--f-mono); font-size: 12px; }
-.terminal .task .k { color: var(--rec-hi); }
-.terminal .task input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; color: #FFFFFF; font-family: var(--f-mono); font-size: 12px; }
 .terminal.agent .inner { min-height: 0; padding: 9px 12px; overflow-y: auto; }
 .terminal .inner pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 10.5px; line-height: 1.55; }
 .terminal .foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 4px 2px 8px; font-size: 12px; color: #A39B8C; }

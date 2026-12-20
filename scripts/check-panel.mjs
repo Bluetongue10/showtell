@@ -740,7 +740,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	const review = () => evaluate(`(() => {
 		const box = document.querySelector(".terminal .inner"), copy = document.getElementById("rv-copy").getBoundingClientRect();
 		return { prompt: document.getElementById("rv-preview").textContent, panel: document.querySelector(".terminal.agent").innerText, all: document.body.innerText,
-			task: document.getElementById("rv-task").value, buttons: document.querySelectorAll(".terminal.agent button").length,
+			task: !!document.getElementById("rv-task") || !!document.querySelector(".terminal .task"), buttons: document.querySelectorAll(".terminal.agent button").length,
 			whole: box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth, scrolls: getComputedStyle(box).overflowY === "auto", below: copy.bottom <= document.querySelector(".review").getBoundingClientRect().bottom };
 	})()`);
 	const copied = () => mock(`m.calls.filter((c) => c.cmd.startsWith("copy")).map((c) => c.cmd + ":" + c.args.text)`);
@@ -749,20 +749,19 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await open("index.html?phase=review", `!!document.getElementById("rv-preview")?.textContent`);
 	let g = await review();
 	const lines = g.prompt.split("\n").filter((x) => x.startsWith("showtell "));
-	check(g.prompt.startsWith(`${g.task}\n\n`) && lines.join() === `showtell show ${REC},showtell marks ${REC},showtell frames ${REC}@m1 --crop` && g.prompt.endsWith(README), `review: the prompt is the task, then the commands for this recording, then its README by full path (${lines.join(", ")})`);
+	check(!g.task && g.prompt.startsWith("Read the recording with these commands") && lines.join() === `showtell show ${REC},showtell marks ${REC},showtell frames ${REC}@m1 --crop` && g.prompt.endsWith(README), `review: the card has no task field, and the prompt opens with the reading instructions, then the commands for this recording, then its README by full path (${lines.join(", ")})`);
 	check(g.whole && g.below, "review at 1280×800: the whole prompt shows without scrolling");
 	check(g.buttons === 1 && !/claude|codex|cursor|terminal/i.test(g.all), `review: the panel has one button and no text names a tool or a terminal (${g.all.match(/claude|codex|cursor|terminal/gi) ?? "none"})`);
 	const inside = await evaluate(`import("./api.js").then((api) => api.invoke("load_bundle", { path: "x" })).then(({ manifest, transcript }) => [manifest.title, ...manifest.annotations.map((a) => a.label), ...transcript.segments.map((s) => s.text)].filter((t) => t && document.getElementById("rv-preview").textContent.includes(t)))`);
 	check(inside.length === 0 && g.panel.toLowerCase().includes("paths only"), `review: the prompt holds paths only, with no title, mark label or speech from the recording (${inside.join() || "none"})`);
 	await shot("review-prompt.png");
-	const TASK = 'Fix "$HOME" & the `pay` button';
-	await evaluate(`(() => { const t = document.getElementById("rv-task"); t.value = ${JSON.stringify(TASK)}; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-	g = await review();
 	await click("#rv-copy");
 	await settle();
 	const sent = await copied();
-	check(g.prompt.startsWith(`${TASK}\n\n`) && sent.length === 1 && sent[0] === `copy_text:${g.prompt}`, "review: an edited task goes into the prompt, and Copy for agent copies what is shown");
-	const commands = (annotations) => evaluate(`import("./review.js").then((r) => r.agentPrompt("/b", { id: "R", annotations: ${JSON.stringify(annotations)} }, "T").split("\\n").filter((x) => x.startsWith("showtell ")).join())`);
+	check(sent.length === 1 && sent[0] === `copy_text:${g.prompt}` && g.prompt === g.prompt.trim(), "review: Copy for agent copies exactly what is shown, with no blank line before or after it");
+	const toast = await evaluate(`[...document.querySelectorAll(".toast")].some((t) => t.textContent.includes("Copied the prompt"))`);
+	check(toast, "review: a toast says the prompt was copied");
+	const commands = (annotations) => evaluate(`import("./review.js").then((r) => r.agentPrompt("/b", { id: "R", annotations: ${JSON.stringify(annotations)} }).split("\\n").filter((x) => x.startsWith("showtell ")).join())`);
 	const [none, keyed] = [await commands([]), await commands([{ id: "m1", kind: "mark", at: null }])];
 	check(none === "showtell show R" && keyed === "showtell show R,showtell marks R", `review: a recording without drawings gets no command for them, and a mark without a place is not offered as a close-up (${none} | ${keyed})`);
 	await viewport(960, 640);
@@ -876,7 +875,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 			return [...document.querySelectorAll("body, body *")].filter((el) => !["SCRIPT", "STYLE"].includes(el.tagName) && own(el) && shown(el)).map((el, i) => {
 				el.dataset.typeface = i;
 				const style = getComputedStyle(el);
-				return { i, text: own(el).slice(0, 40), prompt: !!el.closest(".terminal .task, .terminal .inner"), family: style.fontFamily.split(",")[0].replaceAll('"', ""), digits: style.fontVariantNumeric, heading: !!el.closest(".heading") };
+				return { i, text: own(el).slice(0, 40), prompt: !!el.closest(".terminal .inner"), family: style.fontFamily.split(",")[0].replaceAll('"', ""), digits: style.fontVariantNumeric, heading: !!el.closest(".heading") };
 			});
 		})()`);
 		const { root } = await send("DOM.getDocument", { depth: 0 });
