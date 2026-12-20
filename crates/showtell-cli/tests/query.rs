@@ -471,11 +471,15 @@ fn a_manifest_that_is_cut_short_is_named_too() {
     let lib = Lib::new();
     let dir = lib.0.join("short.showtell");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("manifest.json"), "{\"id\": \"SHORT\", ").unwrap();
-    for (code, args) in [(0, ["latest", "--path"]), (1, ["show", "SHORT"])] {
+    std::fs::write(dir.join("manifest.json"), "{\"id\": \"HALF\", ").unwrap();
+    for (code, args) in [(0, ["latest", "--path"]), (1, ["show", "HALF"])] {
         let o = lib.run(&args);
         assert!(o.code == code && o.err.contains("skipped a recording: ") && o.err.contains("short.showtell"), "{args:?}: {} {}", o.code, o.err);
     }
+    // Its folder still names it, and then the answer is why it cannot be shown. `SHORT` does too where
+    // file names ignore case, as on macOS, so the id above is another word.
+    let o = lib.run(&["show", "short"]);
+    assert!(o.code == 3 && o.err.contains("short.showtell/manifest.json: EOF"), "{} {}", o.code, o.err);
     // It was there before the next recording began, so it is not a newer one.
     lib.add("next.showtell", |m| (m.id, m.created_at) = ("NEXT".into(), "2099-01-01T00:00:00Z".into()));
     assert_eq!(lib.run(&["latest", "--path"]).err, "");
