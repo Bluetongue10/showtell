@@ -641,7 +641,9 @@ impl Capture for FfmpegCapture {
         let status = self.child.as_mut()?.try_wait().ok()??;
         // A signal comes from outside, and then the log has nothing on it.
         let log = std::fs::read_to_string(&self.log).unwrap_or_default();
-        let last_words = log.lines().rev().find(|l| !l.trim().is_empty()).filter(|_| status.code().is_some());
+        // ffmpeg 6 and later end with a line that does not name the input, after one that does.
+        let says_what = |l: &&str| !l.trim().is_empty() && !l.starts_with("Error opening input files:");
+        let last_words = log.lines().rev().find(says_what).filter(|_| status.code().is_some());
         Some(last_words.map_or_else(|| format!("ffmpeg ended with {status}"), |l| format!("ffmpeg ended with: {}", l.trim())))
     }
 }
