@@ -1,0 +1,12 @@
+{
+  "name": "showtell",
+  "owner": { "name": "Kaito Nakamichi" },
+  "metadata": { "description": "Coding agent plugins for showtell screen recordings" },
+  "plugins": [
+    {
+      "name": "showtell",
+      "source": "./plugins/claude-code",
+      "description": "Read showtell screen recordings and meetings: what was said, drawn, marked and on screen, found and opened in small steps."
+    }
+  ]
+}

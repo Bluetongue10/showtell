@@ -1,0 +1,12 @@
+{
+  "name": "showtell",
+  "interface": { "displayName": "showtell" },
+  "plugins": [
+    {
+      "name": "showtell",
+      "source": { "source": "local", "path": "./plugins/codex" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+      "category": "Developer Tools"
+    }
+  ]
+}

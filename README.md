@@ -66,6 +66,25 @@ This does two things, and running it again changes nothing:
 - It registers the [MCP server](#mcp-server) with the app's own command, `claude mcp add` or `codex mcp add`. If `showtell` has moved since, the old entry is replaced and keeps its variables. If `claude` or `codex` is not on `PATH`, it says so and skips this part.
 - It writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
 
+### Plugins for Claude Code and Codex
+
+A plugin brings the skill and the MCP server in one install, and the app lists it with its own plugin commands. Pick either the plugin or the two parts above, not both.
+
+```
+showtell integrate claude-code --plugin   # or codex; add --dry-run to see the changes first, --remove to undo
+```
+
+This writes a plugin folder, `showtell-plugin`, in `~/.claude` or `~/.codex` (`CLAUDE_CONFIG_DIR` and `CODEX_HOME` move them), then runs the app's own commands to add it as a marketplace named `showtell` and install the plugin `showtell@showtell`. Running it again changes nothing. The plugin's server is the `showtell` that ran the command, by its full path, and carries `SHOWTELL_LIBRARY` if it was set, so `showtell` need not be on `PATH` for the MCP tools. It also takes out the MCP server and skill file that `showtell integrate <app>` wrote, so the app does not have two. Changes to an existing file keep a `.showtell-backup` of it, and a manifest that is not showtell's, or a marketplace named `showtell` from somewhere else, stops the install with nothing changed. `--remove` uninstalls the plugin and deletes its files, except any you edited. If `claude` or `codex` is not on `PATH`, the files are still written and it says so.
+
+To install straight from this repository instead, run these. The plugin then runs `showtell` from `PATH`, so install the CLI first.
+
+```
+claude plugin marketplace add Bluetongue10/showtell && claude plugin install showtell@showtell
+codex plugin marketplace add Bluetongue10/showtell && codex plugin add showtell@showtell
+```
+
+Both give an agent the `showtell` skill and the 8 MCP tools. The skill says to read a recording in steps, smallest first: find it (`latest`, `list`, `search`), read its timeline, open the frames of drawings and marks first (`marks`, then `show <recording>@a1`, with `frames --crop` for small text), and only then read the transcript by range. Claude Code also gets `/showtell:latest [task]`, `/showtell:find <phrase>` and `/showtell:marks [recording]`. Ask for it by saying "read my latest recording" or "find where I talked about the pay button". Start a new session after installing, so the app loads the plugin. The files are in [`plugins/claude-code`](plugins/claude-code) and [`plugins/codex`](plugins/codex), with the marketplace files in `.claude-plugin/` and `.agents/plugins/`.
+
 ### MCP server
 
 `showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, and opens no network port. `showtell integrate` registers it with Claude Code and Codex. For another app, give it the full path of the binary and the argument `mcp`:

@@ -1,6 +1,7 @@
 //! `showtell integrate`, run against stand-ins for the apps' programs. They keep their list of
 //! servers where the real ones do, in the shape the real ones gave it (Claude Code 2.1.353 and
-//! codex-cli 0.177.4).
+//! codex-cli 0.177.4). Their plugin commands keep what is installed in `market` and `plugin`, and print what
+//! `claude plugin list --json` and `codex plugin list --json` printed.
 #![cfg(unix)]
 
 mod common;
@@ -14,6 +15,19 @@ const EXE: &str = env!("CARGO_BIN_EXE_showtell");
 
 const CLAUDE: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
+if [ "$1" = plugin ]; then
+	[ -e "$HOME/no-plugin-$2" ] && { echo "plugin $2 failed" >&2; exit 1; }
+	market="$HOME/market"
+	case "$2 $3" in
+	"marketplace list") if [ -e "$market" ]; then printf '[{"name":"showtell","source":"directory","path":"%s","installLocation":"%s"}]\n' "$(cat "$market")" "$(cat "$market")"; else echo '[]'; fi; exit ;;
+	"marketplace add") echo "$4" > "$market"; exit ;;
+	"marketplace remove") rm -f "$market"; exit ;;
+	"list "*) if [ -e "$HOME/plugin" ]; then echo '[{"id":"showtell@showtell","version":"0.1.0","scope":"user","enabled":true}]'; else echo '[]'; fi; exit ;;
+	"install "*) touch "$HOME/plugin"; exit ;;
+	"uninstall "*) rm -f "$HOME/plugin"; exit ;;
+	esac
+	exit 2
+fi
 list="$HOME/.claude.json"
 case "$2" in
 remove)
@@ -30,13 +44,28 @@ printf '{"mcpServers":{"showtell":{"type":"stdio","command":"%s","args":["%s"],"
 
 const CODEX: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
+if [ "$1" = plugin ]; then
+	[ -e "$HOME/no-plugin-$2" ] && { echo "plugin $2 failed" >&2; exit 1; }
+	market="$HOME/market"
+	case "$2 $3" in
+	"marketplace list") if [ -e "$market" ]; then printf '{"marketplaces":[{"name":"showtell","root":"%s"}]}\n' "$(cat "$market")"; else echo '{"marketplaces":[]}'; fi; exit ;;
+	"marketplace add") echo "$4" > "$market"; exit ;;
+	"marketplace remove") rm -f "$market"; exit ;;
+	"list "*) if [ -e "$HOME/plugin" ]; then echo '{"installed":[{"pluginId":"showtell@showtell","version":"0.1.0"}]}'; else echo '{"installed":[]}'; fi; exit ;;
+	"add "*) echo "$3" >> "$HOME/plugin"; exit ;;
+	"remove "*) rm -f "$HOME/plugin"; exit ;;
+	esac
+	exit 2
+fi
 list="$HOME/codex.json"
 case "$2" in
 get)
-	[ -e "$list" ] || { echo "Error: No MCP server named 'showtell' found." >&2; exit 1; }
-	cat "$list"; exit ;;
+	[ -e "$list" ] && { cat "$list"; exit; }
+	# Codex lists the server of a plugin as its own.
+	[ -e "$HOME/plugin" ] && { echo '{"name":"showtell","enabled":true,"transport":{"type":"stdio","command":"/in/the/plugin/showtell","args":["mcp"],"env":null}}'; exit; }
+	echo "Error: No MCP server named 'showtell' found." >&2; exit 1 ;;
 remove)
-	rm -f "$list"; exit ;;
+	rm -f "$list" "$HOME/.codex/config.toml"; exit ;;
 esac
 [ -e "$HOME/no-$2" ] && { echo "no space left" >&2; exit 1; }
 shift 3
@@ -44,6 +73,7 @@ env=
 while [ "$1" != -- ]; do env="$env${env:+,}\"${2%%=*}\":\"${2#*=}\""; shift 2; done
 [ -n "$env" ] && env="{$env}"
 printf '{"name":"showtell","enabled":true,"transport":{"type":"stdio","command":"%s","args":["%s"],"env":%s}}' "$2" "$3" "${env:-null}" > "$list"
+mkdir -p "$HOME/.codex"; printf '[mcp_servers.showtell]\n' > "$HOME/.codex/config.toml"
 "#;
 
 /// Each app, its stand-in, where that keeps its list, the folder of the skill, and the commands
@@ -222,4 +252,292 @@ fn nothing_is_registered_when_the_skill_file_is_someone_elses() {
     let ran = h.integrate(&["claude-code"], None);
     assert!(ran.code == 1 && ran.err.contains("does not have one showtell block"), "{}", ran.err);
     assert!(!h.home.join(".claude.json").exists());
+}
+
+// `showtell integrate <app> --plugin`
+
+/// Each app, its program, the folder its plugin is in, the files showtell writes there in the order it names
+/// them, and the commands the spec names.
+struct Plug {
+    app: &'static str,
+    program: &'static str,
+    script: &'static str,
+    root: &'static str,
+    files: [&'static str; 7],
+    add: &'static str,
+    install: &'static str,
+    uninstall: &'static str,
+    unmarket: &'static str,
+}
+
+const PLUGS: [Plug; 2] = [
+    Plug {
+        app: "claude-code",
+        program: "claude",
+        script: CLAUDE,
+        root: ".claude/showtell-plugin",
+        files: [
+            ".claude-plugin/marketplace.json",
+            "plugins/claude-code/.claude-plugin/plugin.json",
+            "plugins/claude-code/skills/showtell/SKILL.md",
+            "plugins/claude-code/commands/latest.md",
+            "plugins/claude-code/commands/find.md",
+            "plugins/claude-code/commands/marks.md",
+            "plugins/claude-code/.mcp.json",
+        ],
+        add: "claude plugin marketplace add",
+        install: "claude plugin install showtell@showtell",
+        uninstall: "claude plugin uninstall showtell@showtell",
+        unmarket: "claude plugin marketplace remove showtell",
+    },
+    Plug {
+        app: "codex",
+        program: "codex",
+        script: CODEX,
+        root: ".codex/showtell-plugin",
+        // Codex has no commands of a plugin, so three files fewer than Claude Code's six, and one more for its server.
+        files: [
+            ".agents/plugins/marketplace.json",
+            "plugins/codex/.codex-plugin/plugin.json",
+            "plugins/codex/skills/showtell/SKILL.md",
+            "plugins/codex/.mcp.json",
+            "",
+            "",
+            "",
+        ],
+        add: "codex plugin marketplace add",
+        install: "codex plugin add showtell@showtell",
+        uninstall: "codex plugin remove showtell@showtell",
+        unmarket: "codex plugin marketplace remove showtell",
+    },
+];
+
+impl Plug {
+    fn files(&self) -> Vec<&'static str> {
+        self.files.iter().copied().filter(|f| !f.is_empty()).collect()
+    }
+
+    fn setup(&self) -> (Home, PathBuf) {
+        let h = Home::new();
+        h.program(self.program, self.script);
+        let root = h.home.join(self.root);
+        (h, root)
+    }
+
+    /// What a first install prints.
+    fn created(&self, root: &std::path::Path) -> String {
+        self.files().iter().map(|f| format!("created {}\n", root.join(f).display())).collect()
+    }
+
+    fn installed(&self, h: &Home) -> bool {
+        h.home.join("plugin").exists()
+    }
+}
+
+fn read(path: impl AsRef<std::path::Path>) -> String {
+    std::fs::read_to_string(path.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", path.as_ref().display()))
+}
+
+#[test]
+fn a_plugin_is_written_and_installed_and_remove_takes_it_out_again() {
+    for p in PLUGS {
+        let (h, root) = p.setup();
+        let (r, market) = (root.display(), h.home.join("market"));
+
+        let dry = h.integrate(&[p.app, "--plugin", "--dry-run"], None);
+        let would: String = p.files().iter().map(|f| format!("would create {}\n", root.join(f).display())).collect();
+        assert_eq!((dry.code, dry.out), (0, format!("{would}would run {} {r}\nwould run {}\n", p.add, p.install)), "{}", dry.err);
+        assert!(!h.home.join(p.root.split('/').next().unwrap()).exists() && !market.exists(), "--dry-run writes nothing");
+
+        let first = h.integrate(&[p.app, "--plugin"], None);
+        assert_eq!((first.code, first.out), (0, format!("{}ran {} {r}\nran {}\n", p.created(&root), p.add, p.install)), "{}", first.err);
+        assert_eq!(read(&market).trim(), root.display().to_string());
+        assert!(p.installed(&h));
+        let server: serde_json::Value = serde_json::from_str(&read(root.join(p.files().last().unwrap()))).unwrap();
+        assert_eq!(server["mcpServers"]["showtell"], serde_json::json!({ "command": EXE, "args": ["mcp"] }));
+        let skill = read(root.join(p.files()[2]));
+        assert!(skill.starts_with("---\nname: showtell\n") && skill.contains("showtell marks"), "{skill}");
+
+        let again = h.integrate(&[p.app, "--plugin"], None);
+        assert_eq!((again.code, again.out), (0, format!("already up to date: {r}\nthe plugin is already installed in {}\n", p.program)));
+
+        let dry = h.integrate(&[p.app, "--plugin", "--remove", "--dry-run"], None);
+        let would: String = p.files().iter().map(|f| format!("would delete {}\n", root.join(f).display())).collect();
+        assert_eq!(dry.out, format!("would run {}\nwould run {}\n{would}", p.uninstall, p.unmarket));
+        assert!(p.installed(&h) && root.join(p.files()[0]).exists());
+
+        let gone = h.integrate(&[p.app, "--plugin", "--remove"], None);
+        let deleted: String = p.files().iter().map(|f| format!("deleted {}\n", root.join(f).display())).collect();
+        assert_eq!((gone.code, gone.out), (0, format!("ran {}\nran {}\n{deleted}", p.uninstall, p.unmarket)), "{}", gone.err);
+        assert!(!p.installed(&h) && !market.exists() && !root.exists(), "nothing is left of the plugin");
+
+        let again = h.integrate(&[p.app, "--plugin", "--remove"], None);
+        assert_eq!(again.out, format!("the plugin is not installed in {}\nnothing to remove: {r}\n", p.program));
+    }
+}
+
+#[test]
+fn the_plugin_replaces_the_server_and_skill_file_that_integrate_wrote() {
+    for (p, (_, _, _, list, _, _, remove)) in PLUGS.iter().zip(APPS) {
+        let (h, root) = p.setup();
+        let (list, skill) = (h.home.join(list), h.home.join(p.root.split('/').next().unwrap()).join("skills/showtell/SKILL.md"));
+        h.integrate(&[p.app], None);
+        assert!(list.exists() && skill.exists());
+
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        let tail = format!("ran {}\nran {remove}\ndeleted {}\n", p.install, skill.display());
+        assert!(ran.code == 0 && ran.out.starts_with(&p.created(&root)) && ran.out.ends_with(&tail.replacen(&format!("ran {}\n", p.install), &format!("ran {} {}\nran {}\n", p.add, root.display(), p.install), 1)), "{}\n{}", ran.out, ran.err);
+        assert!(!list.exists() && !skill.exists() && p.installed(&h));
+
+        // Nothing is left to replace, and `integrate` without the flag is the way back.
+        assert!(h.integrate(&[p.app, "--plugin"], None).out.starts_with("already up to date"));
+        let back = h.integrate(&[p.app], None);
+        assert_eq!(back.code, 0, "{}", back.err);
+        assert!(list.exists() && skill.exists());
+    }
+}
+
+#[test]
+fn a_moved_binary_changes_the_server_in_the_plugin_and_codex_installs_the_plugin_again() {
+    for p in PLUGS {
+        let (h, root) = p.setup();
+        h.integrate(&[p.app, "--plugin"], Some("/my recordings"));
+        let server = root.join(p.files().last().unwrap());
+        let old = read(&server).replace(EXE, "/old/showtell");
+        assert!(old.contains(r#""SHOWTELL_LIBRARY": "/my recordings""#), "{old}");
+        std::fs::write(&server, &old).unwrap();
+
+        let moved = h.integrate(&[p.app, "--plugin"], None);
+        let reinstall = if p.app == "codex" { format!("ran {}\n", p.install) } else { format!("the plugin is already installed in {}\n", p.program) };
+        let backup = format!("{}.showtell-backup", server.display());
+        assert_eq!((moved.code, moved.out), (0, format!("updated {}\nkept the file as it was in {backup}\n{reinstall}", server.display())), "{}", moved.err);
+        assert_eq!(read(&server), old.replace("/old/showtell", EXE), "the library is kept");
+        assert_eq!(read(&backup), old);
+        assert!(h.integrate(&[p.app, "--plugin"], None).out.starts_with("already up to date"));
+    }
+}
+
+#[test]
+fn a_marketplace_or_folder_that_is_someone_elses_stops_the_install_with_nothing_changed() {
+    for p in PLUGS {
+        let (h, root) = p.setup();
+        std::fs::write(h.home.join("market"), "/elsewhere").unwrap();
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert!(ran.code == 1 && ran.err.contains("marketplace named showtell from /elsewhere") && ran.out.is_empty(), "{} {}", ran.out, ran.err);
+        assert!(!root.exists() && !p.installed(&h));
+        // Removing leaves a marketplace that showtell did not add.
+        let gone = h.integrate(&[p.app, "--plugin", "--remove"], None);
+        assert_eq!((gone.code, read(h.home.join("market"))), (0, "/elsewhere".into()), "{}", gone.err);
+        std::fs::remove_file(h.home.join("market")).unwrap();
+
+        let manifest = root.join(p.files()[0]);
+        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        std::fs::write(&manifest, r#"{"name":"another"}"#).unwrap();
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert!(ran.code == 1 && ran.err.contains("is not showtell's") && ran.out.is_empty(), "{} {}", ran.out, ran.err);
+        assert_eq!(read(&manifest), r#"{"name":"another"}"#);
+        assert!(!h.home.join("market").exists() && !root.join(p.files()[2]).exists());
+    }
+}
+
+#[test]
+fn a_failed_command_is_reported_and_the_next_run_does_what_is_left() {
+    for p in PLUGS {
+        let (h, root) = p.setup();
+        // The stand-ins fail a command when a file is there that has its name.
+        let verb = p.install.split(' ').nth(2).unwrap();
+        std::fs::write(h.home.join(format!("no-plugin-{verb}")), "").unwrap();
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert!(ran.code == 1 && ran.err.contains(&format!("`{}` failed: plugin {verb} failed", p.install)), "{}\n{}", ran.out, ran.err);
+        assert!(root.join(p.files()[0]).exists() && h.home.join("market").exists() && !p.installed(&h));
+
+        std::fs::remove_file(h.home.join(format!("no-plugin-{verb}"))).unwrap();
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert_eq!((ran.code, ran.out), (0, format!("already up to date: {}\nran {}\n", root.display(), p.install)), "{}", ran.err);
+
+        // The app cannot say what it has: nothing is changed, and the files stay put.
+        std::fs::write(h.home.join("no-plugin-marketplace"), "").unwrap();
+        let before = read(root.join(p.files()[2]));
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert!(ran.code == 1 && ran.err.contains("failed: plugin marketplace failed"), "{}", ran.err);
+        assert_eq!(read(root.join(p.files()[2])), before);
+    }
+}
+
+#[test]
+fn without_the_apps_program_the_files_are_written_and_the_user_is_told() {
+    for p in PLUGS {
+        let h = Home::new();
+        let root = h.home.join(p.root);
+        let ran = h.integrate(&[p.app, "--plugin"], None);
+        assert_eq!(ran.code, 0, "{}", ran.err);
+        assert_eq!(ran.out, format!("{}{} is not on PATH, so the plugin was not installed. Run this again once it is\n", p.created(&root), p.program));
+
+        let ran = h.integrate(&[p.app, "--plugin", "--remove"], None);
+        let deleted: String = p.files().iter().map(|f| format!("deleted {}\n", root.join(f).display())).collect();
+        assert_eq!(ran.out, format!("{} is not on PATH, so its plugins were not checked\n{deleted}", p.program));
+        assert!(!root.exists());
+    }
+}
+
+#[test]
+fn a_file_of_the_plugin_that_was_edited_stays_when_the_plugin_is_removed() {
+    for p in PLUGS {
+        let (h, root) = p.setup();
+        h.integrate(&[p.app, "--plugin"], None);
+        let skill = root.join(p.files()[2]);
+        std::fs::write(&skill, read(&skill) + "\nMy own line.\n").unwrap();
+
+        let gone = h.integrate(&[p.app, "--plugin", "--remove"], None);
+        assert_eq!(gone.code, 0, "{}", gone.err);
+        assert!(gone.out.ends_with(&format!("kept {}, which is not as showtell wrote it\n", skill.display())), "{}", gone.out);
+        assert!(!p.installed(&h) && read(&skill).ends_with("My own line.\n"));
+        assert!(p.files().iter().filter(|f| root.join(f) != skill).all(|f| !root.join(f).exists()));
+    }
+}
+
+#[test]
+fn the_apps_variable_moves_the_plugin_folder_and_the_library_goes_into_its_server() {
+    for p in PLUGS {
+        let (h, _) = p.setup();
+        let moved = h.home.join("elsewhere");
+        let var = if p.app == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" };
+        let mut c = h.lib.command(&["integrate", p.app, "--plugin"]);
+        c.env("PATH", h.lib.0.join("bin")).env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env(var, &moved).env("SHOWTELL_LIBRARY", "/my recordings");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let server = moved.join("showtell-plugin").join(p.files().last().unwrap());
+        assert!(read(&server).contains("/my recordings"), "{}", read(&server));
+        assert!(!h.home.join(p.root).exists());
+        assert_eq!(read(h.home.join("market")).trim(), moved.join("showtell-plugin").display().to_string());
+    }
+}
+
+#[test]
+fn the_plugin_skill_names_only_commands_flags_and_tools_that_exist() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let skill = read(repo.join("plugins/claude-code/skills/showtell/SKILL.md"));
+    assert_eq!(skill, read(repo.join("plugins/codex/skills/showtell/SKILL.md")));
+    let lib = Lib::new();
+    let help = |args: &[&str]| lib.run(&[args, &["--help"]].concat()).out;
+
+    // Every `showtell <command> ...` line of the skill, with the flags it passes, is a command that takes them.
+    let mut seen = 0;
+    for code in skill.split('`').skip(1).step_by(2).filter(|c| c.starts_with("showtell ")) {
+        let words: Vec<&str> = code.split_whitespace().skip(1).collect();
+        let help = help(&words[..1]);
+        assert!(help.contains("Usage: showtell"), "{code}: {help}");
+        for flag in words.iter().filter(|w| w.starts_with("--")) {
+            assert!(help.contains(flag), "{code}: `showtell {} --help` has no {flag}", words[0]);
+        }
+        seen += 1;
+    }
+    assert!(seen >= 9, "{seen} commands");
+
+    // Every tool of the server is in the skill, and nothing else that looks like one, but two arguments.
+    // `tests/mcp.rs` holds this list against what the server says.
+    let tools: std::collections::BTreeSet<&str> = skill.split('`').skip(1).step_by(2).filter(|c| c.contains('_') && c.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_')).collect();
+    let mut want: std::collections::BTreeSet<&str> = ["list_recordings", "latest_recording", "get_recording", "get_transcript", "get_annotations", "get_frame", "get_frames_near", "search_transcripts"].into();
+    want.extend(["start_ms", "end_ms"]);
+    assert_eq!(tools, want);
 }

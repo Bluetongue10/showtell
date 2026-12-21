@@ -24,7 +24,7 @@ struct Cli {
 enum Command {
     #[command(flatten)]
     Query(query::Query),
-    /// Tell a coding agent about showtell: register the MCP server with it and write a skill file.
+    /// Tell a coding agent about showtell: register the MCP server with it and write a skill file, or install the plugin.
     Integrate(integrate::IntegrateArgs),
     /// Serve the recordings to a coding agent as MCP tools, on stdin and stdout.
     Mcp,

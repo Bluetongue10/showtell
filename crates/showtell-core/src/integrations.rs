@@ -4,6 +4,7 @@
 //! Writing the skill file touches only the text between the showtell markers, so a user's own edits around it
 //! survive an update and a removal.
 
+mod plugin;
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ pub struct App {
     home_var: &'static str,
     home_dir: &'static str,
     servers: Servers,
+    plugin: plugin::Plugin,
 }
 
 pub const APPS: [App; 2] = [
@@ -42,6 +44,25 @@ pub const APPS: [App; 2] = [
             restore: Some(&["mcp", "add-json", "-s", "user", "showtell"]),
             remove: &["mcp", "remove", "-s", "user", "showtell"],
         },
+        plugin: plugin::Plugin {
+            files: &[
+                (".claude-plugin/marketplace.json", include_str!("../../../.claude-plugin/marketplace.json")),
+                ("plugins/claude-code/.claude-plugin/plugin.json", include_str!("../../../plugins/claude-code/.claude-plugin/plugin.json")),
+                ("plugins/claude-code/skills/showtell/SKILL.md", include_str!("../../../plugins/claude-code/skills/showtell/SKILL.md")),
+                ("plugins/claude-code/commands/latest.md", include_str!("../../../plugins/claude-code/commands/latest.md")),
+                ("plugins/claude-code/commands/find.md", include_str!("../../../plugins/claude-code/commands/find.md")),
+                ("plugins/claude-code/commands/marks.md", include_str!("../../../plugins/claude-code/commands/marks.md")),
+            ],
+            mcp: "plugins/claude-code/.mcp.json",
+            // A plugin from a folder is read from there, so edits to its files take effect as they are.
+            lists_plugin_servers: false,
+            copies: false,
+            state: plugin::claude_state,
+            market_add: &["plugin", "marketplace", "add"],
+            market_remove: &["plugin", "marketplace", "remove", "showtell"],
+            install: &["plugin", "install", "showtell@showtell"],
+            uninstall: &["plugin", "uninstall", "showtell@showtell"],
+        },
     },
     App {
         id: "codex",
@@ -53,6 +74,21 @@ pub const APPS: [App; 2] = [
             add: &["mcp", "add", "showtell"],
             restore: None,
             remove: &["mcp", "remove", "showtell"],
+        },
+        plugin: plugin::Plugin {
+            files: &[
+                (".agents/plugins/marketplace.json", include_str!("../../../.agents/plugins/marketplace.json")),
+                ("plugins/codex/.codex-plugin/plugin.json", include_str!("../../../plugins/codex/.codex-plugin/plugin.json")),
+                ("plugins/codex/skills/showtell/SKILL.md", include_str!("../../../plugins/codex/skills/showtell/SKILL.md")),
+            ],
+            mcp: "plugins/codex/.mcp.json",
+            lists_plugin_servers: true,
+            copies: true,
+            state: plugin::codex_state,
+            market_add: &["plugin", "marketplace", "add"],
+            market_remove: &["plugin", "marketplace", "remove", "showtell"],
+            install: &["plugin", "add", "showtell@showtell"],
+            uninstall: &["plugin", "remove", "showtell@showtell"],
         },
     },
 ];
@@ -72,14 +108,18 @@ impl App {
         self.servers.program
     }
 
-    /// The skill file, given how to look up an environment variable.
-    pub fn skill_path(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
+    /// The app's own folder, given how to look up an environment variable.
+    fn home(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
         let set = |name: &str| var(name).filter(|p| !p.as_os_str().is_empty());
-        let home = match set(self.home_var) {
+        Ok(match set(self.home_var) {
             Some(dir) => dir,
             None => set("HOME").context("HOME is not set")?.join(self.home_dir),
-        };
-        Ok(home.join("skills/showtell/SKILL.md"))
+        })
+    }
+
+    /// The skill file.
+    pub fn skill_path(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
+        Ok(self.home(var)?.join("skills/showtell/SKILL.md"))
     }
 }
 

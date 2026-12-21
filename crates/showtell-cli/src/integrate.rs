@@ -1,5 +1,7 @@
 //! `showtell integrate`: tell a coding agent about showtell, by registering its MCP server and
-//! writing a skill file.
+//! writing a skill file, or installing showtell as a plugin.
+
+mod plugin;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,10 +20,18 @@ pub struct IntegrateArgs {
     /// Take the MCP server and showtell's text out again.
     #[arg(long)]
     remove: bool,
+    /// Install showtell as the app's plugin, which brings its MCP server and skill, instead of the MCP
+    /// server and skill file alone. With --remove, take the plugin out. Takes out the server and skill
+    /// file that `showtell integrate` wrote, so that the app does not have two.
+    #[arg(long)]
+    plugin: bool,
 }
 
 pub fn run(a: IntegrateArgs) -> Result<ExitCode> {
     let app = APPS.iter().find(|app| app.id == a.app).context("unknown app")?;
+    if a.plugin {
+        return plugin::run(app, &a);
+    }
     let path = app.skill_path(var)?;
     let exe = std::env::current_exe()?;
     let skill = |mcp: bool| if a.remove { remove(&path) } else { install(&path, &exe, mcp) };
@@ -67,11 +77,7 @@ fn change_skill(change: &Change, a: &IntegrateArgs) -> Result<()> {
         println!("{}: {shown}", if a.remove { "nothing to remove" } else { "already up to date" });
         return Ok(());
     }
-    let (would, did) = match (&change.before, &change.after) {
-        (None, _) => ("create", "created"),
-        (Some(_), None) => ("delete", "deleted"),
-        (Some(_), Some(_)) => ("update", "updated"),
-    };
+    let (would, did) = verbs(change);
     if a.dry_run {
         println!("would {would} {shown}");
         if let Some(after) = &change.after {
@@ -85,6 +91,15 @@ fn change_skill(change: &Change, a: &IntegrateArgs) -> Result<()> {
         println!("kept the file as it was in {}", b.display());
     }
     Ok(())
+}
+
+/// What a change does to its file, as a verb to come and a verb done.
+fn verbs(change: &Change) -> (&'static str, &'static str) {
+    match (&change.before, &change.after) {
+        (None, _) => ("create", "created"),
+        (Some(_), None) => ("delete", "deleted"),
+        (Some(_), Some(_)) => ("update", "updated"),
+    }
 }
 
 fn var(name: &str) -> Option<PathBuf> {

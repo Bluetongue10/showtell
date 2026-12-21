@@ -1,0 +1,25 @@
+{
+  "name": "showtell",
+  "version": "0.1.0",
+  "description": "Read showtell screen recordings and meetings: what was said, drawn, marked and on screen, found and opened in small steps.",
+  "author": { "name": "Kaito Nakamichi" },
+  "homepage": "https://github.com/Bluetongue10/showtell",
+  "repository": "https://github.com/Bluetongue10/showtell",
+  "license": "MIT",
+  "keywords": ["showtell", "screen-recording", "transcript", "mcp"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "showtell",
+    "shortDescription": "Read the user's screen recordings and meetings",
+    "longDescription": "Find a showtell recording, then read what was said, drawn and marked, and look at the frames the user pointed at, in small steps through the showtell commands or its MCP server.",
+    "developerName": "Kaito Nakamichi",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive"],
+    "websiteURL": "https://github.com/Bluetongue10/showtell",
+    "defaultPrompt": [
+      "Read my latest showtell recording and fix what I pointed at.",
+      "Find where I talked about the pay button in my recordings."
+    ]
+  }
+}

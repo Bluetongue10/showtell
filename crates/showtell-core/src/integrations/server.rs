@@ -97,6 +97,10 @@ impl Entry {
 }
 
 impl Registration {
+    pub(super) fn new(program: &'static str, commands: Vec<Vec<String>>) -> Registration {
+        Registration { program, commands, restore: None }
+    }
+
     /// The commands as a shell takes them.
     pub fn lines(&self) -> Vec<String> {
         self.commands.iter().map(|args| self.line(args)).collect()
@@ -155,34 +159,34 @@ fn entry(v: &Value) -> Entry {
     Entry { json: v.clone(), ..serde_json::from_value(v.clone()).unwrap_or_default() }
 }
 
-struct Output {
-    ok: bool,
-    stdout: String,
-    stderr: String,
+pub(super) struct Output {
+    pub ok: bool,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 impl Output {
-    fn said(&self) -> &str {
+    pub fn said(&self) -> &str {
         let said = if self.stderr.trim().is_empty() { &self.stdout } else { &self.stderr };
         said.trim()
     }
 }
 
-fn run(program: &str, args: &[String]) -> Result<Output> {
+pub(super) fn run(program: &str, args: &[String]) -> Result<Output> {
     let out = Command::new(program).args(args).stdin(Stdio::null()).output().with_context(|| format!("running {program}"))?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     Ok(Output { ok: out.status.success(), stdout: text(&out.stdout), stderr: text(&out.stderr) })
 }
 
-fn on_path(program: &str, var: Vars) -> bool {
+pub(super) fn on_path(program: &str, var: Vars) -> bool {
     var("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
-fn utf8(path: &Path) -> Result<String> {
+pub(super) fn utf8(path: &Path) -> Result<String> {
     Ok(path.to_str().with_context(|| format!("{} is not UTF-8, which the app's command needs", path.display()))?.into())
 }
 
-fn words(args: &[&str]) -> Vec<String> {
+pub(super) fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
 
