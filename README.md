@@ -28,6 +28,31 @@ After you stop, showtell looks through the video and adds a key frame each time 
 
 On the command line, pass `--cadence balanced` for Full or `--cadence lite` for Light to `showtell record`, `process` or `import`. It also takes `heavy` (every 0.25 s) and a number of seconds from 0.2 to 10. A bundle holds up to 20 key frames, or 40 when it looks more often than every 0.5 s. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
 
+## Choose the speech model
+
+showtell transcribes on your device. It starts with an English-only model, so you download one language and nothing more. Press **Change** on the **Speech model** row in the setup screen to switch, or use the command line:
+
+```
+showtell models list                      # the models, the one in use (*), and which are on this computer
+showtell models use parakeet-tdt-0.6b-v3  # use another; it downloads the first time a recording is transcribed
+```
+
+| Model | Language | Size | Licence |
+|---|---|---|---|
+| `parakeet-tdt-0.6b-v2` (default) | English only | 730 MB | CC BY 4.0 |
+| `parakeet-tdt-0.6b-v3` | Multilingual, 25 European languages | 740 MB | CC BY 4.0 |
+| `parakeet-tdt_ctc-110m` | English only | 135 MB | CC BY 4.0 |
+
+All three run on an 8 GB computer. To add a model of your own, press **Add model…** in the same dialog, or:
+
+```
+showtell models add ~/models/german.gguf --label "German dictation" --language multilingual --note "German only"
+showtell models add https://example.com/german.gguf --label "German" --sha256 <hex> --use
+showtell models remove german-dictation
+```
+
+A model is a GGUF file that transcribe.cpp 0.6.0 loads and that gives word times, such as another Parakeet model (Whisper does not give word times, so it is refused). A file on your computer is read where it is, and a URL (https only) is downloaded once, on first use, into showtell's models folder. Removing a model you added deletes only that downloaded copy, never a file you pointed to. Each bundle's `transcript.json` names the model that transcribed it. `SHOWTELL_MODEL=/path/to/model.gguf` makes one run use that file whatever is chosen. The licence of a model you add is the one it comes with.
+
 ## Use recordings from a coding agent
 
 **Copy for agent** in Review copies one prompt that works in any agent. It tells the agent how to reference the recording's files: the `showtell` commands below for that recording, and no speech or pictures. An agent that does not find `showtell` reads the recording's `README.md` instead.
@@ -134,7 +159,7 @@ This runs `cargo build --release --workspace` and `npx @tauri-apps/cli@2 build -
 - Microphone. Click **Allow access** in the panel, or turn on showtell under Privacy & Security > Microphone.
 - ffmpeg. If the panel says ffmpeg is missing, run `brew install ffmpeg` and click **Check again**.
 
-On first use, the app downloads the transcription model (740 MB) to `~/Library/Application Support/showtell/models`. Settings live in the same folder. Recordings stay in `~/Recordings/showtell`, the same place as on Linux, so the CLI and docs read the same on both.
+On first use, the app downloads the English-only transcription model (730 MB) to `~/Library/Application Support/showtell/models`. Settings live in the same folder. Recordings stay in `~/Recordings/showtell`, the same place as on Linux, so the CLI and docs read the same on both.
 
 Shortcuts are the same chord as on Linux: hold **⌃⌥⇧** (Control, Option, Shift) and press **Space**, **D**, **M**, **P**, **T** or **A**. On macOS, monitor and window discovery and capture use ScreenCaptureKit (`SCContentFilter` for either a display or a single window). showtell leaves its own windows (panel, capsule, live transcript, draw toolbar) out of the capture, aligns the draw surface to the chosen monitor or window, and composites your drawings and placed marks onto `video.mp4` during processing (manifest `"overlay": "composited"`). Key frames keep both inked (`frames/fNN.png`) and clean (`frames/fNN.clean.png`) copies. Window capture leaves out the app's menus, popovers and sheets, which are separate windows. If the recorded window closes, capture ends there: the bundle still completes with the video holding its last frame, but nothing said after that point is recorded. You can pick **Native**, **1080p** (default), or **720p** under **Resolution** in the setup screen or pass `--resolution` to `showtell record`. The live preview works as on Linux, about once a second for the chosen monitor or window and every 15 s for the other monitors' thumbnails, only while the panel shows the setup screen. Each still is one run of `showtell-sck still`, which has ScreenCaptureKit shrink that display or window to the preview's size, so a 5K display costs no more to read than its preview, and nothing keeps running between stills. It leaves showtell's own windows out, as recordings do. Without Screen Recording access the stage says where to turn it on.
 
@@ -164,5 +189,5 @@ It builds on other people's work, under their own licences:
 
 - [NOTICE.md](NOTICE.md) covers the Geist fonts (SIL Open Font License 1.1), the speech model and the programs showtell runs but does not ship.
 - [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) has the licence text of every Rust crate and every C and C++ component linked into the app and the CLI. The macOS app carries all three files in `Contents/Resources`.
-- Speech recognition uses NVIDIA's Parakeet TDT 0.6B v3 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted to GGUF and quantised to Q8_0 by handy-computer. The app downloads it on first use. It is not part of this repository or of the app bundle.
+- Speech recognition uses NVIDIA's Parakeet TDT 0.6B v2 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) by default, converted to GGUF and quantised to Q8_0 by handy-computer. The app downloads it on first use. The other models in the catalog, Parakeet TDT 0.6B v3 and Parakeet TDT-CTC 110M, are NVIDIA's under the same licence and are downloaded only if you choose them. A model you add has its own licence. No model is part of this repository or of the app bundle. [NOTICE.md](NOTICE.md) has the full attribution.
 - ffmpeg is a separate program that you install. showtell runs it and does not ship it, so its licence is not part of showtell's.

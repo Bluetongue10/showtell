@@ -114,6 +114,7 @@ The setup screen answers "what will be recorded" first. The design picture above
 - **Stage.** The chosen monitor or window is the title, with its size and aspect ratio. Below it is a live preview of exactly that source. A row of cards follows: one per monitor (number, name, size and a live thumbnail), then **Window**, which opens a list of open windows above it, then **Region**, disabled with "Not yet". The chosen card is the one with the coral border. A saved monitor or window that is gone keeps its card and name, tagged "Not connected" or "Closed", with a sentence that says what records instead. When the cards do not fit one row, they first drop their thumbnails, then wrap.
 - **Live preview.** On Linux X11 and on macOS the panel asks the backend (`preview_source`, with the source's area, kind and id) for a JPEG still of the source that would record about once a second, sized to the preview, and for each other monitor's thumbnail every 15 s. The X server does the shrinking on Linux; on macOS `showtell-sck still` has ScreenCaptureKit shrink the display or window, and says so when Screen Recording is off, which the stage shows as a failed preview with the setting to turn on. A still that looks the same as the last one is answered without an image, so an idle screen costs almost nothing. One request per source is in flight at a time, at most two grabs run at once, and nothing is grabbed unless the panel is visible, idle and on the setup screen. A source whose still fails says so only on its own card or preview. While a window is the source, the panel also lists the open windows again after its preview changes, at most every 3 s, and every 15 s on an unchanged screen, so the preview follows a window that moves and the stage says when it closes. Elsewhere the command answers "not available" and the stage shows a still card with the source's name and the reason. The enlarge button gives the preview the rail's room; Escape puts it back.
 - **Rail.** "Recording mode" with Walkthrough and Meeting and one line on what each does. Then a row each for the microphone (always recorded, with its device), System audio (a switch) and Live transcript (a switch, "On this device", with its Side panel or Caption bar layout when on). Then option rows, each a label over a segmented control: **Detail**, with Full and Light and one line on what the choice means, then Resolution. The Start button sits at the bottom with the real start shortcut in keycaps, and three summary lines say what will record and at what size, with which audio and transcript, and in which detail. All of this is always in view: the rail tightens below 800 px of height, and a long source name in the summary ends in an ellipsis beside its size.
+- **Speech model.** A row under Live transcript names the model that transcribes, language first ("English only · Parakeet TDT 0.6B v2"), with a **Change** button. It opens a dialog that lists every model with whether it is English only or Multilingual, its size and licence, and whether the file is on this computer or downloads on first use. A click chooses one. **Add model…** opens a form (name, file or https URL, language, optional note, optional SHA-256) and **Remove** appears on the models the user added. See [Speech models](#speech-models).
 - **Detail.** How closely showtell looks for changed screens when it takes the key frames. Full saves the [screenshot cadence](#screenshot-cadence) `balanced`, and Light saves `lite`. The settings file can also hold `heavy` or a number of seconds. Then neither choice is pressed, the line under them says how often it checks and how many screenshots it keeps at most, and the saved value stays until the user picks Full or Light.
 - **Library.** The header's Library button shows how many recordings there are and opens a drawer with the bundles in `~/Recordings/showtell`, newest first, each with a thumbnail, title, mode and duration, and "Import video and transcript…" at its foot.
 
@@ -212,6 +213,31 @@ A screen that keeps moving over at least a third of its area, such as a full-scr
 **What fits.** Every annotation group, every mark, the start and the end get a key frame, even when that goes over the maximum. Scene changes take the places that are left. When there are more changes than places, showtell drops them one at a time, always the one whose neighbouring key frames are closest together. The rest stay spread over the whole recording, and a burst of clicks does not push out later screens. Agents read at most 20 images per turn, which is why only a cadence faster than Balanced goes above 20.
 
 **What the bundle says.** `screenshot_cadence` in `manifest.json` holds the `name`, the `interval_ms` and `changes_found`. When `frames` has fewer `scene_change` entries than `changes_found`, the others did not fit and are only in the video. `README.md` says the same in one line and lists each frame with its reason and time. Bundles from before this setting have no `screenshot_cadence`, and their frames show only annotations, marks, the start and the end. The same goes for a bundle whose video ffmpeg could not look through: processing warns and goes on without scene changes.
+
+### Speech models
+
+The speech model is the one thing the user can swap in the transcription step. The catalog, the choice and the user's own models live in `crates/showtell-media/src/models.rs`. The CLI and the app read the same files, so a choice made in one shows in the other.
+
+**Default.** Parakeet TDT 0.6B v2: English only, Q8_0 GGUF, 730 MB, CC-BY-4.0. A person who speaks English downloads one language and nothing else. It gives word times, and on the narration fixture it transcribes the 21 s of speech with the same 58 words as v3.
+
+| Id | Language | Size | Licence | Note |
+|---|---|---|---|---|
+| `parakeet-tdt-0.6b-v2` (default) | English only | 730 MB | CC-BY-4.0 | |
+| `parakeet-tdt-0.6b-v3` | Multilingual, 25 European languages | 740 MB | CC-BY-4.0 | Can drift into English on accented speech |
+| `parakeet-tdt_ctc-110m` | English only | 135 MB | CC-BY-4.0 | Fastest and smallest. Less accurate (it hears "fader" for "header" in the fixture) |
+
+All three load in transcribe-cpp 0.6.0, give word times, and fit a computer with 8 GB of memory. Each URL names a Hugging Face commit, and the file's SHA-256 is checked after the download, so a download that is cut short or changed leaves no file behind. Whisper is not in the catalog: transcribe-cpp 0.6.0 gives it segment times only, and a bundle is word-timed. A Whisper GGUF that a user adds is refused when it loads, with that reason.
+
+**Where things are.** `models.json` in the settings folder holds `{ "selected": id, "custom": [...] }`. Files go in `models/` in the data folder. A model that is chosen but gone, or a `models.json` that cannot be read, means the default. `SHOWTELL_MODEL=/path/to/file.gguf` wins over the choice for one process, as before, and is never saved.
+
+**A model of the user's own.** It has an id (made from the name when not given: lowercase letters, digits, `.`, `_`, `-`), a name, a language (English only or Multilingual), an optional note such as "German only", and one source:
+
+- `path`: a GGUF on this computer, read where it is. showtell checks that it exists and starts with `GGUF`. It never copies, moves or deletes it.
+- `url`: an `https://` address, with an optional SHA-256. The file is downloaded once, on first use, to `models/custom/<id>.gguf`. Removing the model deletes that copy, and only that copy: a file outside `models/custom`, or a link, is left alone.
+
+Adding does not choose, so adding never starts a download by itself. A built-in model cannot be removed. Removing the chosen model of the user's own goes back to the default.
+
+Commands: `showtell models list [--json]`, `use <id>`, `add <path-or-url> --label NAME [--id ID] [--language english|multilingual] [--note TEXT] [--sha256 HEX] [--use]`, and `remove <id>`. Each takes `--json` and prints the model row as the app gets it. The app has the Tauri commands `list_models`, `set_model`, `add_model` and `remove_model`, and `get_setup` carries the list as `models`. `set_model` loads the model in the background, so the header says "loading transcriber" until the new one is ready. A recording that is already transcribing keeps the model it started with.
 
 ### Review and copy for agent
 
@@ -385,6 +411,7 @@ A newer recording than the one `latest` gives may exist that cannot be read, suc
 | `showtell export <id> --to <dir> [--zip] [--no-video] [--no-audio]` | Copies a bundle into a folder or a zip for the user to share by hand. It never uploads |
 | `showtell watch [--json]` | Streams one line per event (`bundle_ready`, `processing_failed`, `bundle_removed`) until interrupted |
 | `showtell integrate <app> [--dry-run] [--remove] [--project <dir>]`, or `showtell integrate --list` | Runs one app's installer, or shows the status of every app |
+| `showtell models list [--json]`, `use <id>`, `add <path-or-url> --label NAME [...]`, `remove <id>` | Chooses the speech model, or adds one of the user's own and removes it. See [Speech models](#speech-models) |
 | `showtell mcp` | Runs the MCP server on stdio |
 
 **The area a crop covers.** A box, spotlight or pen stroke gives its `bbox` and a margin of a twentieth of the video's longer side, 64 px of 1280. An arrow gives the same joined with a square around its tip, because what it points at is past the tip. A mark gives the square around its `at`, an eighth of the longer side in each direction. The area is cut off at the edge of the picture. A mark without `at` has nothing to crop, and says so. The frame is the one where [the drawing is finished](#the-picture-of-a-drawing), or the one at a mark's `t`, so later drawings are not in it.
@@ -451,8 +478,8 @@ These fields are new in `manifest.json`:
 		{ "id": "call", "label": "Call", "source": "system" }
 	],
 	"tracks": [
-		{ "id": "mic", "origin": "on_device", "audio": "audio/mic.wav", "engine": "transcribe.cpp 0.6.0", "model": "parakeet-tdt-0.6b-v3" },
-		{ "id": "system", "origin": "on_device", "audio": "audio/system.wav", "engine": "transcribe.cpp 0.6.0", "model": "parakeet-tdt-0.6b-v3" },
+		{ "id": "mic", "origin": "on_device", "audio": "audio/mic.wav", "engine": "transcribe.cpp 0.6.0", "model": "parakeet-tdt-0.6b-v2" },
+		{ "id": "system", "origin": "on_device", "audio": "audio/system.wav", "engine": "transcribe.cpp 0.6.0", "model": "parakeet-tdt-0.6b-v2" },
 		{ "id": "import", "origin": "import", "file": "imports/zoom-transcript.vtt", "used_for": "speakers" }
 	],
 	"segments": [
@@ -465,7 +492,7 @@ These fields are new in `manifest.json`:
 }
 ```
 
-`used_for` is `speakers` when on-device words exist for that audio. It is `text` when the import is the only transcript.
+`model` is the id of the model that transcribed the track: the one the user chose (`parakeet-tdt-0.6b-v2` unless they chose another), the id of a model they added, or, when `SHOWTELL_MODEL` is set, the catalog id whose file name that path has, else the file's name without its extension. `used_for` is `speakers` when on-device words exist for that audio. It is `text` when the import is the only transcript.
 
 ## Default shortcuts
 
@@ -554,7 +581,7 @@ The target is Linux X11 on this machine, so the owner can review it in the morni
 - Capture goes through an ffmpeg subprocess behind the `Capture` trait. It uses `x11grab` for the screen and `pulse` for the mic and `speakers.monitor`. Native PipeWire capture replaces it in PLAN.md's M5.
 - Every window is an opaque Tauri window. Without a compositor, draw mode is freeze-and-mark. The ffmpeg subprocess does not hand out frames, so freeze-and-mark takes its still with a one-frame X11 grab (`XGetImage`, or `ffmpeg -f x11grab -frames:v 1`).
 - `scripts/run-linux.sh` exports `WEBKIT_DISABLE_DMABUF_RENDERER=1`. WebKitGTK's DMA-BUF renderer is a known cause of blank Tauri windows on machines without a GPU, such as this Xvfb desktop. This is a precaution, not something observed here.
-- Transcription uses `transcribe-cpp` 0.6.0 with Parakeet TDT 0.6B v3 on CPU. If that crate does not build within 2 hours, the build switches to `whisper-rs` with `ggml-base.en` and writes the real engine into `transcript.json`. The schema does not change.
+- Transcription uses `transcribe-cpp` 0.6.0 on CPU, with Parakeet TDT 0.6B v2 (English only) as the default model. If that crate does not build within 2 hours, the build switches to `whisper-rs` with `ggml-base.en` and writes the real engine into `transcript.json`. The schema does not change. [Speech models](#speech-models) says how the model is chosen.
 
 | # | Milestone | Check |
 |---|---|---|
@@ -649,6 +676,7 @@ To get the code there, push this branch from this machine with `git push origin 
 - **The first build captures through an ffmpeg subprocess.** It sits behind the same `Capture` trait, and native backends replace it.
 - **MCP and the skill installers move up from "later" to the next increment (B10 to B14).** PLAN.md's handoff of a folder plus Copy for agent stays the baseline. The MCP server and the CLI read the same folders.
 - **Notifications and an app choice are new.** PLAN.md had neither.
+- **The default model is English-only Parakeet TDT 0.6B v2, and the model can be changed.** PLAN.md chose v3 and asked whether English alone was enough (open question 5). The answer is English by default, with v3 and a small English model in the catalog and the user's own models allowed. See [Speech models](#speech-models).
 
 ## Open questions and defaults
 

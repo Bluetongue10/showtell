@@ -1,12 +1,10 @@
 use anyhow::{Context, Result};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+use crate::models::Models;
 use transcribe_cpp::{Model, ModelOptions, RunOptions};
 
 pub const ENGINE: &str = "transcribe.cpp 0.6.0";
-pub const MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
-const MODEL_FILE: &str = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
-const MODEL_URL: &str = "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q8_0.gguf";
 
 #[derive(Debug, Clone)]
 pub struct RawWord {
@@ -16,43 +14,39 @@ pub struct RawWord {
     pub confidence: Option<f32>,
 }
 
-pub fn model_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("SHOWTELL_MODEL") {
-        return PathBuf::from(p);
-    }
-    crate::data_dir().join("models").join(MODEL_FILE)
-}
-
-/// Download the model on first run. Nothing else ever goes over the network.
-pub fn ensure_model() -> Result<PathBuf> {
-    let p = model_path();
-    if p.exists() {
-        return Ok(p);
-    }
-    std::fs::create_dir_all(p.parent().unwrap())?;
-    let part = p.with_extension("part");
-    let st = std::process::Command::new("curl")
-        .args(["-fsSL", "-o", &part.to_string_lossy(), MODEL_URL])
-        .status()
-        .context("curl")?;
-    anyhow::ensure!(st.success(), "model download failed: {MODEL_URL}");
-    std::fs::rename(&part, &p)?;
-    Ok(p)
-}
-
+/// A loaded model. `model_id` is the one `transcript.json` records.
 #[derive(Clone)]
 pub struct Engine {
     model: Arc<Model>,
+    id: String,
 }
 
 impl Engine {
+    /// The model the user chose, downloaded first when it is not on disk yet.
     pub fn load() -> Result<Self> {
-        let p = ensure_model()?;
+        Self::load_from(&Models::system())
+    }
+
+    pub fn load_from(models: &Models) -> Result<Self> {
+        let chosen = models.ensure()?;
+        let p = &chosen.path;
         // Metal can be missing on virtual Macs; the CPU always works.
-        let model = Model::load(&p)
-            .or_else(|_| Model::load_with(&p, &ModelOptions { backend: transcribe_cpp::Backend::Cpu, ..Default::default() }))
+        let model = Model::load(p)
+            .or_else(|_| Model::load_with(p, &ModelOptions { backend: transcribe_cpp::Backend::Cpu, ..Default::default() }))
             .with_context(|| format!("load {}", p.display()))?;
-        Ok(Engine { model: Arc::new(model) })
+        // showtell's bundle is word-timed. Whisper in transcribe.cpp 0.6.0 stops at segments, so it is refused here, in words,
+        // instead of making a transcript without words.
+        let kind = model.capabilities()?.max_timestamp_kind;
+        anyhow::ensure!(
+            !matches!(kind, transcribe_cpp::TimestampKind::None | transcribe_cpp::TimestampKind::Segment),
+            "{} gives no word times (only {kind:?}), and showtell needs them. Parakeet models give word times",
+            chosen.id
+        );
+        Ok(Engine { model: Arc::new(model), id: chosen.id })
+    }
+
+    pub fn model_id(&self) -> &str {
+        &self.id
     }
 
     pub fn session(&self) -> Result<Session> {
@@ -92,6 +86,7 @@ impl Session {
             return Ok(vec![]);
         }
         let res = self.inner.run(pcm, &RunOptions { timestamps: self.ts, ..Default::default() })?;
+        anyhow::ensure!(!(res.words.is_empty() && !res.text.trim().is_empty()), "the model returned text without word times, and showtell needs them");
         Ok(res
             .words
             .iter()

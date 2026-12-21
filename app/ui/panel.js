@@ -160,7 +160,23 @@ function railRows(s) {
 		+ row("speaker", "System audio", s.system_audio ? esc(setup.system?.device || "Default output") : "Off", sw("system_audio", "System audio"), "What your computer plays, such as the other side of a call.")
 		+ row("transcript", "Live transcript", "On this device", sw("live", "Live transcript"), "A transcript is always made on this device after you stop. Live also shows it on screen while you record.")
 		+ (s.live ? `<div class="seg sub" role="group" aria-label="Live transcript layout">${[["side", "Side panel"], ["caption", "Caption bar"]].map(([id, label]) =>
-			`<button data-setting="overlay_layout" data-value="${id}" aria-pressed="${s.overlay_layout === id}">${label}</button>`).join("")}</div>` : "");
+			`<button data-setting="overlay_layout" data-value="${id}" aria-pressed="${s.overlay_layout === id}">${label}</button>`).join("")}</div>` : "")
+		+ modelRow();
+}
+
+const SCOPE = { english: "English only", multilingual: "Multilingual" };
+const STATUS = { ready: "On this computer", download: "Downloads on first use", missing: "File is missing" };
+const sizeText = (bytes) => (bytes == null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+const chosenModel = () => setup?.models?.models.find((m) => m.selected);
+
+/** The speech model in the rail: which one transcribes, and a button to change it or add another. */
+function modelRow() {
+	const m = chosenModel();
+	if (!m) return "";
+	const over = setup.models.override;
+	const sub = over ? `SHOWTELL_MODEL: ${over}` : `${SCOPE[m.scope]} · ${m.name}`;
+	const title = over ? `SHOWTELL_MODEL names the file that transcribes, whatever is chosen here: ${over}` : `${m.name}. ${SCOPE[m.scope]}. ${STATUS[m.status]}${m.size_bytes ? ` (${sizeText(m.size_bytes)})` : ""}.`;
+	return `<div class="rrow" title="${esc(title)}">${icon("model")}<div class="rt"><div class="rn">Speech model</div><div class="rs" title="${esc(sub)}">${esc(sub)}</div></div><button class="rbtn sm" data-act="models">Change</button></div>`;
 }
 
 const KEY_ATTRS = ["pickWindow", "pickDisplay", "act", "mode", "setting", "value"];
@@ -513,6 +529,97 @@ function importDialog() {
 	});
 }
 
+/** The model list and the add form share the modal. `draft` keeps what was typed when the form goes back and forth. */
+function modelsDialog(view = "list", { draft = { scope: "english" }, added = null } = {}) {
+	const close = () => { modal.classList.remove("open"); modal.innerHTML = ""; document.querySelector('[data-act="models"]')?.focus(); };
+	const row = (m) => {
+		const meta = [m.builtin ? sizeText(m.size_bytes) : m.languages, m.builtin ? m.license : sizeText(m.size_bytes), STATUS[m.status]].filter(Boolean).join(" · ");
+		const tags = `<span class="tag ${m.scope === "english" ? "" : "mint"}">${SCOPE[m.scope]}</span>${m.builtin ? "" : `<span class="tag">Yours</span>`}${m.default ? `<span class="tag">Default</span>` : ""}`;
+		return `<div class="mwrap"><button class="mrow" role="radio" aria-checked="${m.selected}" data-model="${esc(m.id)}" ${m.status === "missing" ? "disabled" : ""} title="${esc(m.origin)}">
+			<span class="radio"></span><span class="mt"><span class="mn"><span class="nm">${esc(m.name)}</span>${tags}</span><span class="ms">${esc(meta)}</span></span></button>
+			${m.builtin ? "" : `<button class="rbtn sm quiet" data-mact="remove" data-id="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove</button>`}</div>`;
+	};
+	const over = setup.models.override;
+	const list = () => `<p class="mhead">Transcription runs on this device. The model is downloaded once, the first time it is needed.</p>
+		<div class="mlist" role="radiogroup" aria-label="Speech model">${setup.models.models.map(row).join("")}</div>
+		${over ? `<p class="mnote">SHOWTELL_MODEL is set, so ${esc(over)} transcribes until it is unset.</p>` : ""}
+		<p class="rfail" role="alert"></p>`;
+	const form = () => `<div class="mform"><p class="mhead">Add a dictation model that transcribe.cpp can load: a GGUF file that gives word times, such as a Parakeet model.</p>
+		<label class="rlabel">Name<input class="rfield" name="label" placeholder="My German model" maxlength="60" required value="${esc(draft.label || "")}"></label>
+		<label class="rlabel">File on this computer, or https:// download<input class="rfield" name="source" placeholder="/Users/you/models/german.gguf" required value="${esc(draft.source || "")}"></label>
+		<div class="rlabel">Language<div class="seg" role="group" aria-label="Language">${Object.entries(SCOPE).map(([id, label]) =>
+			`<button data-lang="${id}" aria-pressed="${draft.scope === id}">${label}</button>`).join("")}</div></div>
+		<label class="rlabel">Note <span class="faint">(optional)</span><input class="rfield" name="note" placeholder="German only" maxlength="120" value="${esc(draft.note || "")}"></label>
+		<details><summary>Check a download</summary><label class="rlabel">SHA-256<input class="rfield" name="sha256" placeholder="64 hexadecimal digits" value="${esc(draft.sha256 || "")}"></label></details>
+		<p class="rfail" role="alert"></p></div>`;
+	const actions = view === "list"
+		? `<button class="rbtn" data-mact="add">Add model…</button><span class="grow"></span><button class="rbtn def" data-mact="done">Done</button>`
+		: `<span class="grow"></span><button class="rbtn" data-mact="back">Back</button><button class="rbtn def" data-mact="save">Add model</button>`;
+	modal.innerHTML = `<div class="retro models"><div class="titlebar"><span>showtell · speech model</span><span class="grow"></span><span class="ctl"><i data-mact="done"></i></span></div>
+		<div class="body">${view === "list" ? list() : form()}</div><div class="actions">${actions}</div></div>`;
+	modal.classList.add("open");
+	if (added) modal.querySelector(`[data-model="${CSS.escape(added)}"]`)?.scrollIntoView({ block: "nearest" });
+	(modal.querySelector('.mrow[aria-checked="true"]') ?? modal.querySelector("input") ?? modal.querySelector(".def"))?.focus();
+
+	const fail = (err) => { modal.querySelector(".rfail").textContent = String(err); };
+	const take = (res) => {
+		setup.models = res;
+		setup.transcriber = { ...setup.transcriber, model: res.transcribes_with };
+		renderChrome();
+		syncSetup();
+	};
+	const typed = () => ({ ...draft, ...Object.fromEntries([...modal.querySelectorAll("input[name]")].map((i) => [i.name, i.value.trim()])) });
+	let working = false;
+	modal.onclick = async (e) => {
+		if (working) return;
+		const t = e.target;
+		const lang = t.closest("[data-lang]");
+		if (lang) return modelsDialog("form", { draft: { ...typed(), scope: lang.dataset.lang } });
+		const pick = t.closest("[data-model]");
+		const act = t.closest("[data-mact]")?.dataset.mact;
+		if (pick && !pick.disabled) {
+			if (pick.getAttribute("aria-checked") === "true") return;
+			working = true;
+			try { take(await invoke("set_model", { id: pick.dataset.model })); modelsDialog("list"); } catch (err) { working = false; fail(err); }
+		} else if (act === "done") close();
+		else if (act === "add") modelsDialog("form");
+		else if (act === "back") modelsDialog("list", { draft });
+		else if (act === "remove") {
+			working = true;
+			try { take(await invoke("remove_model", { id: t.closest("[data-id]").dataset.id })); modelsDialog("list"); } catch (err) { working = false; fail(err); }
+		} else if (act === "save") {
+			const d = typed();
+			const blank = [...modal.querySelectorAll("input[required]")].find((i) => !i.value.trim());
+			if (blank) { blank.setAttribute("aria-invalid", "true"); return blank.focus(); }
+			working = true;
+			for (const b of modal.querySelectorAll("button")) b.disabled = true;
+			const before = new Set(setup.models.models.map((m) => m.id));
+			try {
+				const res = await invoke("add_model", { model: { label: d.label, source: d.source, scope: d.scope, note: d.note || null, sha256: d.sha256 || null } });
+				take(res);
+				const made = res.models.find((m) => !before.has(m.id));
+				toast({ text: "Model added", detail: made ? made.name : d.label });
+				modelsDialog("list", { added: made?.id });
+			} catch (err) {
+				working = false;
+				for (const b of modal.querySelectorAll("button")) b.disabled = false;
+				draft = d;
+				fail(err);
+			}
+		}
+	};
+	modal.onkeydown = (e) => {
+		if (working) return;
+		if (e.key === "Escape") close();
+		else if (e.key === "Enter" && view === "form" && e.target.matches("input")) modal.querySelector('[data-mact="save"]').click();
+	};
+	modal.oninput = (e) => {
+		e.target.removeAttribute?.("aria-invalid");
+		const failed = modal.querySelector(".rfail");
+		if (failed) failed.textContent = "";
+	};
+}
+
 async function refreshLibrary() {
 	library = await invoke("list_library").catch(() => library);
 	renderLibrary();
@@ -819,6 +926,7 @@ document.addEventListener("click", async (e) => {
 		shown = null;
 		return render();
 	}
+	if (act === "models") return modelsDialog();
 	if (act === "import") importDialog();
 	else if (act === "start") call("start_recording");
 	else if (act === "stop") call("stop_recording");

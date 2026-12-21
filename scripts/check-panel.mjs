@@ -599,6 +599,114 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await shot(`panel-${mode}-960x640.png`);
 	}
 
+	// The speech model: the rail names the one in use, the dialog lists the catalog with its language scope and whether the
+	// file is here, and a user's own model can be added, chosen and removed. Screenshots use the macOS user agent.
+	const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+	const pageUA = await evaluate("navigator.userAgent");
+	const modelsCalls = (cmd) => mock(`m.calls.filter((c) => c.cmd === ${JSON.stringify(cmd)}).map((c) => c.args)`);
+	const modelRowText = () => evaluate(`(() => { const r = [...document.querySelectorAll("#rows .rrow")].find((x) => x.querySelector(".rn")?.textContent === "Speech model"); return r && { sub: r.querySelector(".rs").textContent, button: r.querySelector("button")?.textContent }; })()`);
+	const modelDialog = () => evaluate(`(() => {
+		const modal = document.getElementById("modal");
+		return {
+			open: modal.classList.contains("open"),
+			rows: [...modal.querySelectorAll(".mrow")].map((r) => ({ id: r.dataset.model, name: r.querySelector(".nm").textContent, tags: [...r.querySelectorAll(".tag")].map((t) => t.textContent), meta: r.querySelector(".ms").textContent, checked: r.getAttribute("aria-checked") === "true" })),
+			removes: [...modal.querySelectorAll('[data-mact="remove"]')].map((b) => b.dataset.id),
+			fail: modal.querySelector(".rfail")?.textContent ?? "",
+			form: !!modal.querySelector(".mform"),
+			box: (() => { const r = modal.querySelector(".retro")?.getBoundingClientRect(); return r && { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })(),
+		};
+	})()`);
+	const type = (name, text) => evaluate(`(() => { const i = document.querySelector('#modal input[name="${name}"]'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+	const dialogFits = async (what) => {
+		const d = await modelDialog();
+		const { w, h } = await evaluate(`({ w: innerWidth, h: innerHeight })`);
+		check(d.box && d.box.top >= 0 && d.box.left >= 0 && d.box.bottom <= h && d.box.right <= w, `${what}: the dialog is inside the window (${JSON.stringify(d.box)} in ${w}×${h})`);
+	};
+
+	for (const [w, h] of [[1280, 800], [960, 640]]) {
+		await viewport(w, h);
+		for (const extra of ["", "&mode=meeting&models"]) {
+			await open(`index.html?phase=idle${extra}`, SETUP);
+			const row = await modelRowText();
+			check(row?.sub === "English only · Parakeet TDT 0.6B v2" && row.button === "Change", `models ${w}×${h}${extra}: the rail names the English-only default and offers Change (${JSON.stringify(row)})`);
+			const lay = await layout();
+			check(fits(lay).length === 0, `models ${w}×${h}${extra}: the setup screen with the model row still fits${fits(lay).map((o) => ` [${o}]`).join("")}`);
+		}
+	}
+
+	await viewport(960, 640);
+	await send("Emulation.setUserAgentOverride", { userAgent: MAC_UA });
+	await open("index.html?phase=idle&models", SETUP);
+	check(await evaluate(`document.documentElement.dataset.os`) === "macos", "models: the shots are taken under the macOS user agent");
+	await shot("models-rail-960x640.png");
+	await click('[data-act="models"]');
+	await settle();
+	dlg = await modelDialog();
+	check(dlg.open && dlg.rows.map((r) => r.id).join() === "parakeet-tdt-0.6b-v2,parakeet-tdt-0.6b-v3,parakeet-tdt_ctc-110m,german-v1", `models: the dialog lists the catalog and then the user's own (${dlg.rows.map((r) => r.id)})`);
+	check(dlg.rows.filter((r) => r.checked).map((r) => r.id).join() === "parakeet-tdt-0.6b-v2", "models: the English-only default is the one chosen");
+	const byId = Object.fromEntries(dlg.rows.map((r) => [r.id, r]));
+	check(byId["parakeet-tdt-0.6b-v2"].tags.includes("English only") && byId["parakeet-tdt-0.6b-v2"].tags.includes("Default") && byId["parakeet-tdt-0.6b-v2"].meta === "730 MB · CC-BY-4.0 · On this computer", `models: the default says English only and that it is here (${JSON.stringify(byId["parakeet-tdt-0.6b-v2"])})`);
+	check(byId["parakeet-tdt-0.6b-v3"].tags[0] === "Multilingual" && byId["parakeet-tdt-0.6b-v3"].meta.endsWith("Downloads on first use"), `models: a model that is not here says it downloads on first use (${byId["parakeet-tdt-0.6b-v3"].meta})`);
+	check(byId["german-v1"].tags.join() === "Multilingual,Yours" && byId["german-v1"].meta === "German only · Downloads on first use", `models: the user's own model says so, with its note (${JSON.stringify(byId["german-v1"])})`);
+	check(dlg.removes.join() === "german-v1", `models: only a model of the user's can be removed (${dlg.removes})`);
+	await dialogFits("models list at 960×640");
+	await shot("models-list.png");
+
+	await click('[data-model="parakeet-tdt-0.6b-v3"]');
+	await settle();
+	dlg = await modelDialog();
+	check(dlg.rows.filter((r) => r.checked).map((r) => r.id).join() === "parakeet-tdt-0.6b-v3", `models: clicking a model chooses it (${dlg.rows.filter((r) => r.checked).map((r) => r.id)})`);
+	check(JSON.stringify(await modelsCalls("set_model")) === `[{"id":"parakeet-tdt-0.6b-v3"}]`, "models: the choice goes to set_model");
+	await click('[data-mact="done"]');
+	let row = await modelRowText();
+	check(row.sub === "Multilingual · Parakeet TDT 0.6B v3", `models: the rail follows the choice (${row.sub})`);
+	check(!(await modelDialog()).open, "models: Done closes the dialog");
+
+	await click('[data-act="models"]');
+	await click('[data-mact="add"]');
+	await settle();
+	check((await modelDialog()).form, "models: Add model… opens the form");
+	await click('[data-mact="save"]');
+	check(await evaluate(`document.querySelectorAll('#modal [aria-invalid="true"]').length`) === 1 && (await modelsCalls("add_model")).length === 0, "models: an empty form marks the missing field and sends nothing");
+	await type("label", "My German model");
+	await type("source", "http://example.com/german.gguf");
+	await click('[data-lang="multilingual"]');
+	await type("note", "German only");
+	await click('[data-mact="save"]');
+	await settle();
+	dlg = await modelDialog();
+	check(dlg.form && dlg.fail === "downloads must use https://, but http://example.com/german.gguf does not", `models: a refused model says why and keeps the form (${dlg.fail})`);
+	check(await evaluate(`document.querySelector('#modal input[name="label"]').value`) === "My German model", "models: what was typed stays after a refusal");
+	await dialogFits("models add form at 960×640");
+	await shot("models-add-error.png");
+	await type("source", "/Users/kaito/models/german-large.gguf");
+	check((await modelDialog()).fail === "", "models: the refusal goes away when the field is edited");
+	await shot("models-add.png");
+	await click('[data-mact="save"]');
+	await settle();
+	dlg = await modelDialog();
+	const addedRow = dlg.rows.find((r) => r.id === "my-german-model");
+	check(!dlg.form && addedRow && addedRow.tags.join() === "Multilingual,Yours" && !addedRow.checked, `models: the added model is listed, marked as the user's, and not chosen (${JSON.stringify(addedRow)})`);
+	const addArgs = (await modelsCalls("add_model")).at(-1)?.model;
+	check(addArgs?.scope === "multilingual" && addArgs.note === "German only" && addArgs.source === "/Users/kaito/models/german-large.gguf" && addArgs.label === "My German model", `models: add_model gets the label, source, language and note (${JSON.stringify(addArgs)})`);
+	await shot("models-list-with-yours.png");
+	await click('[data-model="my-german-model"]');
+	await settle();
+	check((await modelDialog()).rows.find((r) => r.id === "my-german-model").checked, "models: the added model can be chosen");
+	await click('[data-mact="remove"][data-id="my-german-model"]');
+	await settle();
+	dlg = await modelDialog();
+	check(!dlg.rows.some((r) => r.id === "my-german-model") && dlg.rows.some((r) => r.id === "german-v1"), "models: Remove takes out that model alone");
+	check(dlg.rows.filter((r) => r.checked).map((r) => r.id).join() === "parakeet-tdt-0.6b-v2", `models: removing the chosen model goes back to the default (${dlg.rows.filter((r) => r.checked).map((r) => r.id)})`);
+	await press("Escape");
+	check(!(await modelDialog()).open, "models: Escape closes the dialog");
+
+	await open("index.html?phase=idle&override=/models/anything.gguf", SETUP);
+	row = await modelRowText();
+	check(row.sub === "SHOWTELL_MODEL: /models/anything.gguf", `models: SHOWTELL_MODEL is shown as what transcribes (${row.sub})`);
+	await send("Emulation.setUserAgentOverride", { userAgent: pageUA });
+	await viewport(1280, 800);
+
 	// A window's name comes from another app and can be any length: no card leaves the stage, open or closed.
 	const LONG = "Refactor the capture pipeline so drawings stay aligned by dev · Pull Request #4821 · org/repo - Google Chrome";
 	for (const [w, h] of [[960, 640], [1280, 800]]) for (const app of ["Google-chrome", ""]) {

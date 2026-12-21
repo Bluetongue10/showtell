@@ -3,6 +3,7 @@ use crate::state::{AppState, Settings};
 use showtell_core::library::{QueryError, Recording};
 use showtell_core::{align, attach, bundle, import, Annotation, Import, SourceKind};
 use showtell_media::capture::{CaptureConfig, Probe, Resolution};
+use showtell_media::models::{Models, NewModel};
 use showtell_media::pipeline::library_dir;
 use showtell_media::recorder::{Input, Phase};
 use showtell_media::sources::{self, DiscoveredSources};
@@ -212,7 +213,8 @@ pub fn get_setup(app: AppHandle) -> Value {
         "source_fallback": fallback,
         "mic": { "device": cfg.as_ref().map(|c| c.mic_label.clone()).unwrap_or_default() },
         "system": { "device": cfg.as_ref().and_then(|c| c.system.clone()).unwrap_or_default() },
-        "transcriber": { "engine": showtell_media::transcribe::ENGINE, "model": showtell_media::transcribe::MODEL_ID, "backend": if cfg!(target_os = "macos") { "metal" } else { "cpu" } },
+        "transcriber": { "engine": showtell_media::transcribe::ENGINE, "model": models_json()["transcribes_with"], "backend": if cfg!(target_os = "macos") { "metal" } else { "cpu" } },
+        "models": models_json(),
         "permissions": permissions(&probe),
         "library_dir": library_dir(),
         "free_gb": free_gb,
@@ -227,6 +229,53 @@ pub fn get_setup(app: AppHandle) -> Value {
         ],
         "shortcut_errors": crate::hotkeys::errors(),
     })
+}
+
+/// `{ selected, transcribes_with, override, models }` for the panel's model list. `transcribes_with` is the id that goes
+/// into `transcript.json`: the selected one, or what `SHOWTELL_MODEL` names.
+fn models_json() -> Value {
+    let models = Models::system();
+    let transcribes_with = models.resolve().map(|r| r.id).unwrap_or_else(|_| models.selected_id());
+    json!({ "selected": models.selected_id(), "transcribes_with": transcribes_with, "override": models.override_path(), "models": models.list() })
+}
+
+#[tauri::command(async)]
+pub fn list_models() -> Value {
+    models_json()
+}
+
+/// Choose the model. It loads, and downloads when it must, in the background, and the panel shows "loading
+/// transcriber" until `state` says it is ready.
+#[tauri::command(async)]
+pub fn set_model(app: AppHandle, id: String) -> R<Value> {
+    Models::system().select(&id).map_err(e)?;
+    emit_state(&app);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = actions::engine() {
+            actions::toast(&handle, "Model not ready", &format!("{err:#}"));
+        }
+        emit_state(&handle);
+    });
+    Ok(models_json())
+}
+
+#[tauri::command(async)]
+pub fn add_model(model: NewModel) -> R<Value> {
+    Models::system().add(model).map_err(e)?;
+    Ok(models_json())
+}
+
+#[tauri::command(async)]
+pub fn remove_model(app: AppHandle, id: String) -> R<Value> {
+    let models = Models::system();
+    let was_chosen = models.selected_id() == id;
+    models.remove(&id).map_err(e)?;
+    if was_chosen {
+        // The choice fell back to the default.
+        return set_model(app, models.selected_id());
+    }
+    Ok(models_json())
 }
 
 #[tauri::command]

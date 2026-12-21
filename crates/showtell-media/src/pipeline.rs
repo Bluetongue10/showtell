@@ -5,7 +5,7 @@
 use crate::ffmpeg::{self, rms_db};
 use crate::making::Unfinished;
 use crate::session::{to_annotations, RecordingSession, Timeline};
-use crate::transcribe::{Engine, RawWord, ENGINE, MODEL_ID};
+use crate::transcribe::{Engine, RawWord, ENGINE};
 use showtell_core::*;
 use anyhow::Result;
 use serde::Serialize;
@@ -542,7 +542,7 @@ pub fn process(
         p.steps[0].detail += &format!(" · video ended {short} early, last frame held");
     }
 
-    let tracks = step!(1, (|| {
+    let (tracks, model_id) = step!(1, (|| {
         let engine = engine()?;
         let mut tracks = vec![];
         let mut inputs = vec![(TrackId::Mic, "you", dir.join("audio/mic.wav"))];
@@ -561,7 +561,7 @@ pub fn process(
             })?;
             tracks.push(TrackWords { track, speaker, words, pcm });
         }
-        Ok(tracks)
+        Ok((tracks, engine.model_id().to_string()))
     })());
     p.steps[1].detail = format!("{} s audio", tl.duration_ms() / 1000);
 
@@ -570,13 +570,13 @@ pub fn process(
     transcript.speakers.push(Speaker { id: "you".into(), label: "You".into(), source: SpeakerSource::Mic });
     transcript.tracks.push(TranscriptTrack {
         id: TrackId::Mic, origin: Origin::OnDevice, audio: Some("audio/mic.wav".into()),
-        engine: Some(ENGINE.into()), model: Some(MODEL_ID.into()), file: None, used_for: None,
+        engine: Some(ENGINE.into()), model: Some(model_id.clone()), file: None, used_for: None,
     });
     if s.cfg.system.is_some() {
         transcript.speakers.push(Speaker { id: "call".into(), label: "Call".into(), source: SpeakerSource::System });
         transcript.tracks.push(TranscriptTrack {
             id: TrackId::System, origin: Origin::OnDevice, audio: Some("audio/system.wav".into()),
-            engine: Some(ENGINE.into()), model: Some(MODEL_ID.into()), file: None, used_for: None,
+            engine: Some(ENGINE.into()), model: Some(model_id.clone()), file: None, used_for: None,
         });
     }
 

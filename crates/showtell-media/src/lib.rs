@@ -3,6 +3,7 @@ pub mod ffmpeg;
 pub mod importer;
 pub mod live;
 pub mod making;
+pub mod models;
 pub mod pipeline;
 pub mod preview;
 pub mod process;
@@ -17,7 +18,7 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-/// Per-user app data: the model and settings.
+/// Per-user app data: the models and settings.
 /// macOS: `~/Library/Application Support/showtell`. Linux: `$XDG_DATA_HOME/showtell` for
 /// data and `$XDG_CONFIG_HOME/showtell` for settings.
 pub fn data_dir() -> PathBuf {

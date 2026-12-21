@@ -141,6 +141,11 @@ fn screencapturekit_segment_processes_into_a_bundle_with_inked_frames() {
     }
     let report = showtell_core::validate::validate_bundle(&bundle);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
+    // The bundle names the model that really transcribed, not a constant.
+    let t: serde_json::Value = serde_json::from_slice(&std::fs::read(bundle.join("transcript.json")).unwrap()).unwrap();
+    let used = showtell_media::models::Models::system().resolve().unwrap().id;
+    let recorded: Vec<_> = t["tracks"].as_array().unwrap().iter().map(|k| k["model"].as_str().unwrap().to_string()).collect();
+    assert_eq!(recorded, [used.clone(), used], "transcript.json records the model in use for each track");
     let m: serde_json::Value = serde_json::from_slice(&std::fs::read(bundle.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(m["video"]["overlay"], "composited");
     assert_eq!(m["source"]["width_px"], 640);

@@ -34,22 +34,43 @@ The live preview is sent to the setup screen as JPEG, encoded by the `jpeg-encod
 IJG licence for the part of its transform that comes from libjpeg). This software is based in part on the work of the
 Independent JPEG Group. Their texts are in THIRD-PARTY-LICENSES.md.
 
-## Speech model
+## Speech models
 
-showtell transcribes on the device with transcribe.cpp (MIT, see THIRD-PARTY-LICENSES.md) and a speech model. The
-model is not in this repository and is not in the app. The app downloads it from Hugging Face on first use
-(`crates/showtell-media/src/transcribe.rs`).
+showtell transcribes on the device with transcribe.cpp (MIT, see THIRD-PARTY-LICENSES.md) and a speech model. No model
+is in this repository and none is in the app. The app downloads the one you use, from Hugging Face, the first time it is
+needed (`crates/showtell-media/src/models.rs`). It downloads only the one you chose: the default unless you pick another.
 
-> Speech recognition uses NVIDIA's Parakeet TDT 0.6B v3
-> (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), licensed under the Creative Commons Attribution 4.0
+> Speech recognition uses NVIDIA's Parakeet TDT 0.6B v2
+> (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed under the Creative Commons Attribution 4.0
 > International licence (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). It was converted to GGUF and
-> quantised to Q8_0 by handy-computer (https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) for
+> quantised to Q8_0 by handy-computer (https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf) for
 > transcribe.cpp. The weights were not retrained or fine-tuned.
 
-The model cards of both repositories give `license: cc-by-4.0`. The NVIDIA card says "Use of this model is governed by
-the CC-BY-4.0 license". The handy-computer repository's `NOTICE` records the change: converted from the NVIDIA model at
-commit 6d590f7 to GGUF, with the Q8_0 file stored at reduced numeric precision. The model file in use is
-`parakeet-tdt-0.6b-v3-Q8_0.gguf`. Nothing in showtell's MIT License applies to the model.
+**Default.** Parakeet TDT 0.6B v2 is English only. The model card of NVIDIA's repository gives `license: cc-by-4.0` and
+says "Use of this model is governed by the CC-BY-4.0 license". The handy-computer repository's card gives
+`license: cc-by-4.0` too, and its `NOTICE` records the change: converted from the NVIDIA model at commit 1b149a3 to
+GGUF, with the Q8_0 file stored at reduced numeric precision. The file in use is `parakeet-tdt-0.6b-v2-Q8_0.gguf`
+(729,574,912 bytes, SHA-256 `f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa`), downloaded from commit
+`58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb` of that repository. showtell checks the SHA-256 after the download.
+
+**Other models in the catalog.** They are downloaded only when you choose them. Each is converted and quantised to Q8_0
+by handy-computer for transcribe.cpp, from the NVIDIA model named, without retraining. Each card, on both sides, gives
+`license: cc-by-4.0`, and each handy-computer `NOTICE` records the conversion commit.
+
+| Model | Source | Converted from | File | SHA-256 |
+|---|---|---|---|---|
+| Parakeet TDT 0.6B v3, 25 European languages | https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf at `d8d8c32cb2017c57e5307767343e97870f8a7f53` | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3 at 6d590f7 | `parakeet-tdt-0.6b-v3-Q8_0.gguf` | `5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7` |
+| Parakeet TDT-CTC 110M, English only | https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf at `1c3f0d5378fdd358905cc410a93ed9e64f52d170` | https://huggingface.co/nvidia/parakeet-tdt_ctc-110m at 431a349 | `parakeet-tdt_ctc-110m-Q8_0.gguf` | `7dd44c74a331d788a4e5f8b16913b3feb29ced22cf5613aad0e0f6cd30516296` |
+
+Where one of these is in use, the attribution above applies with its own name and links: "Speech recognition uses NVIDIA's
+Parakeet TDT 0.6B v3 (CC BY 4.0), converted to GGUF and quantised to Q8_0 by handy-computer", and likewise for
+Parakeet TDT-CTC 110M.
+
+**Models you add.** A model that you add with `showtell models add` or **Add model** is yours. It is not in the catalog,
+showtell does not check its licence, and its terms are the ones it comes with.
+
+Nothing in showtell's MIT License applies to any model. NVIDIA's Parakeet Unified English is not in the catalog because it
+is under the NVIDIA Open Model License rather than CC BY 4.0.
 
 ## MPL-2.0 crates
 

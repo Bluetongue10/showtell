@@ -187,7 +187,7 @@ const setup = {
 	sources,
 	mic: { device: "USB Audio · Shure MV7" },
 	system: { device: "Built-in Audio Analog Stereo (monitor)" },
-	transcriber: { engine: "transcribe.cpp 0.6.0", model: "parakeet-tdt-0.6b-v3", backend: "cpu" },
+	transcriber: { engine: "transcribe.cpp 0.6.0", model: "parakeet-tdt-0.6b-v2", backend: "cpu" },
 	library_dir: "/home/kaito/Recordings/showtell",
 	free_gb: 38,
 	settings,
@@ -200,6 +200,61 @@ const setup = {
 		{ action: "panel", keys: [...chord, "A"], label: "panel" },
 	],
 };
+
+
+/**
+ * The speech models as the backend lists them: the catalog, then the user's own, with the same checks on adding. `?override=`
+ * stands for SHOWTELL_MODEL.
+ */
+const CATALOG = [
+	{ id: "parakeet-tdt-0.6b-v2", name: "Parakeet TDT 0.6B v2", scope: "english", languages: "English", license: "CC-BY-4.0", size_bytes: 729574912, default: true },
+	{ id: "parakeet-tdt-0.6b-v3", name: "Parakeet TDT 0.6B v3", scope: "multilingual", languages: "25 European languages", license: "CC-BY-4.0", size_bytes: 739508576 },
+	{ id: "parakeet-tdt_ctc-110m", name: "Parakeet TDT-CTC 110M", scope: "english", languages: "English", license: "CC-BY-4.0", size_bytes: 135373280 },
+];
+const modelStore = JSON.parse(sessionStorage.getItem("models") || "null") ?? { selected: null, custom: [], downloaded: ["parakeet-tdt-0.6b-v2"] };
+const saveModels = () => params.has("keep") && sessionStorage.setItem("models", JSON.stringify(modelStore));
+if (params.has("models")) {
+	modelStore.custom = [{ id: "german-v1", label: "German dictation", scope: "multilingual", note: "German only", source: { kind: "url", url: "https://example.com/models/german-v1.gguf" } }];
+}
+function modelsJson() {
+	const ids = [...CATALOG.map((m) => m.id), ...modelStore.custom.map((m) => m.id)];
+	const selected = ids.includes(modelStore.selected) ? modelStore.selected : "parakeet-tdt-0.6b-v2";
+	const override = params.get("override");
+	const models = [
+		...CATALOG.map((m) => ({ ...m, builtin: true, default: !!m.default, selected: m.id === selected, origin: `https://huggingface.co/handy-computer/${m.id}-gguf`, status: modelStore.downloaded.includes(m.id) ? "ready" : "download" })),
+		...modelStore.custom.map((m) => ({
+			id: m.id, name: m.label, scope: m.scope, builtin: false, default: false, selected: m.id === selected, languages: m.note || (m.scope === "english" ? "English" : "Several languages"),
+			license: null, size_bytes: m.source.kind === "path" ? 1_234_567_890 : null, origin: m.source.path || m.source.url, status: m.source.kind === "path" ? "ready" : "download",
+		})),
+	];
+	return { selected, transcribes_with: override ? override.split("/").pop().replace(/\.[^.]+$/, "") : selected, override, models };
+}
+function addModel({ label = "", source = "", scope, note, sha256, id }) {
+	label = label.trim(); source = source.trim();
+	if (!label) throw "give the model a label";
+	if (label.length > 60) throw "the label is at most 60 characters, on one line";
+	if (!source) throw "give the model's file or download URL";
+	if (source.startsWith("http://")) throw `downloads must use https://, but ${source} does not`;
+	if (sha256 && !/^[0-9a-f]{64}$/i.test(sha256.trim())) throw "a SHA-256 is 64 hexadecimal digits";
+	let kind = "url";
+	if (!source.startsWith("https://")) {
+		if (!source.startsWith("/") && !source.startsWith("~/")) throw `${source} is not an absolute path. Start it with / or ~/, or give an https:// URL`;
+		if (sha256) throw "a SHA-256 only applies to a download. showtell reads a file on this computer as it is";
+		if (/missing|nothing/.test(source)) throw `${source} does not exist`;
+		if (!/\.gguf$/.test(source)) throw `${source} is not a GGUF file, the format transcribe.cpp loads`;
+		kind = "path";
+	}
+	if (!scope) throw "say whether the model is English only or multilingual";
+	const taken = (x) => CATALOG.some((m) => m.id === x) || modelStore.custom.some((m) => m.id === x);
+	const base = id || label.toLowerCase().replace(/[^a-z0-9._]+/g, "-").replace(/^-+|-+$/g, "");
+	if (!base) throw "the label has no letters or digits to make an id of. Give one with --id";
+	if (id && taken(id)) throw `a model with the id ${id} exists already`;
+	let made = base;
+	for (let n = 2; taken(made); n++) made = `${base}-${n}`;
+	modelStore.custom.push({ id: made, label, scope, note: note?.trim() || null, source: kind === "path" ? { kind, path: source } : { kind, url: source } });
+	saveModels();
+	return modelsJson();
+}
 
 const phase = params.get("phase") || "idle";
 const state = {
@@ -295,7 +350,33 @@ export function fileUrl(path) {
 
 const handlers = {
 	get_state: () => state,
-	get_setup: () => ({ ...setup, source_fallback: sourceFallback() }),
+	get_setup: () => {
+		const models = modelsJson();
+		return { ...setup, models, transcriber: { ...setup.transcriber, model: models.transcribes_with }, source_fallback: sourceFallback() };
+	},
+	list_models: () => modelsJson(),
+	set_model: ({ id }) => {
+		if (!modelsJson().models.some((m) => m.id === id)) throw `no model with the id ${id}. \`showtell models list\` shows them`;
+		modelStore.selected = id;
+		saveModels();
+		// The backend loads, and downloads when it must, in the background, and the panel waits for "ready".
+		state.transcriber_ready = false;
+		emit("state", state);
+		setTimeout(() => {
+			if (!modelStore.downloaded.includes(id)) modelStore.downloaded.push(id);
+			state.transcriber_ready = true;
+			emit("state", state);
+		}, 400);
+		return modelsJson();
+	},
+	add_model: ({ model }) => addModel(model),
+	remove_model: ({ id }) => {
+		if (CATALOG.some((m) => m.id === id)) throw `${id} comes with showtell and cannot be removed. Choose another model instead`;
+		if (!modelStore.custom.some((m) => m.id === id)) throw `no model of yours has the id ${id}`;
+		modelStore.custom = modelStore.custom.filter((m) => m.id !== id);
+		saveModels();
+		return modelsJson();
+	},
 	list_sources: () => sources,
 	preview_source: previewSource,
 	set_settings: ({ settings: s }) => {

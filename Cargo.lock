@@ -2940,6 +2940,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "showtell-core",
  "tiny-skia",
  "transcribe-cpp",

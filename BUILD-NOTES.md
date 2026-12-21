@@ -67,7 +67,7 @@ cd /workspace/repos/agent-screen-recorder-wt/build
 ./scripts/run-linux.sh
 ```
 
-The script builds the release binaries on first run, which takes about 2 minutes. It links `showtell` into `~/.local/bin` and copies the two fixture bundles into `~/Recordings/showtell`. Then it opens the panel on `$DISPLAY` (default `:12`). The Parakeet model (740 MB) is already in `~/.local/share/showtell/models/`. Recording and transcription run locally. Bundles stay in `~/Recordings/showtell`.
+The script builds the release binaries on first run, which takes about 2 minutes. It links `showtell` into `~/.local/bin` and copies the two fixture bundles into `~/Recordings/showtell`. Then it opens the panel on `$DISPLAY` (default `:12`). The default Parakeet model (730 MB) downloads into `~/.local/share/showtell/models/` the first time it is needed. Recording and transcription run locally. Bundles stay in `~/Recordings/showtell`.
 
 - `SHOWTELL_FAKE_MIC=fixtures/audio/narration.wav ./scripts/run-linux.sh` uses the narration as the mic, paced in real time. This machine's real mic is a silent null source.
 - `./scripts/play-fixture-call.sh` plays the two-voice call into `speakers`, as a meeting app would. Run it in a second terminal for Meeting mode.

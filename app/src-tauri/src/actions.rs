@@ -10,28 +10,42 @@ use showtell_media::process::{end_now, say};
 use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
 use showtell_media::sources::{self, DiscoveredSources};
+use showtell_media::models::Models;
 use showtell_media::transcribe::Engine;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub type Shared = Arc<Mutex<Core>>;
 
-static ENGINE: OnceLock<Engine> = OnceLock::new();
+/// The loaded model, with the id it was loaded for. Choosing another model makes it stale, and the next `engine()` loads
+/// the new one. A recording that already holds the old one keeps it.
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+/// One load at a time, so a switch during start-up does not read 700 MB twice.
+static LOADING: Mutex<()> = Mutex::new(());
 
 pub fn engine() -> Result<Engine> {
-    if let Some(e) = ENGINE.get() {
-        return Ok(e.clone());
+    let models = Models::system();
+    let want = models.resolve()?.id;
+    let current = || ENGINE.lock().unwrap().clone().filter(|e| e.model_id() == want);
+    if let Some(e) = current() {
+        return Ok(e);
     }
-    let e = Engine::load()?;
-    Ok(ENGINE.get_or_init(|| e).clone())
+    let _one_at_a_time = LOADING.lock().unwrap();
+    if let Some(e) = current() {
+        return Ok(e);
+    }
+    let e = Engine::load_from(&models)?;
+    *ENGINE.lock().unwrap() = Some(e.clone());
+    Ok(e)
 }
 
 pub fn engine_ready() -> bool {
-    ENGINE.get().is_some()
+    let want = Models::system().resolve().map(|r| r.id).ok();
+    ENGINE.lock().unwrap().as_ref().map(|e| e.model_id().to_string()) == want && want.is_some()
 }
 
 pub fn core(app: &AppHandle) -> Shared {

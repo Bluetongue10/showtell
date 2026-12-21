@@ -144,20 +144,26 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .setup.expanded .rail, .setup.expanded .stage-hd, .setup.expanded .sources { display: none; }
 .setup.expanded .shot { inset: 58px 28px 24px; }
 
+/* The rail has five rows in Meeting mode, so the rows tighten a little earlier than the rest. */
+@media (max-height: 859px) {
+	.rrow { min-height: 0; }
+	.rn { line-height: 1.15; }
+	.rs { line-height: 1.2; }
+}
 @media (max-height: 799px) {
 	.stage { gap: 10px; padding-top: 12px; padding-bottom: 18px; }
-	.rail { padding-top: 12px; padding-bottom: 12px; }
+	.rail { padding-top: 8px; padding-bottom: 8px; }
 	.rail h2 { margin-bottom: 9px; }
-	.seg.modes > button { height: 34px; }
+	.seg.modes > button { height: 32px; }
 	.mode-about { margin-top: 6px; font-size: 13px; }
-	.rows { margin-top: 10px; padding: 4px 0; gap: 2px; }
+	.rows { margin-top: 8px; padding: 4px 0; gap: 2px; }
 	.opt { margin-top: 8px; }
 	#res-opt { margin-bottom: 10px; }
 	.opt > .label { margin-bottom: 4px; }
 	.detail-about { margin-top: 5px; }
-	.opt .seg > button { height: 30px; }
+	.opt .seg > button { height: 28px; }
 	.start { min-height: 50px; padding: 6px 12px; }
-	.summary { margin-top: 8px; font-size: 12px; line-height: 17px; }
+	.summary { margin-top: 6px; font-size: 12px; line-height: 17px; }
 }
 
 /* library drawer */
@@ -245,6 +251,27 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 #modal.open { display: grid; }
 #modal .retro { width: 480px; }
 #modal .body { display: block; }
+#modal .retro.models { width: 560px; }
+.rbtn.sm { height: 26px; padding: 0 10px; font-size: 12.5px; }
+.rbtn.quiet { background: transparent; }
+.mlist { margin: 10px 0 0; max-height: 292px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.mrow { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); }
+.mrow:hover { border-color: var(--graphite); }
+.mrow[aria-checked="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.mrow .radio { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--graphite); }
+.mrow[aria-checked="true"] .radio { border-color: var(--ink); background: radial-gradient(circle, var(--ink) 0 38%, transparent 42%); }
+.mrow .mt { flex: 1; min-width: 0; }
+.mrow .mn { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; line-height: 1.3; }
+.mrow .mn .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mrow .ms { font-size: 12px; color: var(--graphite); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mwrap { display: flex; align-items: center; gap: 6px; }
+.mwrap .mrow { flex: 1; min-width: 0; }
+.mnote { margin: 10px 0 0; font-size: 12px; color: var(--graphite); }
+.mhead { margin: 0; font-size: 13px; color: var(--graphite); }
+.mform .seg { margin-top: 5px; }
+.mform .seg > button { height: 30px; font-size: 13px; }
+.mform .hint { margin-top: 4px; font-size: 12px; color: var(--graphite); font-weight: 400; }
+.retro .actions .grow { flex: 1; }
 
 #closing { position: fixed; left: 16px; right: 16px; top: 72px; width: fit-content; margin: 0 auto; z-index: 55; display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 12px; background: #FBEFD2; border: 1px solid #E5CB8A; color: #74530A; font-size: 14px; line-height: 1.4; box-shadow: var(--shadow-float); }
 #closing:empty { display: none; }
