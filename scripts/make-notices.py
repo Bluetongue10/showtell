@@ -104,6 +104,8 @@ def rank(alt):
 def detect(text):
     """Which licence a file holds, from its words. Only the licences the dependency set uses."""
     t = re.sub(r"\s+", " ", text)
+    if "Independent JPEG Group" in t and "Conditions of distribution and use" in t:
+        return "IJG"
     if "UNICODE LICENSE V3" in t.upper():
         return "Unicode-3.0"
     if "Apache License" in t and "Version 2.0" in t:

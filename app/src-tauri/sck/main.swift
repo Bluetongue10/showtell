@@ -4,11 +4,16 @@
 //   showtell-sck request [--exclude-pid PID]  ask for Screen Recording and Microphone access, then print info
 //   showtell-sck capture (--display ID | --window ID) --width W --height H --fps N --start-us T0
 //                        --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID]
+//   showtell-sck still (--display ID | --window ID) --width W --height H [--exclude-pid PID]
 //
 // capture writes raw NV12 frames at a constant rate starting at wall time T0, and
 // 48 kHz mono s16le audio placed by sample position from T0. ffmpeg reads each FIFO
 // with -itsoffset T0, so every track lands on the same wall clock as the rest of
 // showtell. Closing stdin stops the capture; the tracks are padded to that moment.
+//
+// still prints one image for the setup screen's live preview: the line "showtell-still W H"
+// and then W*H BGRA pixels, shrunk to W x H by ScreenCaptureKit. It exits with status 4 when
+// Screen Recording is off. Nothing keeps running afterwards.
 
 import AVFoundation
 import AppKit
@@ -36,6 +41,10 @@ func printJSON(_ obj: Any) {
 }
 
 func wallNow() -> Double { Date().timeIntervalSince1970 }
+
+/// Exit status of `still` when Screen Recording is off. showtell shows it as how to turn it on.
+let exitPermission: Int32 = 4
+let screenPermissionOff = "Screen Recording permission is off for showtell. Turn it on in System Settings > Privacy & Security > Screen Recording, then restart showtell."
 
 func micStatus() -> String {
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -457,7 +466,7 @@ func capture(_ args: [String]) {
     let t0 = startUs / 1e6
     let excludePid = arg("exclude-pid", args).flatMap { Int32($0) }
     if !CGPreflightScreenCaptureAccess() {
-        fail("Screen Recording permission is off for showtell. Turn it on in System Settings > Privacy & Security > Screen Recording, then restart showtell.")
+        fail(screenPermissionOff)
     }
 
     let cap = Capture()
@@ -557,6 +566,158 @@ func capture(_ args: [String]) {
     exit(0)
 }
 
+/// One image as tight BGRA rows.
+struct StillImage {
+    let width: Int
+    let height: Int
+    let bgra: Data
+}
+
+/// `image` drawn into BGRA rows, which is what showtell reads.
+func stillImage(_ image: CGImage) -> StillImage? {
+    let w = image.width
+    let h = image.height
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    var data = Data(count: w * h * 4)
+    let drawn = data.withUnsafeMutableBytes { buf -> Bool in
+        guard let ctx = CGContext(
+            data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return false }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    return drawn ? StillImage(width: w, height: h, bgra: data) : nil
+}
+
+/// A BGRA frame from ScreenCaptureKit copied into tight rows.
+func stillImage(_ pb: CVPixelBuffer) -> StillImage? {
+    CVPixelBufferLockBaseAddress(pb, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+    let w = CVPixelBufferGetWidth(pb)
+    let h = CVPixelBufferGetHeight(pb)
+    guard w > 0, h > 0, CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_32BGRA,
+          let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+    let stride = CVPixelBufferGetBytesPerRow(pb)
+    var data = Data(count: w * h * 4)
+    data.withUnsafeMutableBytes { dst in
+        for r in 0..<h {
+            memcpy(dst.baseAddress! + r * w * 4, base + r * stride, w * 4)
+        }
+    }
+    return StillImage(width: w, height: h, bgra: data)
+}
+
+/// The first complete frame of a stream. macOS 13 has no ScreenCaptureKit screenshots, so it takes one frame.
+final class FirstFrame: NSObject, SCStreamOutput, SCStreamDelegate {
+    private let lock = NSLock()
+    private var first: StillImage?
+
+    var image: StillImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        return first
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sb.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int,
+              SCFrameStatus(rawValue: raw) == .complete,
+              let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if first == nil { first = stillImage(pb) }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        log("ScreenCaptureKit stopped: \(error.localizedDescription)")
+    }
+}
+
+func firstFrame(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> StillImage? {
+    let one = FirstFrame()
+    let s = SCStream(filter: filter, configuration: configuration, delegate: one)
+    try s.addStreamOutput(one, type: .screen, sampleHandlerQueue: DispatchQueue(label: "showtell.still"))
+    try await s.startCapture()
+    var waited = 0
+    while one.image == nil && waited < 250 {
+        try await Task.sleep(nanoseconds: 20_000_000)
+        waited += 1
+    }
+    s.stopCapture { _ in }
+    return one.image
+}
+
+func still(_ args: [String]) {
+    let displayID = arg("display", args).flatMap { UInt32($0) }
+    let windowID = arg("window", args).flatMap { UInt32($0) }
+    guard (displayID == nil) != (windowID == nil) else { fail("pass exactly one of --display or --window, with a numeric ID") }
+    guard let width = arg("width", args).flatMap({ Int($0) }), let height = arg("height", args).flatMap({ Int($0) }),
+          width > 0, height > 0, width <= 8192, height <= 8192 else { fail("bad --width or --height") }
+    let excludePid = arg("exclude-pid", args).flatMap { Int32($0) }
+
+    // showtell reads stills about once a second, so one that hangs must not pile up behind the next.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+        log("timed out waiting for ScreenCaptureKit")
+        exit(6)
+    }
+    guard CGPreflightScreenCaptureAccess() else { fail(screenPermissionOff, code: exitPermission) }
+
+    var result: StillImage?
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        defer { done.signal() }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: windowID == nil)
+            let filter: SCContentFilter
+            if let windowID = windowID {
+                guard let win = content.windows.first(where: { $0.windowID == windowID }) else {
+                    fail("window \(windowID) is not available", code: 5)
+                }
+                filter = SCContentFilter(desktopIndependentWindow: win)
+            } else if let displayID = displayID {
+                guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    fail("display \(displayID) is not available", code: 5)
+                }
+                let ours = content.applications.filter { $0.processID == excludePid }
+                filter = SCContentFilter(display: display, excludingApplications: ours, exceptingWindows: [])
+            } else {
+                fail("missing --display or --window")
+            }
+            let cfg = SCStreamConfiguration()
+            cfg.width = width
+            cfg.height = height
+            cfg.scalesToFit = true
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
+            cfg.showsCursor = true
+            if windowID != nil {
+                if #available(macOS 14.0, *) {
+                    cfg.ignoreShadowsSingleWindow = true
+                }
+            }
+            if #available(macOS 14.0, *) {
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+                result = stillImage(image)
+            } else {
+                result = try await firstFrame(filter: filter, configuration: cfg)
+            }
+        } catch {
+            // -3801 is SCStreamError.userDeclined: access was refused although it looked granted.
+            if (error as NSError).code == -3801 { fail(screenPermissionOff, code: exitPermission) }
+            fail("capture a still: \(error.localizedDescription)", code: 2)
+        }
+    }
+    done.wait()
+    guard let image = result else { fail("ScreenCaptureKit gave no image", code: 2) }
+    let header = "showtell-still \(image.width) \(image.height)\n".data(using: .utf8)!
+    var wrote = header.withUnsafeBytes { writeAll(1, $0.baseAddress!, $0.count) }
+    if wrote {
+        wrote = image.bgra.withUnsafeBytes { writeAll(1, $0.baseAddress!, $0.count) }
+    }
+    exit(wrote ? 0 : 3)
+}
+
 let argv = Array(CommandLine.arguments.dropFirst())
 let rest = Array(argv.dropFirst())
 switch argv.first {
@@ -568,6 +729,8 @@ case "request":
     printJSON(info(excludePid: arg("exclude-pid", rest).flatMap { Int32($0) }))
 case "capture":
     capture(rest)
+case "still":
+    still(rest)
 default:
-    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID]")
+    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID]")
 }

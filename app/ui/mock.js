@@ -110,7 +110,7 @@ const sources = {
 };
 
 // Scenarios for the checks: ?src= changes what discovery finds, ?sel= saves a source (gonewin and gonedisp are gone,
-// d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off or fail makes stills unavailable, ?failarea=x,y,w,h
+// d<id> and w<id> are found), ?notes adds discovery notes, ?preview=off, fail or denied makes stills unavailable, ?failarea=x,y,w,h
 // makes them fail for one area, as for a monitor that was unplugged after the list was read, ?frozen keeps the screen
 // unchanged until the sources change, ?cadence= is the saved cadence, such as heavy or 1.5,
 // ?lib=empty starts with no recordings, ?keep saves settings over a reload, as settings.json does, ?frames=40 fills the
@@ -232,7 +232,7 @@ const state = {
 	error: phase === "error" ? { step: "screen capture", message: "ffmpeg x11grab exited with status 1: Cannot open display :0." } : null,
 };
 
-/** Every still the UI asked for: the area, when the request started and ended, whether it was refused, and the tag and image of the answer. */
+/** Every still the UI asked for: the area and the source's kind and id, when the request started and ended, whether it was refused, and the tag and image of the answer. */
 export const stills = [];
 /** What the screen looks like: it changes with every second grab of an area, and when the sources do. */
 const grabbed = {};
@@ -241,8 +241,8 @@ const PREVIEW = params.get("preview");
 /** The backend grabs this many stills at once and refuses any more on the spot. */
 const MAX_GRABS = 2;
 let grabs = 0;
-async function previewSource({ area, maxEdge, known }) {
-	const entry = { area: area.join(","), maxEdge, known, start: performance.now(), end: null, refused: grabs >= MAX_GRABS };
+async function previewSource({ area, maxEdge, known, source }) {
+	const entry = { area: area.join(","), maxEdge, known, source, start: performance.now(), end: null, refused: grabs >= MAX_GRABS };
 	stills.push(entry);
 	if (entry.refused) {
 		entry.end = entry.start;
@@ -255,6 +255,8 @@ async function previewSource({ area, maxEdge, known }) {
 	if (PREVIEW === "off") throw { kind: "unsupported", message: "Live preview is not available on this system yet." };
 	if (params.get("failarea") === entry.area) throw { kind: "failed", message: "The area is outside the screen." };
 	if (PREVIEW === "fail") throw { kind: "failed", message: "ffmpeg x11grab: Cannot open display :0." };
+	// What macOS says without Screen Recording access: the text of `sck::SCREEN_PERMISSION`.
+	if (PREVIEW === "denied") throw { kind: "failed", message: "Screen Recording permission is off for showtell. Turn it on in System Settings > Privacy & Security > Screen Recording, then restart showtell." };
 	if (state.phase !== "idle") throw { kind: "paused", message: "The preview is off outside the setup screen." };
 	const portrait = area[3] > area[2];
 	grabbed[area] = (grabbed[area] ?? 0) + 1;

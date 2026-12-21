@@ -28,6 +28,12 @@ package and licence, text in `design/mockups/src/fonts/OFL-Geist.txt`). The buil
 and the reports in `reports/` embed these fonts as base64. They fall under the same licence, whose text is in those
 two `OFL-Geist.txt` files.
 
+## JPEG encoding
+
+The live preview is sent to the setup screen as JPEG, encoded by the `jpeg-encoder` crate (MIT or Apache-2.0, and the
+IJG licence for the part of its transform that comes from libjpeg). This software is based in part on the work of the
+Independent JPEG Group. Their texts are in THIRD-PARTY-LICENSES.md.
+
 ## Speech model
 
 showtell transcribes on the device with transcribe.cpp (MIT, see THIRD-PARTY-LICENSES.md) and a speech model. The

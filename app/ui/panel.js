@@ -70,6 +70,8 @@ const asTarget = (kind, s) => ({
 	area: [s.x ?? 0, s.y ?? 0, s.width || s.pixel_width, s.height || s.pixel_height], pw: s.pixel_width, ph: s.pixel_height,
 });
 const stillKey = (t) => `${t.kind}:${t.id}`;
+/** What the backend needs to grab a source besides its area: macOS captures a display or window by its id, X11 only an area. */
+const stillSource = (t) => ({ kind: t.kind, id: String(t.id) });
 
 /**
  * The open window a saved choice means, by the backend's rule (`resolve_source`): the same id, in decimal or hex, and
@@ -307,11 +309,11 @@ function previewJobs() {
 	if (!setup || state?.phase !== "idle" || document.visibilityState !== "visible" || unsupported || !main.querySelector(".setup")) return [];
 	const live = resolveUiSource().target;
 	if (!live.pw) return [];
-	const jobs = [{ key: stillKey(live), area: live.area, max: liveEdge(live), every: PREVIEW_EVERY.live }];
+	const jobs = [{ key: stillKey(live), source: stillSource(live), area: live.area, max: liveEdge(live), every: PREVIEW_EVERY.live }];
 	if (main.querySelector(".sources.tight")) return jobs;
 	for (const d of setup.sources?.displays || []) {
 		const t = asTarget("display", d);
-		if (stillKey(t) !== jobs[0].key) jobs.push({ key: stillKey(t), area: t.area, max: 240, every: PREVIEW_EVERY.card });
+		if (stillKey(t) !== jobs[0].key) jobs.push({ key: stillKey(t), source: stillSource(t), area: t.area, max: 240, every: PREVIEW_EVERY.card });
 	}
 	return jobs;
 }
@@ -324,7 +326,7 @@ function fetchStill(job) {
 	if (s.busy || grabs >= MAX_GRABS || (s.area === area && s.max === job.max && now < s.next)) return;
 	Object.assign(s, { busy: true, next: now + job.every, area, max: job.max });
 	grabs++;
-	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag })
+	invoke("preview_source", { area: job.area, maxEdge: job.max, known: s.tag, source: job.source })
 		.then((still) => {
 			// No image means it would look the same as the one we have.
 			Object.assign(s, still, { image: still.image || s.image, failed: null });

@@ -7,7 +7,7 @@ use showtell_media::pipeline::library_dir;
 use showtell_media::recorder::{Input, Phase};
 use showtell_media::sources::{self, DiscoveredSources};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -50,8 +50,7 @@ pub fn list_sources() -> Value {
 
 /// One still of a source for the setup screen's live preview. The image is a
 /// `data:image/jpeg;base64,` URL, so no file is written and nothing new is served.
-#[derive(Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Serialize)]
 pub struct SourceStill {
     /// `None` when the still looks the same as the one the panel already shows.
     image: Option<String>,
@@ -67,7 +66,7 @@ pub struct SourceStill {
 /// after `Paused`, and says what went wrong after `Failed`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "message", rename_all = "snake_case")]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum PreviewError {
     Unsupported(String),
     Paused(String),
@@ -94,12 +93,21 @@ impl Drop for GrabSlot {
     }
 }
 
-/// A still of `area`, the `[x, y, width, height]` of a discovered display or
-/// window, at most `max_edge` pixels on its long edge. `known` is the tag of the
+/// The display or window a still is of, as discovery listed it. X11 records an
+/// area, so Linux ignores this; ScreenCaptureKit names a source by its ID.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct StillSource {
+    kind: SourceKind,
+    id: String,
+}
+
+/// A still of `source`, whose `area` is `[x, y, width, height]` as discovery
+/// listed it, at most `max_edge` pixels on its long edge. `known` is the tag of the
 /// still the panel shows, whose image is not sent again. Only while the panel
 /// shows the setup screen, so a recording or a hidden panel grabs nothing.
 #[tauri::command(async)]
-pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32, known: Option<String>) -> Result<SourceStill, PreviewError> {
+pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32, known: Option<String>, source: Option<StillSource>) -> Result<SourceStill, PreviewError> {
     if core(&app).lock().unwrap().phase != Phase::Idle {
         return Err(PreviewError::Paused("The preview is off outside the setup screen.".into()));
     }
@@ -110,39 +118,50 @@ pub fn preview_source(app: AppHandle, area: [i32; 4], max_edge: u32, known: Opti
     let Some(_slot) = GrabSlot::take() else {
         return Err(PreviewError::Paused("Other stills are being grabbed.".into()));
     };
-    grab_still(area, max_edge.clamp(64, 1600), known)
+    let still = grab_still(area, max_edge.clamp(64, 1600), source)?;
+    still_answer(still, known)
+}
+
+/// What the panel gets for `still`: the image only if it differs from the one tagged `known`.
+fn still_answer(still: showtell_media::preview::Still, known: Option<String>) -> Result<SourceStill, PreviewError> {
+    use base64::Engine;
+    let tag = still.tag_text();
+    let image = match known {
+        Some(known) if known == tag => None,
+        _ => {
+            let jpeg = still.jpeg().map_err(|err| PreviewError::Failed(format!("the still could not be encoded: {err:#}")))?;
+            Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
+        }
+    };
+    Ok(SourceStill { image, tag, width: still.width, height: still.height, taken_ms: still.taken_ms })
 }
 
 #[cfg(target_os = "linux")]
-fn grab_still(area: [i32; 4], max_edge: u32, known: Option<String>) -> Result<SourceStill, PreviewError> {
+fn grab_still(area: [i32; 4], max_edge: u32, _: Option<StillSource>) -> Result<showtell_media::preview::Still, PreviewError> {
     use showtell_media::preview;
     if std::env::var_os("DISPLAY").is_none() {
         return Err(PreviewError::Unsupported("Live preview needs an X11 display.".into()));
     }
-    let still = preview::grab_x11(area, max_edge).map_err(|err| match err.downcast_ref::<preview::Unsupported>() {
+    preview::grab_x11(area, max_edge).map_err(|err| match err.downcast_ref::<preview::Unsupported>() {
         Some(why) => PreviewError::Unsupported(why.to_string()),
         None => PreviewError::Failed(format!("{err:#}")),
-    })?;
-    let (width, height, taken_ms, tag) = (still.width, still.height, still.taken_ms, format!("{:016x}", still.tag));
-    let image = match known {
-        Some(known) if known == tag => None,
-        _ => Some(jpeg_url(still).map_err(|err| PreviewError::Failed(format!("the still could not be encoded: {err}")))?),
+    })
+}
+
+/// ScreenCaptureKit shrinks the display or window itself, in the `showtell-sck` helper that recording uses.
+/// Without Screen Recording access the helper says so, and the panel shows how to turn it on.
+#[cfg(target_os = "macos")]
+fn grab_still(area: [i32; 4], max_edge: u32, source: Option<StillSource>) -> Result<showtell_media::preview::Still, PreviewError> {
+    use showtell_media::preview::sck;
+    let Some(StillSource { kind, id }) = source else {
+        return Err(PreviewError::Failed("The preview was not told which display or window to show.".into()));
     };
-    Ok(SourceStill { image, tag, width, height, taken_ms })
+    let target = sck::Target::parse(kind, &id).map_err(|err| PreviewError::Failed(format!("{err:#}")))?;
+    sck::grab(target, area, max_edge).map_err(|err| PreviewError::Failed(format!("{err:#}")))
 }
 
-/// The still as a JPEG data URL, encoded by the image library GTK already loads.
-#[cfg(target_os = "linux")]
-fn jpeg_url(still: showtell_media::preview::Still) -> Result<String, gdk_pixbuf::glib::Error> {
-    use base64::Engine;
-    let (width, height) = (still.width as i32, still.height as i32);
-    let pixels = gdk_pixbuf::Pixbuf::from_mut_slice(still.rgb, gdk_pixbuf::Colorspace::Rgb, false, 8, width, height, width * 3);
-    let jpeg = pixels.save_to_bufferv("jpeg", &[("quality", "80")])?;
-    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn grab_still(_: [i32; 4], _: u32, _: Option<String>) -> Result<SourceStill, PreviewError> {
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn grab_still(_: [i32; 4], _: u32, _: Option<StillSource>) -> Result<showtell_media::preview::Still, PreviewError> {
     Err(PreviewError::Unsupported("Live preview is not available on this system yet.".into()))
 }
 
@@ -511,6 +530,52 @@ mod tests {
             let at = to.join(entry.file_name());
             if entry.path().is_dir() { copy(&entry.path(), &at) } else { std::fs::copy(entry.path(), at).map(drop).unwrap() }
         }
+    }
+
+    fn still(width: u32, height: u32, shade: u8) -> showtell_media::preview::Still {
+        let rgb = vec![shade; (width * height * 3) as usize];
+        showtell_media::preview::Still { tag: showtell_media::preview::tag_of(width, &rgb), rgb, width, height, taken_ms: 1_700_000_000_000 }
+    }
+
+    #[test]
+    fn a_new_still_goes_to_the_panel_as_a_jpeg_data_url() {
+        use base64::Engine;
+        let answer = still_answer(still(64, 48, 90), None).unwrap();
+        let url = answer.image.as_deref().unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(url.strip_prefix("data:image/jpeg;base64,").expect("a JPEG data URL")).unwrap();
+        assert_eq!((jpeg[..2].to_vec(), jpeg[jpeg.len() - 2..].to_vec()), (vec![0xff, 0xd8], vec![0xff, 0xd9]));
+        assert_eq!((answer.width, answer.height, answer.taken_ms), (64, 48, 1_700_000_000_000));
+        assert_eq!(answer.tag, still(64, 48, 90).tag_text());
+    }
+
+    #[test]
+    fn a_still_the_panel_already_has_is_not_sent_again() {
+        let tag = still(64, 48, 90).tag_text();
+        let same = still_answer(still(64, 48, 90), Some(tag.clone())).unwrap();
+        assert_eq!((same.image, same.tag.as_str(), same.width, same.height), (None, tag.as_str(), 64, 48));
+        // A change, or a tag from some other still, sends the image.
+        assert!(still_answer(still(64, 48, 91), Some(tag)).unwrap().image.is_some());
+        assert!(still_answer(still(64, 48, 90), Some("0000000000000000".into())).unwrap().image.is_some());
+    }
+
+    #[test]
+    fn a_still_that_cannot_be_encoded_is_a_failure_the_panel_can_show() {
+        let mut broken = still(8, 8, 0);
+        broken.rgb.truncate(10);
+        let err = still_answer(broken, None).unwrap_err();
+        assert!(matches!(&err, PreviewError::Failed(why) if why.starts_with("the still could not be encoded")), "{err:?}");
+        let sent = serde_json::to_value(&err).unwrap();
+        assert_eq!(sent["kind"], "failed");
+    }
+
+    #[test]
+    fn the_panel_names_the_source_by_kind_and_id() {
+        let source = |v: Value| serde_json::from_value::<StillSource>(v);
+        let display = source(json!({ "kind": "display", "id": "69733632" })).unwrap();
+        assert_eq!((display.kind, display.id.as_str()), (SourceKind::Display, "69733632"));
+        assert_eq!(source(json!({ "kind": "window", "id": "4127" })).unwrap().kind, SourceKind::Window);
+        assert!(source(json!({ "kind": "window" })).is_err());
+        assert!(source(json!({ "kind": "monitor", "id": "1" })).is_err());
     }
 
     #[test]

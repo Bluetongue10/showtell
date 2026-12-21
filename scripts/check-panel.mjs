@@ -334,6 +334,9 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	const live = log.filter((s) => s.area === AREA.d1), other = log.filter((s) => s.area === AREA.d2);
 	check(live.length >= 3 && live.length <= 5, `preview: the chosen display is grabbed about once a second (${live.length} in 3.6 s)`);
 	check(inFlightOk(log), "preview: never more than one request in flight per source");
+	// macOS captures a display or window by its id, not by its area, so every request names the source.
+	const named = (xs, kind, id) => xs.length > 0 && xs.every((s) => s.source?.kind === kind && s.source.id === id);
+	check(named(live, "display", "1") && named(other, "display", "2"), `preview: each request names its display by kind and id (${log.map((s) => JSON.stringify(s.source)).filter((v, i, all) => all.indexOf(v) === i)})`);
 	check(other.length === 1 && other[0].maxEdge === 240, `preview: the other display's thumbnail refreshes far less often, at thumbnail size (${other.length} in 3.6 s, ${other[0]?.maxEdge}px)`);
 	check(live.every((s) => s.maxEdge >= 320 && s.maxEdge <= 1600 && s.maxEdge % 160 === 0), `preview: the live still is sized to the preview, not the screen (${[...new Set(live.map((s) => s.maxEdge))]}px)`);
 	const pv = await evaluate(`(() => {
@@ -409,6 +412,16 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(fail.badge === "Preview failed" && fail.ph.includes("Cannot open display") && fail.ph.includes("Trying again"), `preview failed: the badge and the card say what went wrong and that it retries (${fail.badge} | ${fail.ph.replace(/\n/g, " ")})`);
 	check(log.length === 1, `preview failed: retries back off instead of grabbing every second (${log.length} in 3 s)`);
 
+	// Without Screen Recording access on macOS the helper says how to turn it on. The whole sentence shows inside the stage.
+	await open("index.html?phase=idle&preview=denied", SETUP);
+	await sleep(1500);
+	const denied = await evaluate(`(() => {
+		const ph = document.getElementById("shot-ph"), box = document.querySelector(".preview").getBoundingClientRect(), r = ph.getBoundingClientRect();
+		return { text: ph.innerText.replace(/\\s+/g, " ").trim(), badge: document.getElementById("live-badge").textContent, inside: r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1, clipped: ph.scrollHeight > ph.clientHeight + 1 };
+	})()`);
+	check(denied.badge === "Preview failed" && denied.text.includes("Privacy & Security > Screen Recording") && denied.text.includes("restart showtell") && denied.text.includes("Trying again") && denied.inside && !denied.clipped, `preview without Screen Recording access: the card says where to turn it on and fits the stage (${JSON.stringify(denied)})`);
+	await shot("preview-denied.png");
+
 	// Each source fails on its own: the stage speaks for the source it shows, whatever happens to another monitor's card.
 	const watch = async (ms) => {
 		await evaluate(`(() => { window.said = []; const look = () => { const now = document.getElementById("live-badge").textContent + " | " + (document.getElementById("shot-ph").hidden ? "picture" : document.getElementById("shot-ph").innerText.replace(/\\s+/g, " ").trim()); if (window.said.at(-1) !== now) window.said.push(now); }; look(); new MutationObserver(look).observe(document.querySelector(".preview"), { subtree: true, childList: true, attributes: true, characterData: true }); return true; })()`);
@@ -448,6 +461,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await mock(`m.setSources({ windows: [{ ...${WIN}, x: 900, y: 200 }] })`);
 	await sleep(3000);
 	check((await liveAreas()).at(-1) === "900,200,960,640", `preview of a window: it follows a window that moved, within 3 s and without focus (${(await liveAreas()).join(" → ")})`);
+	check(named((await stills()).filter((s) => s.start > t0 && s.area === "900,200,960,640"), "window", "4201"), "preview of a window: its requests name the window by kind and id, so macOS captures that window");
 	await evaluate(`(${skip})(3000)`);
 	await sleep(400);
 	await click('[data-act="expand-preview"]');

@@ -6,3 +6,4 @@ unic-char-range 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/ru
 unic-common 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT
 unic-ucd-ident 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-MIT
 unic-ucd-version 0.9.0 LICENSE-MIT https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT
+jpeg-encoder 0.6.1 LICENSE-IJG the header comment of src/fdct.rs in the published package, https://docs.rs/crate/jpeg-encoder/0.6.1/source/src/fdct.rs (lines 4 to 54, with the comment markers removed; the package has files for MIT and Apache-2.0 but none for the IJG part of its licence)

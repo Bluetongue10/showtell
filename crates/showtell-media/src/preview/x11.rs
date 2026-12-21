@@ -1,36 +1,15 @@
-//! Stills for the setup screen's live preview. X11 records a display or a
-//! window as an area of the screen, so a still of a source is a still of its
-//! area. The X server shrinks the area and hands over only the small result,
-//! so a 3840x2160 screen costs no more to read than its preview.
+//! X11 stills. X11 records a display or a window as an area of the screen, so a
+//! still of a source is a still of its area. The X server shrinks the area and
+//! hands over only the small result, so a 3840x2160 screen costs no more to read
+//! than its preview.
 
+use super::{tag_of, Still, Unsupported};
 use anyhow::{ensure, Context, Error, Result};
-use std::hash::Hasher;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::render::{self, ConnectionExt as _, CreatePictureAux, PictOp, Picture, Transform};
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, ImageOrder, Screen, SubwindowMode};
 use x11rb::rust_connection::RustConnection;
-
-/// One still of a screen area, as packed 8-bit RGB rows.
-pub struct Still {
-    pub rgb: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-    /// The same for two stills that look the same.
-    pub tag: u64,
-    /// Wall-clock milliseconds when the grab started.
-    pub taken_ms: u64,
-}
-
-/// Why this display can give no still, now or later.
-#[derive(Debug, Clone, Copy)]
-pub struct Unsupported(&'static str);
-
-impl std::fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
 
 /// Grabs one still of `area`, `[x, y, width, height]` in X11 pixels on the X
 /// display in `DISPLAY`, at most `max_edge` pixels on its long edge, with the
@@ -57,10 +36,8 @@ pub fn grab_x11(area: [i32; 4], max_edge: u32) -> Result<Still> {
         draw_pointer(&mut rgb, size, area, &pointer);
     }
 
-    let mut tag = std::collections::hash_map::DefaultHasher::new();
-    tag.write_u32(size.0);
-    tag.write(&rgb);
-    Ok(Still { rgb, width: size.0, height: size.1, tag: tag.finish(), taken_ms })
+    let tag = tag_of(size.0, &rgb);
+    Ok(Still { rgb, width: size.0, height: size.1, tag, taken_ms })
 }
 
 /// The sizes the server shrinks `from` through to reach `to`. Its bilinear
