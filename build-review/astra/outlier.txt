@@ -1,7 +1,0 @@
-Saved call-only session 000662C88FAA9DE2
-Last stop from session.json (AEDT) 2026-12-17 10:23:56.304915
-Latency file mtime (AEDT) 2026-12-17 10:24:57.851073
-Seconds after stop 61.546
-Last five measurements in ms [3808, 3568, 64614, 63974, 63654]
-At 102368f the six-second window bounds audio age. The measurement also included tick.elapsed() through decoding, even after stop. Three samples exceed the entire 29.483 s recording. The stop-to-write interval is consistent with a stalled final pass. The exact stall cause is unknown.
-See build-review/e2e-meeting-evidence.txt for the original capture and processing times.

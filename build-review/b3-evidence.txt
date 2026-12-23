@@ -1,9 +1,0 @@
-# B3 evidence, Thu Dec 17 07:46:05 AEDT 2026
-App: target/debug/agentrec-app on DISPLAY=:12, library seeded with fixtures/bundles.
-Screens: build-review/app-idle.png (vs mockup-a-idle.png), app-review-meeting.png, app-review-copied.png
-Clicked Copy for agent (Claude Code chip) with xdotool, then ran: xclip -o
-claude "Read /home/box/Recordings/agentrec/fixture-meeting.agentrec/README.md first. It turns a screen recording into text and images:
-what was said and by whom, what was drawn and marked, and key frames.
-Times are ms into video.mp4. Coordinates are pixels in the frame images.
-
-Fix the issues marked in the recording."

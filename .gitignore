@@ -1,6 +1,41 @@
+# Rust and Tauri
 /target
-/app/node_modules
-*.part
-/.audit
+/app/src-tauri/target/
 /app/src-tauri/binaries/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.pyc
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Models and downloads
+*.gguf
+*.part
+
+# Generated evidence and reports, rebuilt by scripts/check-e2e.sh and scripts/make-report.py
+/.audit
+/build-review/
+/reports/
+/smoke/
 /fixtures/bundles/*/.cache/

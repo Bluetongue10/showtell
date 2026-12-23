@@ -141,7 +141,7 @@ Hold **Ctrl+Alt+Shift** and press **Space** to start or stop, **D** to draw, **M
 
 showtell runs on macOS 13 or later. CI builds it for Apple Silicon. You need Homebrew's ffmpeg: `brew install ffmpeg`.
 
-**Install the CI build.** Each green run of the `build` workflow on `build/macos` uploads the artifact `showtell-macos-arm64`, which holds `showtell_0.1.0_aarch64.dmg` and a zipped `showtell.app`. With [gh](https://cli.github.com) signed in, `scripts/run-macos.sh` downloads the newest one, copies the app to `~/Applications`, clears the quarantine flag and opens it. To install a .dmg you downloaded from the run page yourself, use `scripts/run-macos.sh --dmg ~/Downloads/showtell_0.1.0_aarch64.dmg`.
+**Install the CI build.** The macOS job of the `build` workflow runs only when someone starts it (Actions, `build`, Run workflow, pick a branch) or a `v*` tag is pushed. Each green run uploads the artifact `showtell-macos-arm64`, which holds `showtell_0.1.0_aarch64.dmg` and a zipped `showtell.app`. With [gh](https://cli.github.com) signed in, `scripts/run-macos.sh` downloads the newest one, copies the app to `~/Applications`, clears the quarantine flag and opens it. To install a .dmg you downloaded from the run page yourself, use `scripts/run-macos.sh --dmg ~/Downloads/showtell_0.1.0_aarch64.dmg`.
 
 **Build from source.** Install the Xcode Command Line Tools (`xcode-select --install`), Rust from rustup.rs and the Homebrew packages, then run the script:
 

@@ -1,5 +1,0 @@
-claude "Read /tmp/astra/solo/2026-12-17_1244_walkthrough-12-44.agentrec/README.md first. It turns a screen recording into text and images:
-what was said and by whom, what was drawn and marked, and key frames.
-Times are ms into video.mp4. Coordinates are pixels in the frame images.
-
-Fix the issues marked in the recording."
