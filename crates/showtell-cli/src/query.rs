@@ -13,7 +13,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
 use showtell_core::library::{library_dir, reasons, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, Named, QueryError, Recording};
-use showtell_core::readme::{clock, describe_annotation};
+use showtell_core::readme::{clock, describe_annotation, requests};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
 use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Speaker, Transcript};
@@ -367,7 +367,19 @@ fn show_whole(rec: &Recording, json: bool) -> Result<String> {
     if said.len() < total {
         let _ = writeln!(out, "Only the {} of {total} lines of speech with something to see are here. For all: showtell transcript {id}", said.len());
     }
-    Ok(out + "\n" + &timeline(&m.annotations, &frames, |f| frame_text(f, None, frames_dir), &said, &t))
+    let asked = requests(m, &t);
+    if asked.is_empty() {
+        return Ok(out + "\n" + &timeline(&m.annotations, &frames, |f| frame_text(f, None, frames_dir), &said, &t));
+    }
+    // The requests have the drawings, marks and the frames that show them, so the timeline has the rest.
+    out.push_str("\n## Requests\n\n");
+    for (i, r) in asked.iter().enumerate() {
+        out += &r.text(i + 1, &t, &|file| rec.dir.join(file).display().to_string());
+        out.push('\n');
+    }
+    let bare: Vec<&FrameRow> = frames.iter().filter(|f| f.annotations.is_empty()).collect();
+    let rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, &t))).chain(bare.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f, None, frames_dir))))).collect();
+    Ok(out + "## Timeline\n\n" + &sorted_lines(rows))
 }
 
 pub fn moment_view(rec: &Recording, at: &Moment, t: &Transcript) -> Result<MomentView> {
@@ -397,6 +409,10 @@ fn timeline(marks: &[Annotation], frames: &[FrameRow], frame_text: impl Fn(&Fram
     let mut rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, t))).collect();
     rows.extend(marks.iter().map(|a| (a.t(), format!("{} {}", format_time(a.t()), describe_annotation(a)))));
     rows.extend(frames.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f)))));
+    sorted_lines(rows)
+}
+
+fn sorted_lines(mut rows: Vec<(u64, String)>) -> String {
     rows.sort_by_key(|r| r.0);
     rows.into_iter().map(|(_, text)| text + "\n").collect()
 }
@@ -466,6 +482,11 @@ fn marks(lib: &Library, a: MarksArgs) -> Result<String> {
         let _ = writeln!(out, "{}@{} {}", rec.manifest.id, format_time(r.t_ms), describe_annotation(&r.annotation));
         if let Some(f) = &r.frame {
             let _ = writeln!(out, "  {}", f.display());
+        }
+        for (what, file) in [("close-up", &r.crop), ("before", &r.before)] {
+            if let Some(file) = file {
+                let _ = writeln!(out, "  {what}: {}", file.display());
+            }
         }
         for l in &r.said {
             let _ = writeln!(out, "  {}", line_text(l, &t));

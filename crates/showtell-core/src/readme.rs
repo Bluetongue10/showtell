@@ -3,7 +3,9 @@ use std::path::Path;
 
 use crate::cadence::seconds;
 use crate::crop::crop_area;
-use crate::model::{Annotation, Frame, FrameReason, Manifest, Transcript};
+use crate::keyframes::REQUEST_WORDS_MS;
+use crate::model::{Annotation, Frame, FrameReason, Manifest, Ms, Transcript};
+use crate::slice::Line;
 
 /// `m:ss`, or `h:mm:ss` from one hour.
 pub fn clock(ms: u64) -> String {
@@ -49,6 +51,58 @@ pub fn describe_annotation(a: &Annotation) -> String {
     }
 }
 
+/// One drawing group with what the speaker said around it and the pictures that show it. A
+/// recording made before request pictures were kept has no requests, and its readers get the
+/// timeline as before.
+pub struct Request<'a> {
+    pub frame: &'a Frame,
+    pub drawn: Vec<&'a Annotation>,
+    /// When the last of it was finished.
+    pub t: Ms,
+    /// What was said from `REQUEST_WORDS_MS` before the first of it began to as long after the last.
+    pub said: Vec<Line>,
+}
+
+pub fn requests<'a>(m: &'a Manifest, t: &Transcript) -> Vec<Request<'a>> {
+    if !m.frames.iter().any(|f| f.crop_file.is_some() || f.before_file.is_some()) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for frame in m.frames.iter().filter(|f| !f.annotations.is_empty()) {
+        let drawn: Vec<&Annotation> = frame.annotations.iter().filter_map(|id| m.annotations.iter().find(|a| a.id() == id)).collect();
+        let begun = drawn.iter().map(|a| a.stroke().map_or(a.t(), |s| s.t_start)).min();
+        let (Some(begun), Some(done)) = (begun, drawn.iter().map(|a| a.t()).max()) else { continue };
+        let said = t.slice(begun.saturating_sub(REQUEST_WORDS_MS), done + REQUEST_WORDS_MS, &[]).lines();
+        out.push(Request { frame, drawn, t: done, said });
+    }
+    out.sort_by_key(|r| r.t);
+    out
+}
+
+impl Request<'_> {
+    /// The block a reader gets, numbered `n`. `path` turns a file of the bundle into what the reader opens.
+    pub fn text(&self, n: usize, t: &Transcript, path: &dyn Fn(&str) -> String) -> String {
+        let mut out = format!("### Request {n}, {} ({} ms)\nDrew: {}\n", clock(self.t), self.t, self.drawn.iter().map(|a| describe_annotation(a)).collect::<Vec<_>>().join("; "));
+        if self.said.is_empty() {
+            out.push_str("Said: nothing within 2 s\n");
+        }
+        for (i, l) in self.said.iter().enumerate() {
+            let _ = writeln!(out, "{} {} {}: \"{}\"", if i == 0 { "Said:" } else { "     " }, clock(l.start_ms), t.speaker_label(&l.speaker), l.text);
+        }
+        let f = self.frame;
+        let mut look: Vec<String> = vec![];
+        if let (Some(file), Some([x, y, w, h])) = (&f.crop_file, f.crop) {
+            look.push(format!("close-up {} ({w}x{h} at ({x}, {y}) of the frame)", path(file)));
+        }
+        if let Some(file) = &f.before_file {
+            look.push(format!("before it was drawn {}", path(file)));
+        }
+        look.push(format!("frame {}", path(&f.file)));
+        let _ = writeln!(out, "Look at: {}", look.join("; "));
+        out
+    }
+}
+
 struct Row {
     t: u64,
     who: String,
@@ -74,8 +128,28 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         serde_json::to_value(m.mode).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
     );
 
+    let source = m.source.as_ref().map(|s| (s.app.as_deref(), s.title.as_deref())).filter(|(app, title)| app.is_some() || title.is_some());
+    if let Some((app, title)) = source {
+        let named: Vec<String> = [app.map(str::to_owned), title.map(|t| format!("window \"{}\"", t.replace('"', "'")))].into_iter().flatten().collect();
+        let _ = writeln!(out, "Captured: {}.", named.join(", "));
+    }
+    let models: Vec<&str> = t.tracks.iter().filter_map(|k| k.model.as_deref()).collect();
+    let language = if t.language.is_empty() || t.language == "und" { "not known".to_owned() } else { t.language.clone() };
+    let _ = match models.first() {
+        Some(model) => writeln!(out, "Transcript language: {language} ({model})."),
+        None => writeln!(out, "Transcript language: {language}."),
+    };
+    out.push('\n');
+
+    let reqs = requests(m, t);
     let sheet = m.contact_sheet.as_deref().filter(|c| bundle_dir.join(c).is_file());
     match sheet {
+        _ if !reqs.is_empty() => {
+            let _ = write!(out, "Read the requests below first: each ties a drawing or mark to the words said around it and to its pictures.");
+            if let Some(c) = sheet {
+                let _ = write!(out, " {c} has every frame in one image.");
+            }
+        }
         Some(c) => {
             let _ = write!(out, "Open {c} first, then the frames in the table below.");
         }
@@ -121,6 +195,15 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         out.push('\n');
     }
 
+    if !reqs.is_empty() {
+        out.push_str("## Requests\n\n");
+        for (i, r) in reqs.iter().enumerate() {
+            out.push_str(&r.text(i + 1, t, &|file| file.to_owned()));
+            out.push('\n');
+        }
+        out.push_str("## Timeline\n\n");
+    }
+
     let mut rows: Vec<Row> = t
         .segments
         .iter()
@@ -136,7 +219,8 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
 
     let mut extra: Vec<Row> = vec![];
     for a in &m.annotations {
-        let d = describe_annotation(a);
+        // A request has the details, so the timeline only says what was drawn.
+        let d = if reqs.is_empty() { describe_annotation(a) } else { format!("{} {}", a.kind(), a.id()) };
         match seg_of(a.t()) {
             Some(i) => rows[i].drew.push(d),
             None => extra.push(Row { t: a.t(), who: String::new(), said: String::new(), drew: vec![d], frames: vec![] }),
@@ -169,14 +253,6 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         );
     }
 
-    let marks: Vec<&Annotation> = m.annotations.iter().filter(|a| matches!(a, Annotation::Mark { .. })).collect();
-    if !marks.is_empty() {
-        out.push_str("\n## Marks\n\n");
-        for a in marks {
-            let _ = writeln!(out, "- {} ({} ms): {}", clock(a.t()), a.t(), describe_annotation(a));
-        }
-    }
-
     out.push_str("\nFull transcript: ");
     out.push_str(&m.transcript.file);
     if let Some(c) = &m.captions {
@@ -194,7 +270,8 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
 }
 
 fn frame_label(f: &Frame) -> String {
-    format!("{} ({} at {}, {} ms)", f.file, f.reason.label(), clock(f.t), f.t)
+    let why: Vec<&str> = std::iter::once(f.reason).chain(f.also.iter().copied()).map(FrameReason::label).collect();
+    format!("{} ({} at {}, {} ms)", f.file, why.join(" + "), clock(f.t), f.t)
 }
 
 #[cfg(test)]
@@ -224,5 +301,63 @@ mod tests {
         m.annotations.retain(|a| a.id() == "m1");
         assert_eq!(m.annotations.len(), 1, "a mark set from the keyboard, with no place");
         assert!(!render_readme(&m, &t, &dir).contains("--crop"), "nothing to crop");
+    }
+
+    /// The walkthrough fixture as processing now makes it: a close-up and a picture from before for each drawing.
+    fn with_requests() -> (Manifest, Transcript, std::path::PathBuf) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/walkthrough.showtell");
+        let (mut m, t) = crate::bundle::read_bundle(&dir).unwrap();
+        for f in m.frames.iter_mut().filter(|f| !f.annotations.is_empty()) {
+            let video = m.video.clone();
+            let group: Vec<&Annotation> = f.annotations.iter().filter_map(|id| m.annotations.iter().find(|a| a.id() == id)).collect();
+            f.crop = crate::crop::crop_union(&group, &video);
+            f.crop_file = f.crop.map(|_| format!("frames/{}.crop.png", f.annotations[0]));
+            f.before_file = crate::keyframes::before_time(&group).map(|_| format!("frames/{}.before.png", f.annotations[0]));
+        }
+        (m, t, dir)
+    }
+
+    #[test]
+    fn each_drawing_group_is_a_request_with_its_words_and_pictures() {
+        let (mut m, t, dir) = with_requests();
+        m.source.as_mut().unwrap().app = Some("Firefox".into());
+        m.source.as_mut().unwrap().title = Some("Login - \"Acme\"".into());
+        let readme = render_readme(&m, &t, &dir);
+        let requests: Vec<&str> = readme.lines().filter(|l| l.starts_with("### Request")).collect();
+        assert_eq!(requests, ["### Request 1, 0:05 (5900 ms)", "### Request 2, 0:09 (9600 ms)", "### Request 3, 0:14 (14700 ms)", "### Request 4, 0:19 (19700 ms)"]);
+        assert!(readme.contains("### Request 1, 0:05 (5900 ms)\nDrew: box a1 at (1112, 10), 136x52\nSaid: "), "{readme}");
+        assert!(readme.contains("Look at: close-up frames/a1.crop.png (232x126 at (1048, 0) of the frame); before it was drawn frames/a1.before.png; frame frames/f02.png\n"), "{readme}");
+        assert!(readme.contains("Look at: close-up frames/m1.crop.png (260x196 at (1020, 0) of the frame); frame frames/f03.png\n"), "a mark was not drawn, so nothing is before it: {readme}");
+        let last = readme.split("### Request 4").nth(1).unwrap();
+        assert!(last.contains("Drew: spotlight a3 around (150, 590), 980x68; ink a4 (highlighter) over (170, 650), 400x14"), "two drawings, one request: {last}");
+        assert!(last.contains("frames/a3.crop.png") && last.contains("frames/a3.before.png"), "named for the first of them: {last}");
+        let said = readme.split("### Request 2").nth(1).unwrap().lines().find(|l| l.starts_with("Said:")).unwrap();
+        assert!(said.starts_with("Said: 0:07 You: \"") && said.contains("button slides under the search field"), "words from 2 s either side, quoted with who and when: {said}");
+
+        assert!(!readme.contains("## Marks"), "the marks are in the requests and the timeline");
+        assert!(readme.contains("| box a1; arrow a2; spotlight a3; ink a4; mark m1 |"), "the timeline names what was drawn, and the requests describe it: {readme}");
+        assert!(!readme.split("## Timeline").nth(1).unwrap().contains("at (1112, 10)"), "described once");
+        assert!(readme.contains("Captured: Firefox, window \"Login - 'Acme'\".\nTranscript language: en (parakeet-tdt-0.6b-v3)."), "{readme}");
+    }
+
+    #[test]
+    fn a_recording_made_before_request_pictures_reads_as_it_did() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/walkthrough.showtell");
+        let (m, t) = crate::bundle::read_bundle(&dir).unwrap();
+        assert!(requests(&m, &t).is_empty());
+        let readme = render_readme(&m, &t, &dir);
+        assert!(!readme.contains("### Request") && !readme.contains("## Marks"), "{readme}");
+        assert!(readme.contains("box a1 at (1112, 10), 136x52; arrow a2 from (900, 260) to (1120, 60)"), "the table still has the details: {readme}");
+    }
+
+    #[test]
+    fn a_frame_kept_for_two_reasons_says_both_and_the_language_is_not_made_up() {
+        let (mut m, mut t, dir) = with_requests();
+        m.frames[0].also = vec![FrameReason::End];
+        t.language = "und".into();
+        t.tracks.clear();
+        let readme = render_readme(&m, &t, &dir);
+        assert!(readme.contains("frames/f01.png (start + end at 0:00, 500 ms)"), "{readme}");
+        assert!(readme.contains("Transcript language: not known.\n"), "{readme}");
     }
 }

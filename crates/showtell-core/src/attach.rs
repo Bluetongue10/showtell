@@ -67,6 +67,8 @@ pub fn apply_import(t: &mut Transcript, imp: &Imported, al: &Alignment, import_f
     let ids = add_speakers(t, &cues);
     let speaker_of = |c: &Cue| c.speaker.as_ref().and_then(|n| ids.get(n)).cloned();
     let used_for = if t.words.is_empty() {
+        // The import is the only transcript, so it is the only word on the language.
+        t.language = imp.language.clone().unwrap_or_else(|| "und".into());
         t.granularity = Granularity::Cue;
         t.segments = cues
             .iter()
@@ -129,6 +131,7 @@ mod tests {
                 Cue { start_ms: 0, end_ms: 2000, speaker: Some("Priya Shah".into()), text: "hello there".into() },
                 Cue { start_ms: 2000, end_ms: 4000, speaker: Some("Sam".into()), text: "hi".into() },
             ],
+            language: Some("de".into()),
         }
     }
     const AL: Alignment = Alignment { offset_ms: 1000, matched_words: 3, total_words: 3, confidence: Confidence::High };
@@ -141,6 +144,7 @@ mod tests {
         assert_eq!(t.segments.len(), 2);
         assert_eq!((t.segments[0].start_ms, t.segments[0].speaker.as_str()), (1000, "priya-shah"));
         assert_eq!(t.tracks[0].used_for, Some(UsedFor::Text));
+        assert_eq!(t.language, "de", "the file says what language it is in");
         assert_eq!(t.speakers.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["Priya Shah", "Sam"]);
     }
 }

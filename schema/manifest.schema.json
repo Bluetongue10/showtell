@@ -501,6 +501,13 @@
         "t"
       ],
       "properties": {
+        "also": {
+          "description": "Other reasons this picture was kept for. Two picks of the same unchanged screen are one frame.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FrameReason"
+          }
+        },
         "annotations": {
           "default": [],
           "type": "array",
@@ -508,7 +515,34 @@
             "type": "string"
           }
         },
+        "before_file": {
+          "description": "The screen just before the first of these drawings started, without any of them on it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "clean_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crop": {
+          "description": "The part of `file` that the drawings of `annotations` point at, `[x, y, w, h]` in video pixels.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "crop_file": {
+          "description": "`crop` cut out of `file`, at full size.",
           "type": [
             "string",
             "null"

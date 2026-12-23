@@ -33,6 +33,14 @@ pub fn crop_area(a: &Annotation, video: &Video) -> Option<BBox> {
     (left < right && top < bottom).then(|| [left, top, right - left, bottom - top].map(|v| v as i32))
 }
 
+/// The area that covers what all of `anns` point at, for a request that has more than one drawing.
+/// `None` when none of them has a place.
+pub fn crop_union(anns: &[&Annotation], video: &Video) -> Option<BBox> {
+    let edges = anns.iter().filter_map(|a| crop_area(a, video)).map(|[x, y, w, h]| [x, y, x + w, y + h]);
+    let [left, top, right, bottom] = edges.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    Some([left, top, right - left, bottom - top])
+}
+
 fn grow(edges: BBox, by: i64) -> Edges {
     let [left, top, right, bottom] = edges.map(i64::from);
     [left - by, top - by, right + by, bottom + by]
@@ -70,6 +78,20 @@ mod tests {
         // From the bottom left to the top right, so the tip's square sets the top and right edges.
         let arrow = json!({ "from": [400, 600], "to": [700, 300] });
         assert_eq!(area("arrow", [400, 300, 300, 300], arrow), Some([336, 140, 524, 524]));
+    }
+
+    #[test]
+    fn a_request_with_two_drawings_gets_the_area_of_both() {
+        let video: Video = serde_json::from_value(json!({ "file": "video.mp4", "width": 1280, "height": 800, "fps": 30, "overlay": "burned" })).unwrap();
+        let drawing = |id: &str, bbox: BBox| -> Annotation {
+            serde_json::from_value(json!({ "kind": "box", "id": id, "t_start": 0, "t_end": 1, "t_cleared": null, "bbox": bbox })).unwrap()
+        };
+        let mark = |at: Option<Point>| -> Annotation { serde_json::from_value(json!({ "kind": "mark", "id": "m1", "t": 1, "at": at })).unwrap() };
+        let (a, b) = (drawing("a1", [400, 300, 100, 50]), drawing("a2", [700, 500, 50, 50]));
+        assert_eq!(crop_union(&[&a, &b], &video), Some([336, 236, 478, 378]));
+        assert_eq!(crop_union(&[&a, &mark(None)], &video), crop_area(&a, &video), "a mark with no place adds nothing");
+        assert_eq!(crop_union(&[&mark(None)], &video), None);
+        assert_eq!(crop_union(&[], &video), None);
     }
 
     #[test]

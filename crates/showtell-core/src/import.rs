@@ -15,6 +15,9 @@ pub struct Imported {
     /// `vtt-zoom`, `vtt-teams`, `vtt`, `srt`, `text`, `showtell-json`.
     pub format: String,
     pub cues: Vec<Cue>,
+    /// A language the file declares: the `Language:` header of a WebVTT file, or the `language` of a
+    /// showtell `transcript.json`. Absent when it declares none.
+    pub language: Option<String>,
 }
 
 const LAST_TEXT_CUE_MS: i64 = 5000;
@@ -47,6 +50,18 @@ pub fn parse_transcript(bytes: &[u8], filename: &str) -> anyhow::Result<Imported
     )
 }
 
+/// A language code, unless it says the language is not known.
+fn declared(code: &str) -> Option<String> {
+    let code = code.trim().to_lowercase();
+    (!code.is_empty() && code != "und").then_some(code)
+}
+
+/// `Language: de` in the header lines before the first cue.
+fn vtt_language(s: &str) -> Option<String> {
+    let header = s.lines().take_while(|l| !l.contains("-->"));
+    header.filter_map(|l| l.split_once(':')).find(|(key, _)| key.trim().eq_ignore_ascii_case("language")).and_then(|(_, code)| declared(code))
+}
+
 fn from_transcript(t: &Transcript) -> Imported {
     let cues = t
         .segments
@@ -58,7 +73,7 @@ fn from_transcript(t: &Transcript) -> Imported {
             text: s.text.clone(),
         })
         .collect();
-    Imported { format: "showtell-json".into(), cues }
+    Imported { format: "showtell-json".into(), cues, language: declared(&t.language) }
 }
 
 /// `HH:MM:SS.mmm`, `MM:SS.mmm`, with `.` or `,`; fraction optional.
@@ -166,7 +181,7 @@ fn parse_vtt(s: &str) -> anyhow::Result<Imported> {
         bail!("WebVTT file has no cues");
     }
     let format = if voices > 0 { "vtt-teams" } else if prefixed > 0 { "vtt-zoom" } else { "vtt" };
-    Ok(Imported { format: format.into(), cues })
+    Ok(Imported { format: format.into(), cues, language: vtt_language(s) })
 }
 
 fn parse_srt(s: &str) -> anyhow::Result<Imported> {
@@ -181,7 +196,7 @@ fn parse_srt(s: &str) -> anyhow::Result<Imported> {
             Cue { start_ms: a, end_ms: b, speaker, text }
         })
         .collect();
-    Ok(Imported { format: "srt".into(), cues })
+    Ok(Imported { format: "srt".into(), cues, language: None })
 }
 
 /// `[00:12:03] Name: text`, or a `Name  00:12:03` header followed by text lines.
@@ -221,7 +236,7 @@ fn parse_text(s: &str) -> Imported {
                 }
                 last.2.push_str(l);
             }
-            None => return Imported { format: "text".into(), cues: vec![] },
+            None => return Imported { format: "text".into(), cues: vec![], language: None },
         }
     }
     let n = starts.len();
@@ -237,7 +252,7 @@ fn parse_text(s: &str) -> Imported {
             text,
         })
         .collect();
-    Imported { format: "text".into(), cues }
+    Imported { format: "text".into(), cues, language: None }
 }
 
 #[cfg(test)]
@@ -321,5 +336,18 @@ mod tests {
     fn unknown_format_quotes_first_lines() {
         let err = parse_transcript(b"hello\nworld\nthird\nfourth\n", "x.doc").unwrap_err().to_string();
         assert!(err.contains("hello") && err.contains("world") && err.contains("third") && !err.contains("fourth"), "{err}");
+    }
+
+    #[test]
+    fn a_file_that_declares_its_language_gives_it_and_one_that_does_not_gives_none() {
+        let vtt = "WEBVTT\nKind: captions\nLanguage: de-DE\n\n00:00:01.000 --> 00:00:03.000\nHallo zusammen\n";
+        assert_eq!(parse_transcript(vtt.as_bytes(), "a.vtt").unwrap().language.as_deref(), Some("de-de"));
+        let plain = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nLanguage: not a header\n";
+        assert_eq!(parse_transcript(plain.as_bytes(), "b.vtt").unwrap().language, None, "a cue's text is not a header");
+        assert_eq!(fixture("demo.srt").language, None);
+        let mut t = crate::model::Transcript::empty("fr");
+        assert_eq!(from_transcript(&t).language.as_deref(), Some("fr"));
+        t.language = "und".into();
+        assert_eq!(from_transcript(&t).language, None, "undetermined declares nothing");
     }
 }

@@ -18,6 +18,10 @@ const CELL_PX: u32 = 12;
 /// A cell changed when its grey level moved by more than this. Video compression alone
 /// moves a cell by up to 6.
 const CHANGED: u8 = 8;
+/// Two pictures of a screen are the same when no more cells than this differ. A pointer or a text
+/// caret moved a few cells and a checkbox that flipped changed four, so a flipped checkbox is not
+/// the same screen.
+const SAME_SCREEN_CELLS: usize = 3;
 /// A cell holds still when its grey level moves by no more than this until the next probe.
 const STEADY: u8 = 4;
 /// Changed cells that make a new screen wherever they are. At 1920x1080 a cursor, a clock and
@@ -126,6 +130,11 @@ impl Grid {
         }
         groups
     }
+}
+
+/// Whether two probes of the same grid show the same screen, apart from a pointer or a caret.
+pub fn same_screen(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > CHANGED).count() <= SAME_SCREEN_CELLS
 }
 
 /// A rectangle of cells, as columns and rows.

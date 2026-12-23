@@ -56,6 +56,12 @@ pub fn validate_bundle(dir: &Path) -> Report {
         if let Some(c) = &f.clean_file {
             refs.push((format!("frames[{}].clean_file", f.id), c));
         }
+        if let Some(c) = &f.crop_file {
+            refs.push((format!("frames[{}].crop_file", f.id), c));
+        }
+        if let Some(c) = &f.before_file {
+            refs.push((format!("frames[{}].before_file", f.id), c));
+        }
     }
     for (field, rel) in &refs {
         check_file(dir, field, rel, &mut r);
@@ -94,6 +100,9 @@ pub fn validate_bundle(dir: &Path) -> Report {
     }
     for f in &m.frames {
         check_t(format!("frame {} t", f.id), f.t, &mut r);
+        if f.crop_file.is_some() != f.crop.is_some() {
+            r.errors.push(format!("frame {}: crop_file and crop go together, and only one is set", f.id));
+        }
         for a in &f.annotations {
             if !ids.contains(a.as_str()) {
                 r.errors.push(format!("frame {}: references unknown annotation {a:?}", f.id));
@@ -239,6 +248,39 @@ mod tests {
             let (m, _) = crate::bundle::read_bundle(&dir).unwrap();
             assert_eq!(m.screenshot_cadence, None);
             assert!(!serde_json::to_string(&m).unwrap().contains("screenshot_cadence"));
+            let json = serde_json::to_string(&m).unwrap();
+            assert!(!["crop", "before_file", "also"].iter().any(|key| json.contains(&format!("\"{key}\""))), "{name}: a bundle from before requests gains no keys");
         }
+    }
+
+    #[test]
+    fn request_pictures_are_files_of_the_bundle_and_a_close_up_has_its_area() {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/walkthrough.showtell");
+        let dir = std::env::temp_dir().join(format!("showtell-validate-requests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("frames")).unwrap();
+        std::fs::create_dir_all(dir.join("audio")).unwrap();
+        for sub in ["", "frames", "audio"] {
+            for f in std::fs::read_dir(from.join(sub)).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()) {
+                std::fs::copy(&f, dir.join(sub).join(f.file_name().unwrap())).unwrap();
+            }
+        }
+        let (mut m, t) = crate::bundle::read_bundle(&from).unwrap();
+        std::fs::copy(from.join("frames/f02.png"), dir.join("frames/a1.crop.png")).unwrap();
+        let write = |m: &Manifest| crate::bundle::write_bundle_files(&dir, m, &t).unwrap();
+        m.frames[1].crop_file = Some("frames/a1.crop.png".into());
+        m.frames[1].crop = Some([1048, 0, 232, 126]);
+        m.frames[1].before_file = Some("frames/a1.before.png".into());
+        write(&m);
+        let errors = validate_bundle(&dir).errors;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("frames[f02].before_file") && errors[0].contains("a1.before.png"), "{errors:?}");
+
+        std::fs::copy(from.join("frames/f02.png"), dir.join("frames/a1.before.png")).unwrap();
+        assert!(validate_bundle(&dir).ok(), "{:?}", validate_bundle(&dir).errors);
+        m.frames[1].crop = None;
+        write(&m);
+        assert!(validate_bundle(&dir).errors.iter().any(|e| e.contains("crop_file and crop go together")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

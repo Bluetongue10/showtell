@@ -211,11 +211,22 @@ pub struct TrackWords {
     pub speaker: &'static str,
     pub words: Vec<RawWord>,
     pub pcm: Vec<f32>,
+    /// What the model detected in this track, when it detects.
+    pub language: Option<String>,
+}
+
+/// The language of the recording: what the model detected in the track with the most words, or
+/// `fallback` when it detected none.
+fn spoken_language(tracks: &[TrackWords], fallback: &str) -> String {
+    let fullest = tracks.iter().filter(|t| t.language.is_some()).max_by_key(|t| t.words.len());
+    fullest.and_then(|t| t.language.clone()).unwrap_or_else(|| fallback.to_owned())
 }
 
 /// Merge tracks by time. Drop a mic segment that is mostly an echo of an
-/// overlapping system segment (≥70% shared words, mic ≥10 dB quieter).
-pub fn merge_and_dedupe(tracks: Vec<TrackWords>, language: &str) -> (Transcript, usize) {
+/// overlapping system segment (≥70% shared words, mic ≥10 dB quieter). The transcript's language is
+/// the one the model detected, or `fallback_language` when it detected none.
+pub fn merge_and_dedupe(tracks: Vec<TrackWords>, fallback_language: &str) -> (Transcript, usize) {
+    let language = spoken_language(&tracks, fallback_language);
     let mut segs: Vec<(TrackId, &'static str, Vec<RawWord>)> = vec![];
     for t in &tracks {
         for s in segment_words(&t.words) {
@@ -259,7 +270,7 @@ pub fn merge_and_dedupe(tracks: Vec<TrackWords>, language: &str) -> (Transcript,
     let mut kept: Vec<_> = segs.into_iter().zip(keep).filter(|(_, k)| *k).map(|(s, _)| s).collect();
     kept.sort_by_key(|(_, _, ws)| ws[0].start_ms);
 
-    let mut t = Transcript::empty(language);
+    let mut t = Transcript::empty(&language);
     for (track, speaker, ws) in kept {
         let first = t.words.len() as u32;
         for w in &ws {
@@ -373,6 +384,37 @@ pub fn os_name() -> String {
         .unwrap_or_else(|| "Linux X11".into())
 }
 
+/// For each frame with drawings or a mark, the request's close-up cut from the frame and the screen
+/// from before its first stroke. A picture that cannot be made is left out, which is not worth losing
+/// the recording for.
+fn render_requests(dir: &Path, m: &mut Manifest, video_in: &Path) -> Result<()> {
+    let (video, annotations) = (&m.video, &m.annotations);
+    in_parallel(m.frames.iter_mut().filter(|f| !f.annotations.is_empty()), |f| {
+        let group: Vec<&Annotation> = f.annotations.iter().filter_map(|id| annotations.iter().find(|a| a.id() == id)).collect();
+        let name = &f.annotations[0];
+        if let Some(area @ [x, y, w, h]) = crop::crop_union(&group, video) {
+            let file = format!("frames/{name}.crop.png");
+            // The picture is converted first, because cropping a yuv420p one moves an odd edge by a pixel.
+            let filter = format!("format=rgb24,crop={w}:{h}:{x}:{y}");
+            let from = dir.join(&f.file).to_string_lossy().into_owned();
+            let cut = ffmpeg::run(&[&ffmpeg::BUNDLE_PNG[..], &["-i", &from, "-frames:v", "1", "-vf", &filter, "-update", "1", &dir.join(&file).to_string_lossy()]].concat());
+            match cut {
+                Ok(()) => (f.crop, f.crop_file) = (Some(area), Some(file)),
+                Err(e) => eprintln!("showtell: warning: no close-up of {name}: {e:#}"),
+            }
+        }
+        if let Some(t) = keyframes::before_time(&group) {
+            let file = format!("frames/{name}.before.png");
+            match ffmpeg::extract_frame(video_in, t, &dir.join(&file)) {
+                Ok(()) => f.before_file = Some(file),
+                Err(e) => eprintln!("showtell: warning: no picture from before {name}: {e:#}"),
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// Render frames and the contact sheet, in place of any that the folder has.
 fn render_pictures(dir: &Path, m: &mut Manifest, video_in: &Path) -> Result<()> {
     bundle::discard_pictures(dir, &m.id)?;
@@ -388,6 +430,7 @@ fn render_pictures(dir: &Path, m: &mut Manifest, video_in: &Path) -> Result<()> 
         f.clean_file = Some(clean);
         Ok(())
     })?;
+    render_requests(dir, m, video_in)?;
     contact_sheet(dir, &m.frames, &dir.join("contact-sheet.png"))?;
     m.contact_sheet = (!m.frames.is_empty()).then(|| "contact-sheet.png".into());
     Ok(())
@@ -471,26 +514,57 @@ pub fn pick_frames(
     words: &[Word],
     duration_ms: u64,
 ) -> (Vec<Frame>, Option<ScreenshotCadence>) {
+    pick(video, grid, covers, cadence, annotations, words, duration_ms, false)
+}
+
+/// [`pick_frames`], keeping one frame for the start, the end and a mark when the video shows the same
+/// screen at each. This is what a bundle is made with. The frame says what else it was kept for.
+pub fn pick_frames_deduped(
+    video: &Path,
+    grid: scenes::Grid,
+    covers: Vec<scenes::Cover>,
+    cadence: Cadence,
+    annotations: &[Annotation],
+    words: &[Word],
+    duration_ms: u64,
+) -> (Vec<Frame>, Option<ScreenshotCadence>) {
+    pick(video, grid, covers, cadence, annotations, words, duration_ms, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick(
+    video: &Path,
+    grid: scenes::Grid,
+    covers: Vec<scenes::Cover>,
+    cadence: Cadence,
+    annotations: &[Annotation],
+    words: &[Word],
+    duration_ms: u64,
+    dedupe: bool,
+) -> (Vec<Frame>, Option<ScreenshotCadence>) {
     let interval_ms = cadence.interval_ms();
     let size = (grid.cols, grid.rows);
     let look = || {
         let fixed = keyframes::fixed_times(annotations, duration_ms);
         let pictured = in_parallel(fixed.into_iter(), |t| Ok((t, ffmpeg::probe_frame(video, size, t)?)))?;
+        // The probes are kept only to compare them, which is all a merge needs.
+        let shown: std::collections::HashMap<Ms, Vec<u8>> = if dedupe { pictured.iter().cloned().collect() } else { Default::default() };
         let mut scenes = scenes::SceneDetector::new(grid, interval_ms, pictured, covers);
         ffmpeg::probe_screen(video, size, interval_ms, |probe| scenes.push(probe))?;
-        anyhow::Ok(scenes.finish())
+        anyhow::Ok((scenes.finish(), shown))
     };
-    let (changes, used) = match look() {
-        Ok(changes) => {
+    let (changes, shown, used) = match look() {
+        Ok((changes, shown)) => {
             let used = ScreenshotCadence { name: cadence.name(), interval_ms, changes_found: changes.len() as u32 };
-            (changes, Some(used))
+            (changes, shown, Some(used))
         }
         Err(e) => {
             eprintln!("showtell: warning: no key frames for scene changes, because the video could not be looked through: {e:#}");
-            (vec![], None)
+            (vec![], Default::default(), None)
         }
     };
-    (keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames()), used)
+    let same = |a: Ms, b: Ms| dedupe && matches!((shown.get(&a), shown.get(&b)), (Some(x), Some(y)) if scenes::same_screen(x, y));
+    (keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames(), &same), used)
 }
 
 /// Make the bundle of a kept capture in `library`. Doing it again replaces that bundle.
@@ -542,7 +616,7 @@ pub fn process(
         p.steps[0].detail += &format!(" · video ended {short} early, last frame held");
     }
 
-    let (tracks, model_id) = step!(1, (|| {
+    let (tracks, model_id, fallback_language) = step!(1, (|| {
         let engine = engine()?;
         let mut tracks = vec![];
         let mut inputs = vec![(TrackId::Mic, "you", dir.join("audio/mic.wav"))];
@@ -552,20 +626,21 @@ pub fn process(
         let n = inputs.len() as f32;
         for (i, (track, speaker, wav)) in inputs.into_iter().enumerate() {
             let pcm = ffmpeg::read_wav16k(&wav)?;
-            let words = engine.session()?.transcribe(&pcm, |f| {
+            let mut session = engine.session()?;
+            let words = session.transcribe(&pcm, |f| {
                 p.steps[1].detail = format!("{}%", (((i as f32 + f) / n) * 100.0) as u32);
                 p.progress = (1.0 + (i as f32 + f) / n) / STEPS.len() as f32;
                 let el = began.elapsed().as_secs_f32();
                 p.eta_s = Some((el / p.progress.max(0.05) - el).max(0.0) as u32);
                 report(&p);
             })?;
-            tracks.push(TrackWords { track, speaker, words, pcm });
+            tracks.push(TrackWords { track, speaker, words, pcm, language: session.language() });
         }
-        Ok((tracks, engine.model_id().to_string()))
+        Ok((tracks, engine.model_id().to_string(), engine.fallback_language()))
     })());
     p.steps[1].detail = format!("{} s audio", tl.duration_ms() / 1000);
 
-    let (mut transcript, dropped) = step!(2, Ok(merge_and_dedupe(tracks, "en")));
+    let (mut transcript, dropped) = step!(2, Ok(merge_and_dedupe(tracks, fallback_language)));
     p.steps[2].detail = format!("{} words · {} echoes dropped", transcript.words.len(), dropped);
     transcript.speakers.push(Speaker { id: "you".into(), label: "You".into(), source: SpeakerSource::Mic });
     transcript.tracks.push(TranscriptTrack {
@@ -585,7 +660,7 @@ pub fn process(
         let annotations = to_annotations(&s.annotations, &tl)?;
         let [_, _, w, h] = s.cfg.logical_bounds();
         let grid = scenes::Grid::for_screen(w.max(0) as u32, h.max(0) as u32);
-        let picked = pick_frames(&video_in, grid, own_window_covers(s, &tl, grid), s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms());
+        let picked = pick_frames_deduped(&video_in, grid, own_window_covers(s, &tl, grid), s.screenshot_cadence, &annotations, &transcript.words, tl.duration_ms());
         Ok((annotations, picked))
     })());
     let found = match &screenshot_cadence {
@@ -611,7 +686,7 @@ pub fn process(
         video: Video { file: "video.mp4".into(), width: s.cfg.width, height: s.cfg.height, fps: s.cfg.fps, overlay: s.cfg.backend.overlay(), subtitles: None, extra: Default::default() },
         source: Some(s.cfg.manifest_source()),
         audio: Audio { tracks: audio_tracks },
-        transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word },
+        transcript: TranscriptRef { file: "transcript.json".into(), language: transcript.language.clone(), granularity: Granularity::Word },
         captions: None,
         imports: vec![],
         pauses: tl.pauses(),
@@ -641,4 +716,26 @@ pub fn process(
     p.eta_s = Some(0);
     report(&p);
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(track: TrackId, words: usize, language: Option<&str>) -> TrackWords {
+        let word = |i: usize| RawWord { start_ms: i as u64 * 300, end_ms: i as u64 * 300 + 200, text: format!("w{i}"), confidence: None };
+        TrackWords { track, speaker: "you", words: (0..words).map(word).collect(), pcm: vec![], language: language.map(str::to_owned) }
+    }
+
+    #[test]
+    fn the_transcript_is_in_the_language_the_model_heard_or_else_the_configured_one() {
+        let language = |tracks: Vec<TrackWords>, fallback| merge_and_dedupe(tracks, fallback).0.language;
+        assert_eq!(language(vec![track(TrackId::Mic, 5, Some("de"))], "en"), "de");
+        assert_eq!(language(vec![track(TrackId::Mic, 5, None)], "en"), "en", "an English-only model detects nothing");
+        assert_eq!(language(vec![track(TrackId::Mic, 5, None)], "und"), "und");
+        let call = [track(TrackId::Mic, 2, Some("en")), track(TrackId::System, 9, Some("fr"))];
+        assert_eq!(language(call.into(), "und"), "fr", "the track with the most words decides");
+        let silent_mic = [track(TrackId::Mic, 9, None), track(TrackId::System, 3, Some("es"))];
+        assert_eq!(language(silent_mic.into(), "und"), "es", "a track that detects nothing does not outvote one that does");
+    }
 }

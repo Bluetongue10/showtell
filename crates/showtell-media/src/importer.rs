@@ -1,6 +1,6 @@
 use crate::ffmpeg;
 use crate::making::Unfinished;
-use crate::pipeline::{os_name, pick_frames, render_and_write};
+use crate::pipeline::{os_name, pick_frames_deduped, render_and_write};
 use showtell_core::*;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         let import_rel = format!("imports/{fname}");
         std::fs::copy(transcript_file, dir.join(&import_rel))?;
 
-        let mut t = Transcript::empty("en");
+        let mut t = Transcript::empty("und");
         let al = align::Alignment { offset_ms: 0, matched_words: 0, total_words: 0, confidence: Confidence::Low };
         attach::apply_import(&mut t, &imported, &al, &import_rel);
 
@@ -77,7 +77,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
         ];
         ffmpeg::run(&[&ffmpeg::IMPORTED_VIDEO[..], &encode].concat())?;
         let grid = scenes::Grid::for_video(probe.width, probe.height);
-        let (frames, screenshot_cadence) = pick_frames(&video_in, grid, vec![], cadence, &[], &t.words, probe.duration_ms);
+        let (frames, screenshot_cadence) = pick_frames_deduped(&video_in, grid, vec![], cadence, &[], &t.words, probe.duration_ms);
         let mut m = Manifest {
             schema: BUNDLE_SCHEMA.into(),
             id,
@@ -97,7 +97,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
                 title: None,
             }),
             audio: Audio::default(),
-            transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: t.granularity },
+            transcript: TranscriptRef { file: "transcript.json".into(), language: t.language.clone(), granularity: t.granularity },
             captions: None,
             imports: vec![Import { file: import_rel, format: imported.format.clone(), offset_ms: 0, matched_words: 0, confidence: Confidence::High }],
             pauses: vec![],

@@ -62,7 +62,7 @@ pub fn read(lib: &Library, uri: &str) -> Result<Value> {
 
 fn readable(rec: &Recording) -> Vec<&str> {
     let m = &rec.manifest;
-    let frames = m.frames.iter().flat_map(|f| [Some(&f.file), f.clean_file.as_ref()]);
+    let frames = m.frames.iter().flat_map(|f| [Some(&f.file), f.clean_file.as_ref(), f.crop_file.as_ref(), f.before_file.as_ref()]);
     let named = [Some(&m.readme), Some(&m.transcript.file), m.captions.as_ref(), m.contact_sheet.as_ref()].into_iter().chain(frames);
     let files = named.flatten().map(String::as_str).filter(|f| mime(f).is_some());
     std::iter::once("manifest.json").chain(files).collect()

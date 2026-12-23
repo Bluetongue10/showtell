@@ -165,6 +165,13 @@ pub struct MarkRow {
     /// The key frame that shows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<PathBuf>,
+    /// The close-up of what it points at, cut from that frame. Absent for a recording made before
+    /// close-ups were kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<PathBuf>,
+    /// The screen from before it was drawn, when it was drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize)]
@@ -610,11 +617,17 @@ impl Recording {
             .annotations
             .iter()
             .filter(wanted)
-            .map(|a| MarkRow {
-                annotation: a.clone(),
-                t_ms: a.t(),
-                said: said_around(t, a.t()),
-                frame: self.manifest.frames.iter().find(|f| f.annotations.iter().any(|id| id == a.id())).map(|f| self.dir.join(&f.file)),
+            .map(|a| {
+                let frame = self.manifest.frames.iter().find(|f| f.annotations.iter().any(|id| id == a.id()));
+                let here = |file: fn(&Frame) -> &Option<String>| frame.and_then(|f| file(f).as_ref()).map(|file| self.dir.join(file));
+                MarkRow {
+                    annotation: a.clone(),
+                    t_ms: a.t(),
+                    said: said_around(t, a.t()),
+                    frame: frame.map(|f| self.dir.join(&f.file)),
+                    crop: here(|f| &f.crop_file),
+                    before: here(|f| &f.before_file),
+                }
             })
             .collect();
         rows.sort_by_key(|r| r.t_ms);
@@ -657,6 +670,8 @@ fn files(m: &mut Manifest) -> Vec<&mut String> {
     for f in &mut m.frames {
         out.push(&mut f.file);
         out.extend(f.clean_file.as_mut());
+        out.extend(f.crop_file.as_mut());
+        out.extend(f.before_file.as_mut());
     }
     out
 }

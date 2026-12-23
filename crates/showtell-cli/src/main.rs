@@ -188,6 +188,7 @@ fn cmd_attach(dir: &Path, file: &Path) -> anyhow::Result<ExitCode> {
 
     attach::apply_import(&mut t, &imp, &al, &rel);
     m.transcript.granularity = t.granularity;
+    m.transcript.language = t.language.clone();
     m.imports.retain(|i| i.file != rel);
     m.imports.push(Import { file: rel.clone(), format: imp.format.clone(), offset_ms: al.offset_ms, matched_words: al.matched_words, confidence: al.confidence });
     m.captions = Some("captions.vtt".into());

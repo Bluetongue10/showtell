@@ -96,6 +96,55 @@ Positions are pixels in the 1280x800 frames. For one moment: showtell show {MEET
     }
 }
 
+/// The walkthrough as processing makes it now: each frame with drawings has a close-up and, when it was drawn, a picture from before.
+fn with_request_pictures(lib: &Lib) {
+    let dir = lib.0.join("walkthrough.showtell");
+    let (mut m, t) = read_bundle(&dir).unwrap();
+    for f in m.frames.iter_mut().filter(|f| !f.annotations.is_empty()) {
+        let name = f.annotations[0].clone();
+        f.crop = Some([1048, 0, 232, 126]);
+        f.crop_file = Some(format!("frames/{name}.crop.png"));
+        std::fs::copy(dir.join(&f.file), dir.join(f.crop_file.as_ref().unwrap())).unwrap();
+        if !name.starts_with('m') {
+            f.before_file = Some(format!("frames/{name}.before.png"));
+            std::fs::copy(dir.join(&f.file), dir.join(f.before_file.as_ref().unwrap())).unwrap();
+        }
+    }
+    write_bundle_files(&dir, &m, &t).unwrap();
+}
+
+#[test]
+fn show_prints_a_request_for_each_drawing_group_with_paths_that_open() {
+    let lib = Lib::new();
+    with_request_pictures(&lib);
+    let text = lib.run(&["show", WALK]).out;
+    let requests: Vec<&str> = text.lines().filter(|l| l.starts_with("### Request")).collect();
+    assert_eq!(requests, ["### Request 1, 0:05 (5900 ms)", "### Request 2, 0:09 (9600 ms)", "### Request 3, 0:14 (14700 ms)", "### Request 4, 0:19 (19700 ms)"]);
+    assert!(text.contains("Drew: spotlight a3 around (150, 590), 980x68; ink a4 (highlighter) over (170, 650), 400x14\n"), "{text}");
+    let (head, timeline) = text.split_once("## Timeline").unwrap();
+    assert!(!timeline.contains("a1") && !timeline.contains("mark m1"), "the requests have them: {timeline}");
+    assert!(timeline.contains("frame f01.png start") && timeline.contains("frame f06.png end") && !timeline.contains("f02.png"), "{timeline}");
+    let paths: Vec<&str> = head.lines().filter_map(|l| l.strip_prefix("Look at: ")).flat_map(|l| l.split("; ")).filter_map(|p| p.rsplit(' ').find(|w| w.starts_with('/'))).collect();
+    assert_eq!(paths.len(), 4 + 4 + 3, "a frame and a close-up for each request, a before for each drawn one: {head}");
+    assert!(paths.iter().all(|p| Path::new(p).is_absolute() && Path::new(p).is_file()), "{paths:?}");
+    assert!(head.contains(&format!("{}/walkthrough.showtell/frames/a1.crop.png (232x126 at (1048, 0) of the frame)", lib.0.display())), "{head}");
+}
+
+#[test]
+fn marks_names_the_close_up_and_the_picture_from_before() {
+    let lib = Lib::new();
+    let old = lib.ok(&["marks", WALK, "--kind", "box"]);
+    assert!(!old.contains("close-up") && !old.contains("before"), "a recording from before has neither: {old}");
+    with_request_pictures(&lib);
+    let text = lib.ok(&["marks", WALK, "--kind", "box", "--kind", "mark"]);
+    assert!(text.contains("  close-up: LIB/walkthrough.showtell/frames/a1.crop.png\n  before: LIB/walkthrough.showtell/frames/a1.before.png\n"), "{text}");
+    let rows = lib.json(&["marks", WALK, "--json"]);
+    let (a1, m1) = (&rows[0], rows.as_array().unwrap().iter().find(|r| r["id"] == "m1").unwrap());
+    assert!(a1["crop"].as_str().unwrap().ends_with("frames/a1.crop.png") && a1["before"].as_str().unwrap().ends_with("frames/a1.before.png"));
+    assert!(m1["crop"].is_string() && m1.get("before").is_none(), "a mark was not drawn");
+    assert!(lib.run(&["show", WALK, "--json"]).out.contains("a1.before.png"));
+}
+
 #[test]
 fn show_leaves_out_bare_speech_once_there_is_a_lot_of_it() {
     let lib = Lib::new();

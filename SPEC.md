@@ -403,9 +403,9 @@ A newer recording than the one `latest` gives may exist that cannot be read, suc
 |---|---|
 | `showtell list [--mode M] [--since 7d] [--limit N] [--json]` | Lists recordings, newest first |
 | `showtell latest [--mode M] [--json \| --path] [--wait [--timeout 10m]] [--after <id>\|none]` | Shows the newest recording as `show` does, or prints only its path. `--wait` blocks until a recording that was not ready at the start is, whenever it was made. If more than one is, it shows the newest and names the others on stderr. At the timeout it exits 1 with the `--after` command that resumes the wait without missing one. `--after` takes only recordings that finished after that one, or any with `--after none` |
-| `showtell show <id>[@<moment>] [--json]` | Prints speech, drawings and key frames as one timeline, or the manifest with absolute paths and the folder as `path` with `--json`. A frame line has the time, the file name, and the ids of its drawings and marks or else its reason, as in `0:11.2 frame f02.png m1`. Over 1,500 words, only speech with a drawing, mark or frame is shown. With a moment, prints its frame with its full path, the drawings and the words within 4 s. It does not print README.md, because that file's paths are relative, and its table puts everything drawn during one long sentence in a single row |
+| `showtell show <id>[@<moment>] [--json]` | Prints the [drawing requests](#drawing-requests) when the recording has their pictures, and then speech and key frames as one timeline. Without them it prints speech, drawings and key frames as one timeline, or the manifest with absolute paths and the folder as `path` with `--json`. A frame line has the time, the file name, and the ids of its drawings and marks or else its reason, as in `0:11.2 frame f02.png m1`. Over 1,500 words, only speech with a drawing, mark or frame is shown. With a moment, prints its frame with its full path, the drawings and the words within 4 s. It does not print README.md, because that file's paths are relative, and its table puts everything drawn during one long sentence in a single row |
 | `showtell transcript <id>[@<moment>] [--from T] [--to T] [--speaker S] [--format text\|json\|vtt\|srt] [--json]` | Prints a transcript slice, cut at words. JSON has segments, and the path of `transcript.json` for word times, which an imported transcript may not have |
-| `showtell marks <id>[@<moment>] [--kind K] [--json]` | Lists annotations and marks, each with the words around it and the key frame that shows it |
+| `showtell marks <id>[@<moment>] [--kind K] [--json]` | Lists annotations and marks, each with the words around it, the key frame that shows it, and its close-up and before picture when the recording has them |
 | `showtell frames <id>[@<moment>] [--near T] [--window 5s] [--exact] [--crop] [--path \| --json]` | Prints frame paths with their times and annotations, or only paths with `--path`. `--near` gives the nearest key frame, or the exact frame when none is within 2 s. `--exact` always extracts. `--window` adds the key frames around the time. `--crop` needs the id of a drawing or mark, and cuts the area around it from `video.mp4` at full resolution into `.cache/` |
 | `showtell search <query> [--speaker S] [--limit N] [--json]` | Searches every transcript for a word or phrase, ignoring case and punctuation |
 | `showtell export <id> --to <dir> [--zip] [--no-video] [--no-audio]` | Copies a bundle into a folder or a zip for the user to share by hand. It never uploads |
@@ -493,6 +493,40 @@ These fields are new in `manifest.json`:
 ```
 
 `model` is the id of the model that transcribed the track: the one the user chose (`parakeet-tdt-0.6b-v2` unless they chose another), the id of a model they added, or, when `SHOWTELL_MODEL` is set, the catalog id whose file name that path has, else the file's name without its extension. `used_for` is `speakers` when on-device words exist for that audio. It is `text` when the import is the only transcript.
+
+## Drawing requests
+
+Each drawing group is a request: what was drawn, the words said around it, and the pictures that show it. A group is the annotations that the key frame for them shows, which are drawings and marks within 3 s of each other (see [The picture of a drawing](#the-picture-of-a-drawing)). The bundle holds the pieces, and `README.md` and `showtell show` put them together. The manifest changes are additive, so a v1 reader that ignores unknown fields still reads every bundle.
+
+A frame that has annotations gains these fields, and a frame without any is as before:
+
+```json
+{ "id": "f02", "t": 5750, "reason": "annotation", "annotations": ["a1"], "file": "frames/f02.png",
+	"crop": [1048, 0, 232, 126], "crop_file": "frames/a1.crop.png", "before_file": "frames/a1.before.png",
+	"also": ["start"], "words": [4, 19] }
+```
+
+- `crop_file` is `crop` cut out of `file`, at full size. `crop` is `[x, y, w, h]` in the video's pixels, the union of the areas [`showtell frames --crop`](#cli) gives for each annotation of the frame. It is absent when none of them has a place on screen, as with a mark set from the keyboard.
+- `before_file` is the screen 250 ms before the first stroke of the group began, taken from the video before showtell drew on it. It shows the interface without the drawings of this request. On a Linux recording the capture contains the drawings of earlier requests that are still on screen, and the picture has them. A mark is not drawn, so a group of marks has no `before_file`.
+- Both files are named for the first annotation of the group and are in `frames/`, which processing again replaces as a whole. A picture that cannot be made is left out and a warning is printed. The recording is kept.
+- `also` lists the other reasons the frame was kept for. The start and end frames that show the same screen as a frame with a drawing or mark are not kept again, because the agent would read the same picture twice. Two probes of the screen are the same when no more than three cells of the scene grid differ, which allows for a pointer or a text caret. Frames with drawings are never merged with each other.
+
+`README.md` gets a `## Requests` section when any frame has `crop_file` or `before_file`. Each request is a block:
+
+```
+### Request 1, 0:05 (5900 ms)
+Drew: box a1 at (1112, 10), 136x52
+Said: 0:02 You: "Look at the top right corner of the header. The login button"
+Look at: close-up frames/a1.crop.png (232x126 at (1048, 0) of the frame); before it was drawn frames/a1.before.png; frame frames/f02.png
+```
+
+`Said` quotes what was said from 2 s before the first stroke began to 2 s after the last was finished, cut at word boundaries. The `## Timeline` table that follows names the drawings by kind and id, and has no `## Marks` list. A recording without request pictures has the table with its full descriptions as before. `showtell show <id>` prints the same blocks with absolute paths, then the speech and the frames that no request shows. `showtell marks` adds `close-up:` and `before:` lines, and `--json` the `crop` and `before` paths.
+
+The header of `README.md` has the capture's app and window title when the manifest's `source` has them (`Captured: Firefox, window "Login"`), and the transcript's language and model (`Transcript language: de (parakeet-tdt-0.6b-v3)`).
+
+### Transcript language
+
+`transcript.json` and the manifest's `transcript.language` hold one code, the language the model reported for the words it transcribed, in lower case (`de`, `en`). With several tracks, it is the language of the track with the most words. A model that reports none gives `en` when the model is English only and `und` (undetermined) when it speaks several. An import gives the language its file declares, which is the `Language:` header of a WebVTT file or the `language` of a showtell `transcript.json`, and otherwise `und`. A recording transcribed by an English-only model records `en` as before.
 
 ## Default shortcuts
 

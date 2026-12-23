@@ -510,6 +510,7 @@ pub fn attach_file(path: &Path, file: &Path) -> anyhow::Result<align::Alignment>
     let al = align::align(&imported.cues, &t.words);
     attach::apply_import(&mut t, &imported, &al, &rel);
     m.transcript.granularity = t.granularity;
+    m.transcript.language = t.language.clone();
     m.imports.retain(|i| i.file != rel);
     m.imports.push(Import { file: rel, format: imported.format.clone(), offset_ms: al.offset_ms, matched_words: al.matched_words, confidence: al.confidence });
     let video = path.join(&m.video.file);

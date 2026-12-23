@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use crate::models::Models;
+use crate::models::{Models, Scope};
 use transcribe_cpp::{Model, ModelOptions, RunOptions};
 
 pub const ENGINE: &str = "transcribe.cpp 0.6.0";
@@ -19,6 +20,9 @@ pub struct RawWord {
 pub struct Engine {
     model: Arc<Model>,
     id: String,
+    /// What `transcript.json` says when the model detects no language: `en` for an English-only model,
+    /// `und` (undetermined) for one that speaks several.
+    fallback_language: &'static str,
 }
 
 impl Engine {
@@ -42,7 +46,8 @@ impl Engine {
             "{} gives no word times (only {kind:?}), and showtell needs them. Parakeet models give word times",
             chosen.id
         );
-        Ok(Engine { model: Arc::new(model), id: chosen.id })
+        let english = models.list().iter().any(|e| e.id == chosen.id && e.scope == Scope::English);
+        Ok(Engine { model: Arc::new(model), id: chosen.id, fallback_language: if english { "en" } else { UNDETERMINED } })
     }
 
     pub fn model_id(&self) -> &str {
@@ -50,18 +55,34 @@ impl Engine {
     }
 
     pub fn session(&self) -> Result<Session> {
-        Ok(Session { inner: self.model.session()?, ts: self.model.capabilities()?.max_timestamp_kind })
+        Ok(Session { inner: self.model.session()?, ts: self.model.capabilities()?.max_timestamp_kind, spoken: HashMap::new() })
+    }
+
+    /// The language to record for audio in which the model detected none.
+    pub fn fallback_language(&self) -> &'static str {
+        self.fallback_language
     }
 }
+
+/// The language code of a transcript whose language is not known, as BCP 47 has it.
+pub const UNDETERMINED: &str = "und";
 
 pub struct Session {
     inner: transcribe_cpp::Session,
     ts: transcribe_cpp::TimestampKind,
+    /// Words heard in each language the model reported, over every run of this session.
+    spoken: HashMap<String, usize>,
 }
 
 const CHUNK_MS: u64 = 60_000;
 
 impl Session {
+    /// The language most of the words so far were detected in, such as `de`. `None` when the model
+    /// reported none.
+    pub fn language(&self) -> Option<String> {
+        self.spoken.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))).map(|(code, _)| code.clone())
+    }
+
     /// Word-timed transcription of 16 kHz mono audio. Long audio is cut into
     /// chunks at the quietest 100 ms near each 60 s boundary.
     pub fn transcribe(&mut self, pcm: &[f32], mut progress: impl FnMut(f32)) -> Result<Vec<RawWord>> {
@@ -87,6 +108,9 @@ impl Session {
         }
         let res = self.inner.run(pcm, &RunOptions { timestamps: self.ts, ..Default::default() })?;
         anyhow::ensure!(!(res.words.is_empty() && !res.text.trim().is_empty()), "the model returned text without word times, and showtell needs them");
+        if let Some(code) = res.language.as_deref().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()) {
+            *self.spoken.entry(code).or_default() += res.words.len().max(1);
+        }
         Ok(res
             .words
             .iter()

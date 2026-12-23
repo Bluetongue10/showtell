@@ -349,11 +349,23 @@ pub struct Frame {
     pub id: String,
     pub t: Ms,
     pub reason: FrameReason,
+    /// Other reasons this picture was kept for. Two picks of the same unchanged screen are one frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<FrameReason>,
     #[serde(default)]
     pub annotations: Vec<String>,
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clean_file: Option<String>,
+    /// The part of `file` that the drawings of `annotations` point at, `[x, y, w, h]` in video pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<BBox>,
+    /// `crop` cut out of `file`, at full size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_file: Option<String>,
+    /// The screen just before the first of these drawings started, without any of them on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_file: Option<String>,
     /// Inclusive index range into `transcript.json` `words`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<[u32; 2]>,

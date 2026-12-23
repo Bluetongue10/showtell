@@ -75,6 +75,22 @@ fn a_marked_screen_gets_no_second_frame() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_start_on_the_same_screen_as_a_mark_is_kept_with_it_and_a_changed_screen_is_not() {
+    let (dir, video) = video("scene-deduped");
+    let mark = |t| Annotation::Mark { id: "m1".into(), t, label: None, at: None };
+    let picked = |t| {
+        let (frames, _) = pipeline::pick_frames_deduped(&video, Grid::for_video(1280, 720), vec![], Cadence::Balanced, &[mark(t)], &[], DURATION_MS);
+        frames.iter().map(|f| (f.t, f.reason, f.also.clone())).collect::<Vec<_>>()
+    };
+    use FrameReason as R;
+    // The screen changes at 2.3 s and 4.6 s, so the mark at 2.15 s shows what the start did.
+    assert_eq!(picked(2_150), [(2_150, R::Mark, vec![R::Start]), (2_500, R::SceneChange, vec![]), (5_000, R::SceneChange, vec![]), (7_500, R::End, vec![])]);
+    // After the change it shows another screen, and the start stays.
+    assert_eq!(picked(2_800), [(500, R::Start, vec![]), (2_800, R::Mark, vec![]), (5_000, R::SceneChange, vec![]), (7_500, R::End, vec![])]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 40 s of a 1280x720 screen that changes at 12 s and 25 s, under a 240x592 panel at (960, 64)
 /// that shows more text every second, as the live transcript does.
 fn video_with_a_live_transcript(name: &str) -> (PathBuf, PathBuf) {
