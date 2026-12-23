@@ -16,7 +16,9 @@ use showtell_core::bundle::{read_bundle, write_bundle_files};
 use tiny_skia::Pixmap;
 
 const PATIENCE: Duration = Duration::from_secs(30);
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 10] = [
+    "get_brief",
+    "wait_for_recording",
     "list_recordings",
     "latest_recording",
     "get_recording",
@@ -38,7 +40,12 @@ struct Client {
 
 impl Client {
     fn start(lib: &Lib) -> Client {
-        let mut server = lib.command(&["mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        Client::from(lib.command(&["mcp"]))
+    }
+
+    /// A client of the server that `command` starts.
+    fn from(mut command: Command) -> Client {
+        let mut server = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let out = BufReader::new(server.stdout.take().unwrap());
         let (send, lines) = channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|l| send.send(l)));
@@ -47,7 +54,11 @@ impl Client {
 
     /// A client that names the current version in every request.
     fn current(lib: &Lib) -> Client {
-        let mut c = Client::start(lib);
+        Client::current_of(lib.command(&["mcp"]))
+    }
+
+    fn current_of(command: Command) -> Client {
+        let mut c = Client::from(command);
         c.meta = json!({ "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} });
         c
     }
@@ -68,18 +79,37 @@ impl Client {
         self.read()
     }
 
-    fn request(&mut self, method: &str, mut params: Value) -> Value {
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.ask(method, params);
+        self.answer()
+    }
+
+    /// Sends a request and does not wait for the reply, which `answer` reads.
+    fn ask(&mut self, method: &str, mut params: Value) {
         self.last_id += 1;
         if !self.meta.is_null() {
             params["_meta"] = self.meta.clone();
         }
-        let reply = self.raw(json!({ "jsonrpc": "2.0", "id": self.last_id, "method": method, "params": params }).to_string());
+        self.send(json!({ "jsonrpc": "2.0", "id": self.last_id, "method": method, "params": params }).to_string());
+    }
+
+    fn answer(&mut self) -> Value {
+        let reply = self.read();
         assert_eq!((&reply["jsonrpc"], &reply["id"]), (&"2.0".into(), &self.last_id.into()));
         reply
     }
 
     fn call(&mut self, tool: &str, arguments: Value) -> Value {
-        let reply = self.request("tools/call", json!({ "name": tool, "arguments": arguments }));
+        self.ask_tool(tool, arguments);
+        self.result()
+    }
+
+    fn ask_tool(&mut self, tool: &str, arguments: Value) {
+        self.ask("tools/call", json!({ "name": tool, "arguments": arguments }));
+    }
+
+    fn result(&mut self) -> Value {
+        let reply = self.answer();
         assert!(reply["result"]["content"].is_array(), "{reply}");
         reply["result"].clone()
     }
@@ -123,6 +153,13 @@ impl Drop for Client {
     }
 }
 
+/// `args` with the fields of `more` added.
+fn with(args: &Value, more: Value) -> Value {
+    let mut args = args.clone();
+    args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    args
+}
+
 fn text(content: &Value) -> &str {
     assert_eq!(content["type"], "text", "{content}");
     content["text"].as_str().unwrap()
@@ -149,7 +186,7 @@ fn a_client_that_names_its_version_in_each_request_needs_no_handshake() {
     let found = c.request("server/discover", json!({}))["result"].clone();
     assert_eq!(found["supportedVersions"], json!(["2026-07-28"]));
     assert!(found["capabilities"]["tools"].is_object());
-    assert!(found["instructions"].as_str().unwrap().contains("latest_recording"));
+    assert!(found["instructions"].as_str().unwrap().contains("get_brief"));
 
     let list = c.request("tools/list", json!({}))["result"].clone();
     for result in [&found, &list] {
@@ -341,23 +378,23 @@ fn frames_come_as_pictures_no_larger_than_asked() {
     let mut c = Client::current(&lib);
     let file = lib.0.join("walkthrough.showtell/frames/f02.png");
     for arguments in [json!({ "id": "latest", "frame_id": "f02" }), json!({ "id": "latest", "frame_id": "a1" }), json!({ "id": "latest", "t_ms": 5000 }), json!({ "id": "latest@0:05.9" })] {
-        let frame = c.ok("get_frame", arguments.clone());
+        let frame = c.ok("get_frame", with(&arguments, json!({ "format": "png" })));
         let row = parsed(&frame[0]);
         assert_eq!((&row["id"], &row["path"], &row["annotations"]), (&"f02".into(), &file.to_str().unwrap().into(), &json!(["a1"])), "{arguments}");
         assert!(row["said"][0]["text"].as_str().unwrap().contains("top right corner"));
         assert_eq!(png(&frame[1]), std::fs::read(&file).unwrap(), "a picture that fits is sent untouched");
     }
     for (max_edge, expected) in [(1280, (1280, 800)), (640, (640, 400)), (333, (333, 208)), (1, (1, 1))] {
-        let frame = c.ok("get_frame", json!({ "id": "latest", "frame_id": "f02", "max_edge": max_edge }));
+        let frame = c.ok("get_frame", json!({ "id": "latest", "frame_id": "f02", "max_edge": max_edge, "format": "png" }));
         assert_eq!(size(&png(&frame[1])), expected);
         assert_eq!(text(&frame[0]).contains("scaled down to"), max_edge < 1280);
     }
 
-    let near = c.ok("get_frames_near", json!({ "id": "latest", "t_ms": 9600 }));
+    let near = c.ok("get_frames_near", json!({ "id": "latest", "t_ms": 9600, "format": "png" }));
     assert_eq!(near.iter().step_by(2).map(|r| parsed(r)["id"].clone()).collect::<Vec<_>>(), ["f02", "f03"]);
     assert!(near.iter().skip(1).step_by(2).all(|p| size(&png(p)) == (1280, 800)));
     // f01, f04, f05 and f06 are further from a2 than f03 is.
-    let two = c.ok("get_frames_near", json!({ "id": "latest@a2", "window_ms": 20000, "limit": 2, "max_edge": 100 }));
+    let two = c.ok("get_frames_near", json!({ "id": "latest@a2", "window_ms": 20000, "limit": 2, "max_edge": 100, "format": "png" }));
     assert_eq!([&two[0], &two[2]].map(|r| serde_json::from_str::<Value>(text(r).lines().next().unwrap()).unwrap()["id"].clone()), ["f04", "f05"]);
     assert_eq!((size(&png(&two[1])), text(&two[4])), ((100, 63), "showing the nearest 2 of 6 frames; raise limit for more"));
 }
@@ -367,7 +404,7 @@ fn a_crop_and_an_exact_frame_come_from_the_video() {
     let lib = Lib::new();
     let cache = lib.0.join("walkthrough.showtell/.cache");
     let mut c = Client::current(&lib);
-    for arguments in [json!({ "id": "latest@a1", "crop": true }), json!({ "id": "latest", "frame_id": "a1", "crop": true })] {
+    for arguments in [json!({ "id": "latest@a1", "crop": true, "format": "png" }), json!({ "id": "latest", "frame_id": "a1", "crop": true, "format": "png" })] {
         let crop = c.ok("get_frame", arguments);
         let row = parsed(&crop[0]);
         assert_eq!(row["crop"], json!([1048, 0, 232, 126]));
@@ -378,7 +415,7 @@ fn a_crop_and_an_exact_frame_come_from_the_video() {
     assert!(Path::new(String::from_utf8(cli.stdout).unwrap().trim()).starts_with(&cache));
     assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1, "the command and the tool share the file");
 
-    let exact = c.ok("get_frame", json!({ "id": "latest", "t_ms": 12500 }));
+    let exact = c.ok("get_frame", json!({ "id": "latest", "t_ms": 12500, "format": "png" }));
     assert_eq!(parsed(&exact[0])["path"], cache.join("t0012500.png").to_str().unwrap());
     assert_eq!(size(&png(&exact[1])), (1280, 800));
     assert!(c.turned_down("get_frame", json!({ "id": "latest", "t_ms": 5900, "crop": true })).contains("id of a drawing or mark"));
@@ -398,13 +435,13 @@ fn a_clean_frame_is_the_copy_without_drawings() {
     std::fs::copy(&from, to.join("f02.clean.png")).unwrap();
 
     let mut c = Client::current(&lib);
-    let whole = c.ok("get_frame", json!({ "id": "CLEAN@a1", "clean": true }));
+    let whole = c.ok("get_frame", json!({ "id": "CLEAN@a1", "clean": true, "format": "png" }));
     assert_eq!(png(&whole[1]), std::fs::read(&from).unwrap());
     assert_eq!(parsed(&whole[0])["path"], to.join("f02.clean.png").to_str().unwrap());
 
     // The left edge of the box runs through (1112, 30), which is (64, 30) in the crop.
     let pixel = |png: &[u8], x: u32| Pixmap::decode_png(png).unwrap().pixel(x, 30).unwrap();
-    let crop = png(&c.ok("get_frame", json!({ "id": "CLEAN@a1", "clean": true, "crop": true }))[1]);
+    let crop = png(&c.ok("get_frame", json!({ "id": "CLEAN@a1", "clean": true, "crop": true, "format": "png" }))[1]);
     assert_eq!((size(&crop), pixel(&crop, 64)), ((232, 126), pixel(&std::fs::read(&from).unwrap(), 1112)));
     assert_ne!(pixel(&crop, 64), pixel(&std::fs::read(from.with_file_name("f02.png")).unwrap(), 1112));
 
@@ -530,6 +567,13 @@ fn what_a_model_gets_wrong_is_an_answer_it_can_read() {
         ("list_recordings", json!({ "since": "yesterday" }), "7d"),
         ("latest_recording", json!({ "mode": "import" }), "no recording of that mode"),
         ("search_transcripts", json!({ "query": "..." }), "no words"),
+        ("get_brief", json!({ "id": "nothing" }), "no recording matches \"nothing\""),
+        ("get_brief", json!({ "id": "latest@a1" }), "takes a whole recording"),
+        ("get_brief", json!({ "budget_tokens": 999 }), "at least 1000"),
+        ("get_brief", json!({ "format": "gif" }), "unknown variant `gif`"),
+        ("get_brief", json!({ "max_edge": 0 }), "at least 1"),
+        ("wait_for_recording", json!({ "timeout_ms": 600001 }), "at most 600000"),
+        ("wait_for_recording", json!({ "after": "nothing", "timeout_ms": 1 }), "no recording matches \"nothing\""),
     ] {
         let said = c.turned_down(tool, arguments.clone());
         assert!(said.contains(says), "{tool} {arguments}: {said}");
@@ -610,6 +654,8 @@ fn nothing_but_the_cache_is_written() {
     for (tool, arguments) in [
         ("list_recordings", json!({})),
         ("latest_recording", json!({})),
+        ("get_brief", json!({})),
+        ("wait_for_recording", json!({ "after": "none" })),
         ("get_transcript", json!({ "id": "latest" })),
         ("get_annotations", json!({ "id": "latest" })),
         ("get_frame", json!({ "id": "latest", "t_ms": 12500, "max_edge": 50 })),
@@ -622,4 +668,320 @@ fn nothing_but_the_cache_is_written() {
     assert_eq!(c.close(), Some(0));
     files(&lib.0, &mut after);
     assert!(before == after);
+}
+
+// ---------------------------------------------------------------- the brief
+
+/// The tokens that the server estimates for content: a byte in four for text, and a picture's
+/// width times height over 750.
+fn tokens(content: &[Value]) -> usize {
+    content
+        .iter()
+        .map(|c| match c["type"].as_str().unwrap() {
+            "text" => text(c).len().div_ceil(4),
+            _ => {
+                let (w, h) = jpeg_size(&jpeg(c));
+                (w * h).div_ceil(750) as usize
+            }
+        })
+        .sum()
+}
+
+fn jpeg(content: &Value) -> Vec<u8> {
+    assert_eq!((&content["type"], &content["mimeType"]), (&"image".into(), &"image/jpeg".into()));
+    let bytes = STANDARD.decode(content["data"].as_str().unwrap()).unwrap();
+    assert_eq!((&bytes[..3], &bytes[bytes.len() - 2..]), (&[0xff, 0xd8, 0xff][..], &[0xff, 0xd9][..]), "a JPEG starts and ends with its markers");
+    bytes
+}
+
+/// The sides in a JPEG's start-of-frame segment.
+fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
+    let mut at = 2;
+    while at + 9 < jpeg.len() {
+        let len = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+        if (0xc0..=0xc2).contains(&jpeg[at + 1]) {
+            let side = |i: usize| u32::from(u16::from_be_bytes([jpeg[at + i], jpeg[at + i + 1]]));
+            return (side(7), side(5));
+        }
+        at += 2 + len;
+    }
+    panic!("no start of frame")
+}
+
+/// The pixels of a JPEG as 8-bit RGB, decoded by ffmpeg.
+fn pixels(jpeg: &[u8]) -> Vec<u8> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = std::env::temp_dir().join(format!("showtell-brief-{}-{}.jpg", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::write(&file, jpeg).unwrap();
+    let out = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&file).args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// The rows of the pictures in a brief, with the content after each row.
+fn pictures(brief: &[Value]) -> Vec<(Value, &Value)> {
+    brief.windows(2).filter(|w| w[1]["type"] == "image").map(|w| (serde_json::from_str(text(&w[0]).lines().next().unwrap()).unwrap(), &w[1])).collect()
+}
+
+#[test]
+fn the_brief_is_one_answer_that_stays_within_its_budget() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({}));
+    let meta = parsed(&brief[0]);
+    assert_eq!((&meta["id"], &meta["budget_tokens"], &meta["problem"]), (&WALK.into(), &8000.into(), &Value::Null));
+    assert_eq!(brief, c.ok("get_brief", json!({ "id": "latest", "budget_tokens": 8000 })), "latest and 8000 are the defaults");
+    assert_eq!(brief, c.ok("get_brief", json!({ "id": "walkthrough" })));
+
+    // The timeline has the words, the drawings with their places, and the frames.
+    let timeline = text(&brief[1]);
+    for says in ["Recording 01JFBFIXTUREWALKTHROUGH000", "box a1 at (1112, 10), 136x52", "arrow a2 from (900, 260) to (1120, 60)", "top right corner", "frame f02.png a1"] {
+        assert!(timeline.contains(says), "{says} is not in {timeline}");
+    }
+
+    // The close-ups of the drawings come first, then the frames that show one, then the others.
+    let shown = pictures(&brief);
+    assert_eq!(shown.len(), meta["pictures"], "{meta}");
+    let crops = shown.iter().take_while(|(row, _)| !row["crop"].is_null()).count();
+    assert!(crops >= 3, "{crops} close-ups");
+    assert!(shown[..crops].windows(2).all(|w| w[0].0["t_ms"].as_u64() <= w[1].0["t_ms"].as_u64()));
+    let ids: Vec<&str> = shown[crops..].iter().map(|(row, _)| row["id"].as_str().unwrap()).collect();
+    let manifest = parsed(&c.ok("get_recording", json!({ "id": "latest" }))[0]);
+    let rank = |id: &&str| {
+        let f = manifest["frames"].as_array().unwrap().iter().find(|f| f["id"] == *id).unwrap();
+        (f["annotations"].as_array().unwrap().is_empty(), f["t"].as_u64().unwrap())
+    };
+    assert!(ids.windows(2).all(|w| rank(&w[0]) <= rank(&w[1])), "{ids:?}");
+    assert!(shown.iter().all(|(row, _)| row["said"].as_array().unwrap().is_empty()), "the timeline has the words");
+
+    // Six frames of 1280x800 cost 1,366 tokens each, which do not all fit in 8,000.
+    let left_out: Vec<&str> = meta["left_out"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(!left_out.is_empty() && left_out.iter().all(|l| l.starts_with("frame ")), "{meta}");
+    assert_eq!(shown.len() - crops + left_out.len(), 6);
+    assert!(tokens(&brief) <= 8000, "{} tokens", tokens(&brief));
+    assert!((tokens(&brief) as i64 - meta["estimated_tokens"].as_i64().unwrap()).abs() <= 1, "{meta}");
+}
+
+#[test]
+fn a_larger_budget_brings_more_and_none_is_passed() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let mut shown = vec![];
+    for budget in [1000, 1500, 3000, 4500, 8000, 12000, 50000] {
+        let brief = c.ok("get_brief", json!({ "budget_tokens": budget }));
+        let meta = parsed(&brief[0]);
+        assert!(tokens(&brief) <= budget, "{budget}: {} tokens, {meta}", tokens(&brief));
+        assert_eq!(meta["budget_tokens"], budget);
+        let (pictures, left_out) = (meta["pictures"].as_u64().unwrap(), meta["left_out"].as_array().unwrap().len() as u64);
+        shown.push(pictures);
+        // Every picture that was wanted is either there or named.
+        assert_eq!(pictures + left_out + meta["more_left_out"].as_u64().unwrap(), 5 + 6, "{budget}: {meta}");
+    }
+    assert!(shown.windows(2).all(|w| w[0] <= w[1]), "{shown:?}");
+    assert_eq!(*shown.last().unwrap(), 11, "everything is there in 50,000");
+    assert!(shown[0] < 6, "a 1,000 budget has room for close-ups, not for a frame of 1,366 tokens");
+
+    let all = c.ok("get_brief", json!({ "budget_tokens": 50000 }));
+    assert_eq!(parsed(&all[0])["left_out"], json!([]));
+    assert_eq!(all.len(), 2 + 2 * 11);
+}
+
+#[test]
+fn a_timeline_that_is_over_the_budget_is_cut_at_a_line() {
+    let lib = Lib::new();
+    lib.add("long.showtell", |m| {
+        m.id = "LONG".into();
+        let first = m.annotations[0].clone();
+        for i in 0..300 {
+            let mut more = first.clone();
+            if let showtell_core::Annotation::Box { stroke } = &mut more {
+                stroke.id = format!("x{i}");
+            }
+            m.annotations.push(more);
+        }
+    });
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({ "id": "LONG", "budget_tokens": 1000 }));
+    assert_eq!(brief.len(), 2, "no room for a picture");
+    let meta = parsed(&brief[0]);
+    assert!(tokens(&brief) <= 1000, "{} tokens", tokens(&brief));
+    assert_eq!((meta["pictures"].clone(), meta["left_out"].as_array().unwrap().len(), meta["more_left_out"].as_u64().unwrap() > 0), (0.into(), 10, true));
+    let timeline = text(&brief[1]);
+    assert!(timeline.contains("Cut to fit budget_tokens") && timeline.starts_with("# "));
+    // The last line before the note is whole.
+    let last = timeline.lines().rev().find(|l| l.starts_with(|c: char| c.is_ascii_digit())).unwrap();
+    assert!(last.contains("box x") && last.ends_with("at (1112, 10), 136x52"), "{last}");
+}
+
+#[test]
+fn a_picture_is_a_jpeg_that_shows_the_frame() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({ "budget_tokens": 50000 }));
+    let source = |id: &str| Pixmap::decode_png(&std::fs::read(lib.0.join(format!("walkthrough.showtell/frames/{id}.png"))).unwrap()).unwrap();
+    let mut checked = 0;
+    for (row, picture) in pictures(&brief).into_iter().filter(|(row, _)| row["crop"].is_null()) {
+        let bytes = jpeg(picture);
+        assert_eq!(jpeg_size(&bytes), (1280, 800), "{row}");
+        let (rgb, source) = (pixels(&bytes), source(row["id"].as_str().unwrap()));
+        assert_eq!(rgb.len(), 1280 * 800 * 3);
+        let off: u64 = rgb.chunks(3).zip(source.pixels()).map(|(a, b)| u64::from(a[0].abs_diff(b.red())) + u64::from(a[1].abs_diff(b.green())) + u64::from(a[2].abs_diff(b.blue()))).sum();
+        assert!(off / (1280 * 800 * 3) < 3, "{row}: a mean of {} off", off / (1280 * 800 * 3));
+        checked += 1;
+    }
+    assert_eq!(checked, 6);
+
+    // As png, the same brief is the pictures of the files, at the size they have.
+    let exact = c.ok("get_brief", json!({ "budget_tokens": 50000, "format": "png" }));
+    let frame = exact.iter().position(|c| c["type"] == "image" && size(&STANDARD.decode(c["data"].as_str().unwrap()).unwrap()) == (1280, 800)).unwrap();
+    assert_eq!(png(&exact[frame]), std::fs::read(lib.0.join("walkthrough.showtell/frames/f02.png")).unwrap());
+}
+
+#[test]
+fn a_screen_sized_frame_is_scaled_to_1568_and_is_smaller_as_a_jpeg() {
+    let lib = Lib::new();
+    let frames = lib.0.join("walkthrough.showtell/frames");
+    // What a 1920x1200 screen looks like to a PNG encoder: colour that does not repeat.
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1200:rate=1", "-frames:v", "1", "-pix_fmt", "rgb24"])
+        .arg(frames.join("f02.png"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let on_disk = std::fs::read(frames.join("f02.png")).unwrap();
+    let mut c = Client::current(&lib);
+
+    let default = c.ok("get_frame", json!({ "id": "latest", "frame_id": "f02" }));
+    let bytes = jpeg(&default[1]);
+    assert_eq!(jpeg_size(&bytes), (1568, 980));
+    assert!(text(&default[0]).contains("scaled down to 1568x980. The file at path is 1920x1200"));
+    assert!(bytes.len() * 2 < on_disk.len(), "{} bytes as a JPEG, {} as the PNG", bytes.len(), on_disk.len());
+
+    let exact = c.ok("get_frame", json!({ "id": "latest", "frame_id": "f02", "format": "png", "max_edge": 1920 }));
+    assert_eq!(png(&exact[1]), on_disk);
+    let small = c.ok("get_frame", json!({ "id": "latest", "frame_id": "f02", "max_edge": 640 }));
+    assert_eq!(jpeg_size(&jpeg(&small[1])), (640, 400));
+
+    let near = c.ok("get_frames_near", json!({ "id": "latest@a1", "limit": 2 }));
+    assert!(near.iter().skip(1).step_by(2).all(|p| jpeg_size(&jpeg(p)).0 <= 1568));
+    let brief = c.ok("get_brief", json!({ "budget_tokens": 50000 }));
+    assert!(pictures(&brief).iter().all(|(_, p)| jpeg_size(&jpeg(p)).0.max(jpeg_size(&jpeg(p)).1) <= 1568));
+    assert!(tokens(&brief) <= 50000);
+}
+
+#[test]
+fn the_brief_without_ffmpeg_has_no_close_ups_and_says_why() {
+    let lib = Lib::new();
+    let mut server = lib.command(&["mcp"]);
+    server.env("PATH", "");
+    let mut c = Client::current_of(server);
+    let brief = c.ok("get_brief", json!({ "budget_tokens": 50000 }));
+    let meta = parsed(&brief[0]);
+    assert_eq!(meta["pictures"], 6, "the key frames are files, and need no ffmpeg");
+    assert!(meta["problem"].as_str().unwrap().contains("ffmpeg is not on PATH"), "{meta}");
+    assert!(meta["left_out"].as_array().unwrap().iter().all(|l| l.as_str().unwrap().ends_with("(failed)")), "{meta}");
+    assert!(tokens(&brief) <= 50000);
+}
+
+#[test]
+fn the_brief_is_of_the_recording_asked_for() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({ "id": "01JFBFIXTUREMEET", "budget_tokens": 50000 }));
+    assert_eq!(parsed(&brief[0])["id"], MEET);
+    assert!(text(&brief[1]).contains("mark m1"));
+    assert!(tokens(&brief) <= 50000);
+
+    // Nothing is left of the library, and the brief says so as the other tools do.
+    std::fs::remove_dir_all(lib.0.join("walkthrough.showtell")).unwrap();
+    std::fs::remove_dir_all(lib.0.join("meeting.showtell")).unwrap();
+    assert!(c.turned_down("get_brief", json!({})).contains("no recording in"));
+
+    // The newest that can be read is the brief, and a newer one that cannot is named.
+    let lib = Lib::new();
+    lib.add_unreadable("newer.showtell", |m| m.id = "NEWER".into());
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({}));
+    assert_eq!(parsed(&brief[0])["id"], WALK);
+    assert!(text(brief.last().unwrap()).starts_with("skipped a recording: "));
+}
+
+// ---------------------------------------------------------------- waiting
+
+/// A finished copy of the walkthrough, which appears all at once.
+fn finish(lib: &Lib, name: &str, edit: impl FnOnce(&mut showtell_core::Manifest)) {
+    let part = lib.0.join(format!("{name}.part"));
+    common::copy(&lib.0.join("walkthrough.showtell"), &part);
+    let (mut m, t) = read_bundle(&part).unwrap();
+    edit(&mut m);
+    write_bundle_files(&part, &m, &t).unwrap();
+    std::fs::rename(&part, lib.0.join(format!("{name}.showtell"))).unwrap();
+}
+
+#[test]
+fn waiting_ends_with_the_brief_of_the_recording_that_finishes() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    c.ask_tool("wait_for_recording", json!({ "timeout_ms": 20000, "budget_tokens": 4000 }));
+    // What was there when the call began is not new, and a folder that is not finished is not news.
+    std::thread::sleep(Duration::from_millis(1500));
+    std::fs::create_dir_all(lib.0.join("recording.showtell")).unwrap();
+    assert!(c.lines.recv_timeout(Duration::from_millis(1500)).is_err(), "still waiting");
+    std::fs::remove_dir_all(lib.0.join("recording.showtell")).unwrap();
+    finish(&lib, "fresh", |m| {
+        m.id = "FRESH".into();
+        m.title = "Fresh from the recorder".into();
+    });
+    let result = c.result();
+    assert_eq!(result["isError"], false);
+    let brief = result["content"].as_array().unwrap();
+    let meta = parsed(&brief[0]);
+    assert_eq!((&meta["id"], &meta["budget_tokens"]), (&"FRESH".into(), &4000.into()));
+    assert!(text(&brief[1]).starts_with("# Fresh from the recorder"));
+    assert!(tokens(brief) <= 4000);
+    assert!(meta["pictures"].as_u64().unwrap() >= 3 && meta["problem"].is_null(), "its files came with it: {meta}");
+    assert_eq!(c.close(), Some(0));
+}
+
+#[test]
+fn waiting_for_what_is_already_there_ends_at_once() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let start = Instant::now();
+    let got = c.ok("wait_for_recording", json!({ "after": "none", "timeout_ms": 20000 }));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    let brief = c.ok("get_brief", json!({}));
+    assert_eq!(got[..brief.len()], brief[..]);
+    assert_eq!(text(&got[brief.len()]), format!("also new: {MEET}"), "both were there, and the newest is the brief");
+
+    let meeting = c.ok("wait_for_recording", json!({ "after": "none", "mode": "meeting" }));
+    assert_eq!(parsed(&meeting[0])["id"], MEET);
+    assert_eq!(meeting[..], c.ok("get_brief", json!({ "id": "meeting" }))[..]);
+}
+
+#[test]
+fn a_wait_that_runs_out_says_how_to_go_on() {
+    let lib = Lib::new();
+    let mut c = Client::current(&lib);
+    let start = Instant::now();
+    let said = c.turned_down("wait_for_recording", json!({ "timeout_ms": 1500 }));
+    assert!(start.elapsed() >= Duration::from_millis(1400), "{:?}", start.elapsed());
+    assert!(said.starts_with("no new recording after waiting 0:01"), "{said}");
+    // It names the one that finished last, to resume after.
+    let last: String = serde_json::from_str(said.split("with after: ").nth(1).unwrap()).unwrap();
+    assert!([WALK, MEET].contains(&last.as_str()), "{said}");
+    let first = if last == WALK { MEET } else { WALK };
+
+    // From the first of them, the last is new at once.
+    assert_eq!(parsed(&c.ok("wait_for_recording", json!({ "after": first, "timeout_ms": 1 }))[0])["id"], last);
+
+    // A recording that finished in the meantime is found by the call it names, without a gap.
+    finish(&lib, "between", |m| m.id = "BETWEEN".into());
+    let got = c.ok("wait_for_recording", json!({ "after": last, "timeout_ms": 5000 }));
+    assert_eq!(parsed(&got[0])["id"], "BETWEEN");
+
+    // Of another mode, a recording does not end the wait.
+    let said = c.turned_down("wait_for_recording", json!({ "mode": "meeting", "after": MEET, "timeout_ms": 1200 }));
+    assert!(said.contains("no new recording after waiting"), "{said}");
 }

@@ -534,10 +534,10 @@ fn the_plugin_skill_names_only_commands_flags_and_tools_that_exist() {
     }
     assert!(seen >= 9, "{seen} commands");
 
-    // Every tool of the server is in the skill, and nothing else that looks like one, but two arguments.
+    // Every tool of the server is in the skill, and nothing else that looks like one, but four arguments.
     // `tests/mcp.rs` holds this list against what the server says.
     let tools: std::collections::BTreeSet<&str> = skill.split('`').skip(1).step_by(2).filter(|c| c.contains('_') && c.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_')).collect();
-    let mut want: std::collections::BTreeSet<&str> = ["list_recordings", "latest_recording", "get_recording", "get_transcript", "get_annotations", "get_frame", "get_frames_near", "search_transcripts"].into();
-    want.extend(["start_ms", "end_ms"]);
+    let mut want: std::collections::BTreeSet<&str> = ["get_brief", "wait_for_recording", "list_recordings", "latest_recording", "get_recording", "get_transcript", "get_annotations", "get_frame", "get_frames_near", "search_transcripts"].into();
+    want.extend(["start_ms", "end_ms", "budget_tokens", "timeout_ms"]);
     assert_eq!(tools, want);
 }

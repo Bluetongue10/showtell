@@ -5,6 +5,7 @@
 //! its version in `_meta`, and the two versions before it, which start with `initialize`. The
 //! server only reads, apart from frames it extracts into a bundle's `.cache/`, and opens no socket.
 
+mod brief;
 mod resources;
 mod tools;
 

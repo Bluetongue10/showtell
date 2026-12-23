@@ -2922,6 +2922,7 @@ name = "showtell-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jpeg-encoder",
  "libc",
  "schemars 0.8.22",
  "serde",

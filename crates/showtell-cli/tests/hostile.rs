@@ -65,6 +65,7 @@ fn mcp_reads() -> Vec<(&'static str, Value)> {
     let tool = |name: &str, arguments: Value| ("tools/call", json!({ "name": name, "arguments": arguments }));
     let mut all = vec![
         tool("latest_recording", json!({})),
+        tool("get_brief", json!({ "id": "walkthrough" })),
         tool("get_recording", json!({ "id": "walkthrough" })),
         tool("get_transcript", json!({ "id": "walkthrough" })),
         tool("get_annotations", json!({ "id": "walkthrough" })),

@@ -264,29 +264,53 @@ fn list(lib: &Library, a: ListArgs) -> Result<String> {
 
 fn latest(lib: &Library, a: LatestArgs) -> Result<String> {
     let mode = a.mode.map(Mode::from);
-    let rec = if a.wait || a.after.is_some() { next(lib, &a, mode)? } else { read(lib.latest(mode)?).0 };
+    let rec = if a.wait || a.after.is_some() {
+        let again = |last: &str| {
+            let mode = mode.map(|m| format!(" --mode {}", name(&m))).unwrap_or_default();
+            format!("run: showtell latest --wait{mode} --after {last}")
+        };
+        let arrived = next(lib, a.after.as_deref(), a.wait, a.timeout, mode, again, warn_skipped)?;
+        also_new(&arrived.also_new);
+        arrived.rec
+    } else {
+        read(lib.latest(mode)?).0
+    };
     if a.path {
         return Ok(format!("{}\n", rec.dir.display()));
     }
     show_whole(&rec, a.json)
 }
 
-/// The newest of the recordings that finished after one, or that finish while it waits.
-fn next(lib: &Library, a: &LatestArgs, mode: Option<Mode>) -> Result<Recording> {
+/// The newest recording that finished after one or while waiting.
+pub struct Arrived {
+    pub rec: Recording,
+    /// The others that are as new as `rec`.
+    pub also_new: Vec<Recording>,
+}
+
+/// The newest of the recordings that finished after `after`, or `none` or nothing for any, or that
+/// finish while it waits up to `timeout_ms`. Without `wait`, one that is not there yet is an error.
+/// `again` says how to ask once more, from the id of the last recording, when the wait runs out.
+/// `warn` is given the recordings that could not be read, as soon as they are known.
+pub fn next(lib: &Library, after: Option<&str>, wait: bool, timeout_ms: u64, mode: Option<Mode>, again: impl Fn(&str) -> String, mut warn: impl FnMut(&[QueryError])) -> Result<Arrived> {
     // Looked at first, so that whatever finishes from here on is new.
     let seen = lib.finished()?;
-    let after = match a.after.as_deref() {
+    let after_rec = match after {
         None | Some(NONE) => None,
-        Some(r) => Some(read(lib.find(r)?).0),
+        Some(r) => {
+            let named = lib.find(r)?;
+            warn(&named.skipped);
+            Some(named.rec)
+        }
     };
-    let mut found = if a.after.is_some() { lib.recordings() } else { Listing::default() };
-    found.keep(mode, after.as_ref());
-    if found.recordings.is_empty() && !a.wait {
-        return Err(reasons(found.skipped).into_iter().next().unwrap_or_else(|| lib.none_found(mode, after.as_ref())).into());
+    let mut found = if after.is_some() { lib.recordings() } else { Listing::default() };
+    found.keep(mode, after_rec.as_ref());
+    if found.recordings.is_empty() && !wait {
+        return Err(reasons(found.skipped).into_iter().next().unwrap_or_else(|| lib.none_found(mode, after_rec.as_ref())).into());
     }
     // These do not end the wait, or the command that resumes one would end at them every time.
-    warn_skipped(&reasons(std::mem::take(&mut found.skipped)));
-    let deadline = Instant::now() + Duration::from_millis(a.timeout);
+    warn(&reasons(std::mem::take(&mut found.skipped)));
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut unreadable = false;
     while found.recordings.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -294,12 +318,11 @@ fn next(lib: &Library, a: &LatestArgs, mode: Option<Mode>) -> Result<Recording> 
         // One that is being copied into the library may be whole a moment later.
         if left.is_zero() || broken && unreadable {
             let all = lib.recordings();
-            let mode = mode.map(|m| format!(" --mode {}", name(&m))).unwrap_or_default();
             let last = all.last_finished().map_or(NONE, |r| &r.manifest.id);
-            let again = format!("to keep waiting without missing one, run: showtell latest --wait{mode} --after {last}");
+            let again = format!("to keep waiting without missing one, {}", again(last));
             return Err(match reasons(found.skipped).first() {
                 Some(why) => QueryError::Invalid(format!("the next recording cannot be read: {why}; {again}")),
-                None => QueryError::NotFound(format!("no new recording after waiting {}; {again}", clock(a.timeout))),
+                None => QueryError::NotFound(format!("no new recording after waiting {}; {again}", clock(timeout_ms))),
             }
             .into());
         }
@@ -308,9 +331,9 @@ fn next(lib: &Library, a: &LatestArgs, mode: Option<Mode>) -> Result<Recording> 
         found = lib.finished_since(&seen);
         found.keep(mode, None);
     }
-    warn_skipped(&reasons(found.skipped));
-    also_new(&found.recordings[1..]);
-    Ok(found.recordings.remove(0))
+    warn(&reasons(found.skipped));
+    let rec = found.recordings.remove(0);
+    Ok(Arrived { rec, also_new: found.recordings })
 }
 
 /// Takes what a reference named, once it has said which newer recordings were skipped.
@@ -335,7 +358,7 @@ fn show(lib: &Library, of: &Of, json: bool) -> Result<String> {
     }
 }
 
-fn show_whole(rec: &Recording, json: bool) -> Result<String> {
+pub fn show_whole(rec: &Recording, json: bool) -> Result<String> {
     let m = &rec.manifest;
     if json {
         return Ok(serde_json::to_string(&rec.absolute_manifest())? + "\n");

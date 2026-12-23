@@ -109,7 +109,7 @@ claude plugin marketplace add Bluetongue10/showtell && claude plugin install sho
 codex plugin marketplace add Bluetongue10/showtell && codex plugin add showtell@showtell
 ```
 
-Both give an agent the `showtell` skill and the 8 MCP tools. The skill says to read a recording in steps, smallest first: find it (`latest`, `list`, `search`), read its timeline, open the frames of drawings and marks first (`marks`, then `show <recording>@a1`, with `frames --crop` for small text), and only then read the transcript by range. Claude Code also gets `/showtell:latest [task]`, `/showtell:find <phrase>` and `/showtell:marks [recording]`. Ask for it by saying "read my latest recording" or "find where I talked about the pay button". Start a new session after installing, so the app loads the plugin. The files are in [`plugins/claude-code`](plugins/claude-code) and [`plugins/codex`](plugins/codex), with the marketplace files in `.claude-plugin/` and `.agents/plugins/`.
+Both give an agent the `showtell` skill and the 10 MCP tools. The skill says to call `get_brief` first when the tools are loaded, which is the whole brief in one call. Without the tools, it says to read a recording in steps, smallest first: find it (`latest`, `list`, `search`), read its timeline, open the frames of drawings and marks first (`marks`, then `show <recording>@a1`, with `frames --crop` for small text), and only then read the transcript by range. Claude Code also gets `/showtell:latest [task]`, `/showtell:find <phrase>` and `/showtell:marks [recording]`. Ask for it by saying "read my latest recording" or "find where I talked about the pay button". Start a new session after installing, so the app loads the plugin. The files are in [`plugins/claude-code`](plugins/claude-code) and [`plugins/codex`](plugins/codex), with the marketplace files in `.claude-plugin/` and `.agents/plugins/`.
 
 ### MCP server
 
@@ -121,10 +121,12 @@ Both give an agent the `showtell` skill and the 8 MCP tools. The skill says to r
 
 | Tool | Returns |
 |---|---|
+| `get_brief` | **Start here.** The timeline of speech, drawings and marks, then JPEG close-ups of each drawing and the key frames, until `budget_tokens` (8000) runs out. It names what it left out |
+| `wait_for_recording` | Waits for a recording to finish, up to `timeout_ms` (30000), then returns its brief. Tell your agent to wait before you record |
 | `list_recordings`, `latest_recording`, `get_recording` | What recordings there are, and one recording's manifest and README |
 | `get_transcript`, `search_transcripts` | What was said, by speaker, source or time, and where a phrase was said |
 | `get_annotations` | Each drawing and mark, with its words and its frame |
-| `get_frame`, `get_frames_near` | The picture itself and its path. `crop` returns only what a drawing or mark points at, and `max_edge` (1920) scales a large picture down |
+| `get_frame`, `get_frames_near` | The picture itself and its path. `crop` returns only what a drawing or mark points at, `max_edge` (1568) scales a large picture down, and `format` is `jpeg` unless you ask for `png` |
 
 The text files and pictures of a recording are also resources, such as `showtell://recordings/latest/README.md`, and the app is told when a new recording appears. Video and audio are never sent, only their paths.
 

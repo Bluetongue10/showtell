@@ -1,5 +1,6 @@
 //! Frames made small enough to send to a model.
 
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -10,29 +11,80 @@ use tiny_skia::{IntSize, Pixmap};
 const MAX_PIXELS: u64 = 100_000_000;
 /// No screen is this long, and scaling down takes memory for every row and every column.
 const MAX_SIDE: u64 = 65_535;
+/// Text on a screen stays readable here. A busy screen takes a fraction of the bytes of its PNG, and a plain one more.
+const JPEG_QUALITY: u8 = 85;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    Png,
+    Jpeg,
+}
+
+impl Encoding {
+    pub fn mime(self) -> &'static str {
+        match self {
+            Encoding::Png => "image/png",
+            Encoding::Jpeg => "image/jpeg",
+        }
+    }
+}
 
 pub struct Picture {
-    pub png: Vec<u8>,
+    pub bytes: Vec<u8>,
+    pub encoding: Encoding,
     pub size: [u32; 2],
     /// The size of the file, which `size` differs from when the picture was scaled down.
     pub full_size: [u32; 2],
 }
 
-/// Reads a PNG, scaled down when its longer side is over `max_edge` px.
-pub fn png_within(path: &Path, max_edge: u32) -> Result<Picture> {
+/// The size of a PNG's picture, and the size it is scaled down to when its longer side is over
+/// `max_edge` px, from the file's header alone.
+pub fn size_within(path: &Path, max_edge: u32) -> Result<([u32; 2], [u32; 2])> {
+    let mut header = [0; 24];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut header));
+    read.with_context(|| format!("reading {}", path.display()))?;
+    let Some(full_size) = png_size(&header) else { bail!("{} is not a PNG", path.display()) };
+    Ok((scaled(full_size, max_edge), full_size))
+}
+
+/// Reads a PNG, scaled down when its longer side is over `max_edge` px, and encodes it. A PNG that
+/// fits is sent as it is.
+pub fn picture_within(path: &Path, max_edge: u32, encoding: Encoding) -> Result<Picture> {
     let png = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let Some(full_size) = png_size(&png) else { bail!("{} is not a PNG", path.display()) };
-    let long = u64::from(full_size[0].max(full_size[1]));
-    if long <= u64::from(max_edge) {
-        return Ok(Picture { png, size: full_size, full_size });
+    let size = scaled(full_size, max_edge);
+    if size == full_size && encoding == Encoding::Png {
+        return Ok(Picture { bytes: png, encoding, size, full_size });
     }
     let [w, h] = full_size;
-    if u64::from(w) * u64::from(h) > MAX_PIXELS || long > MAX_SIDE {
+    if u64::from(w) * u64::from(h) > MAX_PIXELS || u64::from(w.max(h)) > MAX_SIDE {
         bail!("{} says that it is {w}x{h} pixels, which is too large to read", path.display());
     }
-    let size = full_size.map(|side| ((u64::from(side) * u64::from(max_edge) + long / 2) / long).max(1) as u32);
     let full = Pixmap::decode_png(&png).with_context(|| format!("reading {}", path.display()))?;
-    Ok(Picture { png: shrink(&full, size)?.encode_png()?, size, full_size })
+    let pixmap = if size == full_size { full } else { shrink(&full, size)? };
+    let bytes = match encoding {
+        Encoding::Png => pixmap.encode_png()?,
+        Encoding::Jpeg => jpeg(&pixmap)?,
+    };
+    Ok(Picture { bytes, encoding, size, full_size })
+}
+
+/// The size a picture is scaled down to when its longer side is over `max_edge` px.
+pub fn scaled(full_size: [u32; 2], max_edge: u32) -> [u32; 2] {
+    let long = u64::from(full_size[0].max(full_size[1]));
+    if long <= u64::from(max_edge) {
+        return full_size;
+    }
+    full_size.map(|side| ((u64::from(side) * u64::from(max_edge) + long / 2) / long).max(1) as u32)
+}
+
+/// A frame has no transparency, so the alpha channel is left out.
+fn jpeg(p: &Pixmap) -> Result<Vec<u8>> {
+    let rgb: Vec<u8> = p.pixels().iter().flat_map(|px| [px.red(), px.green(), px.blue()]).collect();
+    let (w, h) = (u16::try_from(p.width())?, u16::try_from(p.height())?);
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, JPEG_QUALITY).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb)?;
+    Ok(out)
 }
 
 fn png_size(png: &[u8]) -> Option<[u32; 2]> {
@@ -112,16 +164,16 @@ mod tests {
     fn a_picture_that_fits_is_sent_as_it_is() {
         let png = halves(100, 40);
         let file = File::new("fits", &png);
-        let p = png_within(&file.0, 100).unwrap();
-        assert_eq!((p.png, p.size, p.full_size), (png, [100, 40], [100, 40]));
+        let p = picture_within(&file.0, 100, Encoding::Png).unwrap();
+        assert_eq!((p.bytes, p.size, p.full_size), (png, [100, 40], [100, 40]));
     }
 
     #[test]
     fn a_larger_picture_keeps_its_shape_and_its_colours() {
         let file = File::new("large", &halves(301, 99));
         for max_edge in [300, 100, 37, 1] {
-            let p = png_within(&file.0, max_edge).unwrap();
-            let seen = Pixmap::decode_png(&p.png).unwrap();
+            let p = picture_within(&file.0, max_edge, Encoding::Png).unwrap();
+            let seen = Pixmap::decode_png(&p.bytes).unwrap();
             assert_eq!([seen.width(), seen.height()], p.size);
             assert_eq!(p.size, [max_edge, ((99 * max_edge + 150) / 301).max(1)]);
             if max_edge > 1 {
@@ -138,7 +190,7 @@ mod tests {
         p.fill(Color::WHITE);
         (0..3).for_each(|y| p.pixels_mut()[y * 90 + 40] = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap());
         let file = File::new("line", &p.encode_png().unwrap());
-        let seen = Pixmap::decode_png(&png_within(&file.0, 30).unwrap().png).unwrap();
+        let seen = Pixmap::decode_png(&picture_within(&file.0, 30, Encoding::Png).unwrap().bytes).unwrap();
         assert_eq!(seen.pixel(13, 0).unwrap().red(), 170, "a third of the new pixel is black");
     }
 
@@ -148,7 +200,7 @@ mod tests {
             // Nothing follows the size, so a file that is let through fails at reading.
             let header = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
             let file = File::new("size", &header);
-            let e = png_within(&file.0, 1920).map(|p| p.size).unwrap_err().to_string();
+            let e = picture_within(&file.0, 1920, Encoding::Png).map(|p| p.size).unwrap_err().to_string();
             assert_eq!(e.contains("too large"), refused, "{w}x{h}: {e}");
         }
     }
@@ -156,6 +208,44 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_png_is_refused() {
         let file = File::new("text", b"not a picture, but long enough to have had a header");
-        assert!(png_within(&file.0, 100).is_err());
+        assert!(picture_within(&file.0, 100, Encoding::Png).is_err());
+        assert!(picture_within(&file.0, 100, Encoding::Jpeg).is_err());
+        assert!(size_within(&file.0, 100).is_err());
+    }
+    /// The sides in a JPEG's start-of-frame segment.
+    fn jpeg_size(jpeg: &[u8]) -> [u32; 2] {
+        assert_eq!((&jpeg[..3], &jpeg[jpeg.len() - 2..]), (&[0xff, 0xd8, 0xff][..], &[0xff, 0xd9][..]), "a JPEG starts and ends with its markers");
+        let mut at = 2;
+        while at + 9 < jpeg.len() {
+            let (marker, len) = (jpeg[at + 1], usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]])));
+            if (0xc0..=0xc2).contains(&marker) {
+                let side = |i: usize| u32::from(u16::from_be_bytes([jpeg[at + i], jpeg[at + i + 1]]));
+                return [side(7), side(5)];
+            }
+            at += 2 + len;
+        }
+        panic!("no start of frame")
+    }
+
+    #[test]
+    fn a_jpeg_is_scaled_the_same_and_is_smaller_than_the_png() {
+        // A gradient with a little noise, which a PNG cannot pack as well as a JPEG.
+        let mut busy = Pixmap::new(301, 99).unwrap();
+        let mut noise = 12345u32;
+        busy.pixels_mut().iter_mut().enumerate().for_each(|(i, px)| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let (x, y, n) = ((i % 301) as u32, (i / 301) as u32, (noise >> 28) as u8);
+            *px = tiny_skia::PremultipliedColorU8::from_rgba((x * 255 / 301) as u8 / 2 + n + 100, (y * 255 / 99) as u8 / 2 + n + 100, 180 + n, 255).unwrap();
+        });
+        let file = File::new("jpeg", &busy.encode_png().unwrap());
+        let png = picture_within(&file.0, 1000, Encoding::Png).unwrap();
+        for max_edge in [1000, 300, 37] {
+            let p = picture_within(&file.0, max_edge, Encoding::Jpeg).unwrap();
+            assert_eq!((p.encoding, p.size, p.full_size), (Encoding::Jpeg, scaled([301, 99], max_edge), [301, 99]));
+            assert_eq!(jpeg_size(&p.bytes), p.size);
+            assert_eq!(size_within(&file.0, max_edge).unwrap(), (p.size, p.full_size), "the header says what the picture will be");
+        }
+        let whole = picture_within(&file.0, 1000, Encoding::Jpeg).unwrap();
+        assert!(whole.bytes.len() < png.bytes.len(), "{} vs {}", whole.bytes.len(), png.bytes.len());
     }
 }

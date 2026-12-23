@@ -72,7 +72,7 @@ impl Drop for Lib {
     }
 }
 
-fn copy(from: &Path, to: &Path) {
+pub fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
         match e.file_name().to_str().unwrap() {

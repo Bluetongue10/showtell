@@ -345,7 +345,7 @@ One registry in `showtell-core` describes every app: its id, how to detect it, i
 
 The Claude Code and Codex commands were checked against `claude mcp add --help` (Claude Code 2.1.325) and `codex mcp add --help` (codex-cli 0.177.4) on this machine. The other paths come from memory, because web search was not available for this update. B12 confirms each one on a real install. Until an app's path is confirmed, its installer prints the snippet and does not write the file.
 
-The skill file and the marked rules blocks all carry the same short text. It tells the agent that showtell recordings exist, to call `latest_recording` or `search_transcripts` when the user mentions a recording or meeting, and to read `README.md` first when it gets a path. As built for Claude Code and Codex, the text names the commands, which print short text, and names the MCP tools too when the server is registered.
+The skill file and the marked rules blocks all carry the same short text. It tells the agent that showtell recordings exist, to call `get_brief` or `search_transcripts` when the user mentions a recording or meeting, and to read `README.md` first when it gets a path. As built for Claude Code and Codex, the text names the commands, which print short text, and names the MCP tools too when the server is registered.
 
 ### Installer rules
 
@@ -366,18 +366,35 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 
 `showtell mcp` speaks MCP over stdio. Each client starts its own copy, which reads the library and exits with the client. It never opens a socket, only lists complete bundles, meaning those with a `manifest.json`, and writes nothing to a bundle but the frames and crops it extracts into `.cache/`. Recording ids are the manifest `id`. Every tool also accepts `latest`, the start of an id, a folder name or a path, and `<id>@<moment>` as the [CLI](#cli) does.
 
-**Protocol.** The JSON-RPC loop is written by hand on `serde_json`, because a read-only server with eight tools needs no async runtime, which the official Rust SDK (`rmcp`) would bring. It implements [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), in which every request names its version and there is no handshake. It also answers `initialize` for clients of 2025-11-25 and 2025-06-18, and offers 2025-11-25 to a client that asks for anything older. Codex 0.177.4 and Claude Code 2.1.353 both try 2026-07-28 first.
+**Protocol.** The JSON-RPC loop is written by hand on `serde_json`, because a read-only server with ten tools needs no async runtime, which the official Rust SDK (`rmcp`) would bring. It implements [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28), in which every request names its version and there is no handshake. It also answers `initialize` for clients of 2025-11-25 and 2025-06-18, and offers 2025-11-25 to a client that asks for anything older. Codex 0.177.4 and Claude Code 2.1.353 both try 2026-07-28 first.
 
 | Tool | Input | Returns |
 |---|---|---|
+| `get_brief` | `id` (`latest`), `budget_tokens` (8000, at least 1000), `max_edge` (1568), `format` (`jpeg` or `png`) | Content in this order: a JSON object `{id, budget_tokens, estimated_tokens, pictures, left_out[], more_left_out, problem}`; the timeline as `showtell show` prints it; then pictures, each after its row as in `get_frame`. See [the brief](#the-brief) |
+| `wait_for_recording` | `after` (an id or `none`), `timeout_ms` (30000, at most 600000), `mode`, and `budget_tokens`, `max_edge`, `format` as in `get_brief` | The brief of the newest recording that finished after `after`, or while waiting. After the timeout, an error that names the `after` to call again with. See [the brief](#the-brief) |
 | `list_recordings` | `limit` (20), `mode`, `since` (an age such as `7d`), `query` (words in the title) | Summaries: `id`, `title`, `mode`, `created_at`, `duration_ms`, `speakers`, `marks`, `path` |
 | `latest_recording` | `mode` | The same as `get_recording` for the newest bundle |
 | `get_recording` | `id` | `manifest.json` with absolute paths, and the `README.md` text. For `<id>@<moment>`, the same as `showtell show --json` |
 | `get_transcript` | `id`, `start_ms`, `end_ms`, `speakers[]`, `tracks[]`, `format` (`segments`, `words` or `text`) | The matching slice of `transcript.json` |
 | `get_annotations` | `id`, `kinds[]`, `start_ms`, `end_ms` | Annotations, marks included, each with the words around it and the key frame that shows it |
-| `get_frame` | `id`, then `frame_id` or `t_ms`, `clean` (false), `crop` (false), `max_edge` (1920) | One PNG as MCP image content, plus its path, time, annotations and words. `frame_id` also takes the id of a drawing or mark. `crop` needs one, and returns [the area a crop covers](#cli). `clean` returns the copy without drawings, or says that the bundle has none |
-| `get_frames_near` | `id`, `t_ms`, `window_ms` (5000), `limit` (4), `max_edge` (1920) | Up to `limit` frames as image content, each after its path, time, annotations and words |
+| `get_frame` | `id`, then `frame_id` or `t_ms`, `clean` (false), `crop` (false), `max_edge` (1568), `format` (`jpeg`) | One picture as MCP image content, plus its path, time, annotations and words. `frame_id` also takes the id of a drawing or mark. `crop` needs one, and returns [the area a crop covers](#cli). `clean` returns the copy without drawings, or says that the bundle has none |
+| `get_frames_near` | `id`, `t_ms`, `window_ms` (5000), `limit` (4), `max_edge` (1568), `format` (`jpeg`) | Up to `limit` frames as image content, each after its path, time, annotations and words |
 | `search_transcripts` | `query`, `speakers[]`, `since`, `limit` (20) | Hits: `id`, `title`, `t_ms`, `speaker`, `text` |
+
+#### The brief
+
+`get_brief` is the one call that replaces `latest_recording`, `get_annotations` and a `get_frame` for each mark. Its answer is held to `budget_tokens` by an estimate: text counts one token to four bytes, and a picture counts its width times its height over 750 after `max_edge` scales it down. The estimate is not a model's count, and the answer says what it estimated as `estimated_tokens`.
+
+The budget is spent in this order, and an item that does not fit in what is left is skipped and the next one that does is tried:
+
+1. The timeline, which is always there. If it alone is over the budget, it is cut at a line and says so. A budget under 1,000 is a usage error.
+2. A close-up of each drawing and mark that has a place on the screen (the area `--crop` cuts), in time order. Each is cut from the video into `.cache/` once, which needs ffmpeg. Without it the close-ups are left out, and `problem` says why.
+3. The key frames that show a drawing or mark, in time order.
+4. The other key frames, in time order.
+
+Pictures are JPEG at quality 85 unless `format` is `png`. A busy 1920x1200 screenshot takes 5 to 10 times fewer bytes as JPEG at 1568 px than as PNG, and a plain interface takes about as many or more, measured on ten screenshots of the app (2.3 times fewer bytes together). A picture costs the same tokens in both, because that follows its size. `max_edge` is 1568 unless given, the longest side that Claude reads without scaling a picture down itself. A frame's row has no words, because the timeline has them. `left_out` names up to ten pictures that did not fit, such as `frame f03`, and `more_left_out` counts the rest, so the agent can ask for them with `get_frame` or raise the budget. A recording id with `@moment` is a usage error: the brief is the whole recording.
+
+`wait_for_recording` takes the newest recording that finished after `after`, as `showtell latest --wait --after` does, and answers with its brief. With no `after`, a recording that was ready when the call began does not count. Other recordings that finished with it are named after the brief. The server answers one request at a time, so a wait holds the connection until it ends. `timeout_ms` is 30 s unless given, and at most ten minutes. A client that gives up sooner should pass a smaller `timeout_ms`, and call again with the `after` from the answer.
 
 **Results.** A tool answers with the JSON its command prints for `--json`, as text, and then with remarks such as "showing 20 of 45". It sends no `structuredContent`, because a client that finds it may give the model only that and drop the pictures. A wrong argument, an unknown recording or a missing frame is a result with `isError`, which the model can read and correct. Only an unknown tool or a malformed request is a protocol error.
 
