@@ -98,6 +98,9 @@ pub fn validate_bundle(dir: &Path) -> Report {
     for p in &m.pauses {
         check_t("pause t".into(), p.t, &mut r);
     }
+    for s in &m.steps {
+        check_t("step t".into(), s.t(), &mut r);
+    }
     for f in &m.frames {
         check_t(format!("frame {} t", f.id), f.t, &mut r);
         if f.crop_file.is_some() != f.crop.is_some() {
@@ -250,7 +253,7 @@ mod tests {
             assert_eq!(m.screenshot_cadence, None);
             assert!(!serde_json::to_string(&m).unwrap().contains("screenshot_cadence"));
             let json = serde_json::to_string(&m).unwrap();
-            assert!(!["crop", "before_file", "also", "missing", "error"].iter().any(|key| json.contains(&format!("\"{key}\""))), "{name}: a bundle from before requests gains no keys");
+            assert!(!["crop", "before_file", "also", "missing", "error", "steps", "steps_note", "scale"].iter().any(|key| json.contains(&format!("\"{key}\""))), "{name}: a bundle from before requests and steps gains no keys");
             assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
         }
     }
@@ -283,6 +286,15 @@ mod tests {
         m.frames[1].crop = None;
         write(&m);
         assert!(validate_bundle(&dir).errors.iter().any(|e| e.contains("crop_file and crop go together")));
+
+        m.frames[1].crop = Some([1048, 0, 232, 126]);
+        let click = |t| crate::model::Step::Click { t, button: crate::model::MouseButton::Left, at: [1180, 36], app: None, title: None };
+        m.steps = vec![click(7_120)];
+        write(&m);
+        assert!(validate_bundle(&dir).ok(), "{:?}", validate_bundle(&dir).errors);
+        m.steps.push(click(m.duration_ms + 5_000));
+        write(&m);
+        assert!(validate_bundle(&dir).errors.iter().any(|e| e.starts_with("step t:") && e.contains("past duration_ms")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

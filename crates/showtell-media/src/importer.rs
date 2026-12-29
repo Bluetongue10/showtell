@@ -92,6 +92,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
                 name: vname.clone(),
                 width_px: probe.width,
                 height_px: probe.height,
+                scale: None,
                 id: None,
                 app: None,
                 title: None,
@@ -105,6 +106,8 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
             frames,
             screenshot_cadence,
             contact_sheet: None,
+            steps: vec![],
+            steps_note: None,
             readme: "README.md".into(),
             extra: Default::default(),
         };

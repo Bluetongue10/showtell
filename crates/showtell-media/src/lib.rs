@@ -12,6 +12,7 @@ pub mod process;
 pub mod recorder;
 pub mod session;
 pub mod sources;
+pub mod steps;
 pub mod transcribe;
 
 use std::path::PathBuf;

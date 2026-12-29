@@ -103,6 +103,20 @@
         }
       ]
     },
+    "steps": {
+      "description": "Which app was in front and where the user clicked, in time order. Keys typed are never recorded.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Step"
+      }
+    },
+    "steps_note": {
+      "description": "Why steps are missing, such as clicks when macOS does not let showtell watch the mouse.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "title": {
       "type": "string"
     },
@@ -652,6 +666,16 @@
         "import"
       ]
     },
+    "MouseButton": {
+      "type": "string",
+      "enum": [
+        "left",
+        "middle",
+        "right",
+        "back",
+        "forward"
+      ]
+    },
     "Overlay": {
       "description": "How showtell's own windows and annotations relate to the video.",
       "type": "string",
@@ -760,6 +784,14 @@
         "name": {
           "type": "string"
         },
+        "scale": {
+          "description": "Screen pixels to a point of the display, such as 2 on a Retina display. A position in the video times `width_px` / `video.width`, divided by this, is in CSS pixels at a page zoom of 100%.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "title": {
           "description": "Window title when `kind` is `window`.",
           "type": [
@@ -788,6 +820,89 @@
       "enum": [
         "rect",
         "ellipse"
+      ]
+    },
+    "Step": {
+      "description": "Something the user did while recording, for repro steps. There is no kind for keys: what was typed is never recorded.",
+      "oneOf": [
+        {
+          "description": "From `t` on, `app` was in front, showing the window `title`.",
+          "type": "object",
+          "required": [
+            "app",
+            "kind",
+            "t"
+          ],
+          "properties": {
+            "app": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "focus"
+              ]
+            },
+            "t": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "description": "A mouse button went down at `at`, over a window of `app` titled `title`.",
+          "type": "object",
+          "required": [
+            "at",
+            "button",
+            "kind",
+            "t"
+          ],
+          "properties": {
+            "app": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "button": {
+              "$ref": "#/definitions/MouseButton"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "click"
+              ]
+            },
+            "t": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
       ]
     },
     "TrackId": {

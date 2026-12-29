@@ -106,6 +106,9 @@ enum Command {
         /// Stop after capture and print the work folder instead of processing.
         #[arg(long)]
         capture_only: bool,
+        /// Do not note the app in front and the clicks as repro steps.
+        #[arg(long)]
+        no_steps: bool,
     },
     /// Start or stop recording in the running app (same as the start/stop shortcut).
     Toggle,
@@ -140,8 +143,8 @@ fn main() -> ExitCode {
         Command::Schema { kind } => cmd_schema(kind),
         Command::Attach { bundle, file } => cmd_attach(&bundle, &file),
         Command::Sources { json } => cmd_sources(json),
-        Command::Record { seconds, meeting, resolution, display, window, cadence, demo_annotations, capture_only } => {
-            cmd_record(seconds, meeting, resolution, display.as_deref(), window.as_deref(), cadence, demo_annotations, capture_only)
+        Command::Record { seconds, meeting, resolution, display, window, cadence, demo_annotations, capture_only, no_steps } => {
+            cmd_record(seconds, meeting, resolution, display.as_deref(), window.as_deref(), cadence, demo_annotations, capture_only, !no_steps)
         }
         Command::Import { video, transcript, title, out, cadence } => cmd_import(&video, &transcript, title.as_deref(), out.as_deref(), cadence),
         Command::Process { work_dir, cadence } => cmd_process(&work_dir, cadence),
@@ -294,6 +297,7 @@ fn cmd_record(
     screenshot_cadence: Cadence,
     demo_annotations: bool,
     capture_only: bool,
+    steps: bool,
 ) -> anyhow::Result<ExitCode> {
     use showtell_core::Mode;
     use showtell_media::capture::{wall_us, CaptureConfig, FfmpegCapture, Probe};
@@ -322,6 +326,7 @@ fn cmd_record(
     eprintln!("recording {} at {}x{} for {seconds} s ({})", cfg.source_name(), cfg.width, cfg.height, cfg.backend.label());
     let asked_to_quit = process::quit_requests()?;
     let half = Duration::from_millis(seconds * 500);
+    let watch = steps.then(|| showtell_media::steps::Watch::start(&cfg, &work_dir));
     session.start_segment(&mut capture)?;
     let mut quit = asked_to_quit.recv_timeout(half).ok();
     if demo_annotations {
@@ -338,6 +343,7 @@ fn cmd_record(
     }
     quit = quit.or_else(|| asked_to_quit.recv_timeout(half).ok());
     session.stop_segment(&mut capture)?;
+    drop(watch);
     quit = quit.or_else(|| asked_to_quit.try_recv().ok());
     // From here a signal ends the process again.
     drop(asked_to_quit);

@@ -21,6 +21,7 @@ const PATHS = {
 	check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
 	display: `<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7"/><path d="M12 16.5V20"/>`,
 	keyboard: `<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M8 14h8"/>`,
+	pointer: `<path d="M5.5 3.5v15l4-3.7 2.8 5.8 2.3-1.1-2.8-5.8 5.7-.4z"/>`,
 	warn: `<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.5"/><path d="M12 17v.5"/>`,
 };
 

@@ -49,11 +49,11 @@ fn answer(o: &Out) -> Value {
 }
 
 fn display(id: &str, (width_px, height_px): (u32, u32)) -> Source {
-    Source { kind: SourceKind::Display, name: id.into(), width_px, height_px, id: Some(id.into()), app: None, title: None }
+    Source { kind: SourceKind::Display, name: id.into(), width_px, height_px, scale: None, id: Some(id.into()), app: None, title: None }
 }
 
 fn window(id: &str, app: &str, title: &str, (width_px, height_px): (u32, u32)) -> Source {
-    Source { kind: SourceKind::Window, name: format!("{app} — {title}"), width_px, height_px, id: Some(id.into()), app: Some(app.into()), title: Some(title.into()) }
+    Source { kind: SourceKind::Window, name: format!("{app} — {title}"), width_px, height_px, scale: None, id: Some(id.into()), app: Some(app.into()), title: Some(title.into()) }
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn a_mark_set_from_the_keyboard_has_no_place_to_check() {
 #[test]
 fn a_video_that_is_not_a_capture_of_a_screen_cannot_be_checked() {
     let lib = Lib::new();
-    lib.recorded_from("imported", Some(Source { kind: SourceKind::File, name: "demo.mp4".into(), width_px: 1280, height_px: 800, id: None, app: None, title: None }));
+    lib.recorded_from("imported", Some(Source { kind: SourceKind::File, name: "demo.mp4".into(), width_px: 1280, height_px: 800, scale: None, id: None, app: None, title: None }));
     lib.recorded_from("unnamed", None);
     let (reason, message) = lib.cannot("imported@a1", Some(":0"));
     assert_eq!(reason, "no_source");
@@ -349,6 +349,8 @@ mod on_x11 {
             annotations,
             screenshot_cadence: None,
             contact_sheet: None,
+            steps: vec![],
+            steps_note: None,
             readme: "README.md".into(),
             extra: Default::default(),
         };

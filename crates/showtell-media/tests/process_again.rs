@@ -54,6 +54,8 @@ fn manifest(changes: &[Ms]) -> Manifest {
         frames: keyframes::select_frames(&[], &[], DURATION_MS, changes, 20, &keyframes::never_same),
         screenshot_cadence: None,
         contact_sheet: None,
+        steps: vec![],
+        steps_note: None,
         readme: "README.md".into(),
         extra: Default::default(),
     }

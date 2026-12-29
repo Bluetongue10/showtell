@@ -58,10 +58,58 @@ pub struct Manifest {
     pub screenshot_cadence: Option<ScreenshotCadence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_sheet: Option<String>,
+    /// Which app was in front and where the user clicked, in time order. Keys typed are never recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// Why steps are missing, such as clicks when macOS does not let showtell watch the mouse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps_note: Option<String>,
     pub readme: String,
     #[serde(flatten)]
     #[schemars(skip)]
     pub extra: Extra,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    Back,
+    Forward,
+}
+
+/// Something the user did while recording, for repro steps. There is no kind for keys: what was typed
+/// is never recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    /// From `t` on, `app` was in front, showing the window `title`.
+    Focus {
+        t: Ms,
+        app: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// A mouse button went down at `at`, over a window of `app` titled `title`.
+    Click {
+        t: Ms,
+        button: MouseButton,
+        at: Point,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+}
+
+impl Step {
+    pub fn t(&self) -> Ms {
+        match self {
+            Step::Focus { t, .. } | Step::Click { t, .. } => *t,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -110,12 +158,16 @@ pub enum SourceKind {
     File,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Source {
     pub kind: SourceKind,
     pub name: String,
     pub width_px: u32,
     pub height_px: u32,
+    /// Screen pixels to a point of the display, such as 2 on a Retina display. A position in the video
+    /// times `width_px` / `video.width`, divided by this, is in CSS pixels at a page zoom of 100%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
     /// Platform-specific display or window ID (e.g. macOS display/window ID, X11 monitor name or window hex ID).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

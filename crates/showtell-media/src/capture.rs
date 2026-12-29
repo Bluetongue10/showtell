@@ -117,11 +117,14 @@ impl CaptureConfig {
 
     pub fn manifest_source(&self) -> Source {
         let (width_px, height_px) = self.source_size();
+        // Rounded, because a window's pixel width is rounded from its width in points.
+        let scale = self.source_px.zip(self.source_bounds).filter(|(_, b)| b[2] > 0).map(|([pw, _], b)| (f64::from(pw) / f64::from(b[2]) * 100.0).round() / 100.0);
         Source {
             kind: self.source_kind,
             name: self.source_name(),
             width_px,
             height_px,
+            scale,
             id: self.source_id.clone().or_else(|| Some(self.display.clone())),
             app: self.source_app.clone(),
             title: self.source_title.clone(),

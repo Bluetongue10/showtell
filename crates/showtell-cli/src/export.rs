@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use showtell_core::integrations::quoted;
 use showtell_core::library::{library_dir, Library, Recording};
-use showtell_core::readme::{clock, describe_annotation, every_request, gaps, Request};
+use showtell_core::readme::{clock, describe_annotation, every_request, gaps, step_lines, Request};
 use showtell_core::Transcript;
 
 use crate::query::{answer, read, usage};
@@ -146,6 +146,12 @@ fn body(rec: &Recording, t: &Transcript, asked: &[Request], picture: impl Fn(usi
     });
     for gap in gaps(m) {
         let _ = write!(out, "\n{}\n", escape(&gap));
+    }
+    if !m.steps.is_empty() {
+        out.push_str("\n### Steps to reproduce\n\nThe app in front and each click, at its time into the recording. Positions are pixels of the video.\n\n");
+        for (at, line) in step_lines(&m.steps) {
+            let _ = writeln!(out, "- {} {}", clock(at), escape(&line));
+        }
     }
     for (i, r) in asked.iter().enumerate() {
         let n = i + 1;

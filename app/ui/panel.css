@@ -146,8 +146,10 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .setup.expanded .rail, .setup.expanded .stage-hd, .setup.expanded .sources { display: none; }
 .setup.expanded .shot { inset: 58px 28px 24px; }
 
-/* The rail has five rows in Meeting mode, so the rows tighten a little earlier than the rest. */
+/* The rail has six rows in Meeting mode, so the rows tighten a little earlier than the rest. */
 @media (max-height: 859px) {
+	.mode-about { font-size: 13px; }
+	.rows { gap: 4px; }
 	.rrow { min-height: 0; }
 	.rn { line-height: 1.15; }
 	.rs { line-height: 1.2; }
@@ -166,6 +168,16 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 	.opt .seg > button { height: 28px; }
 	.start { min-height: 50px; padding: 6px 12px; }
 	.summary { margin-top: 6px; font-size: 12px; line-height: 17px; }
+}
+/* Meeting mode's six rows and layout choice fill a 640 px window, so the space between blocks shrinks; controls keep their size. */
+@media (max-height: 679px) {
+	.rail { padding-top: 4px; padding-bottom: 6px; }
+	.rail h2 { line-height: 24px; margin-bottom: 6px; }
+	.mode-about { margin-top: 4px; }
+	.rows { margin-top: 6px; padding: 2px 0; }
+	.opt { margin-top: 6px; }
+	#res-opt { margin-bottom: 6px; }
+	.summary { margin-top: 4px; }
 }
 
 /* library drawer */

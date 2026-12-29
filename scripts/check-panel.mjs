@@ -293,7 +293,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await press("Tab");
 		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.className.split(" ")[0] || a.tagName); })()`));
 	}
-	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "mics", "system_audio", "live", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
+	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "mics", "system_audio", "live", "steps", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
 	check(need.every((n) => reached.includes(n)), `Tab reaches every setup control (missing: ${need.filter((n) => !reached.includes(n)).join(", ") || "none"})`);
 	await shot("fix5-keyboard-focus.png");
 
@@ -584,6 +584,18 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await click('[data-setting="system_audio"]');
 	v = await seen();
 	check((await saved()).at(-1)?.system_audio === false && v.summary2 === "Mic · live transcript", `the System audio switch saves and the summary follows (${v.summary2})`);
+	const steps = () => evaluate(`(() => { const sw = document.querySelector('[data-setting="steps"]'); return { on: sw.getAttribute("aria-checked"), sub: sw.closest(".rrow").querySelector(".rs").textContent, tip: sw.closest(".rrow").title }; })()`);
+	let st = await steps();
+	check(st.on === "true" && st.sub === "Recorded" && st.tip.includes("never recorded"), `the Clicks and apps switch is on by default and says keys are never recorded (${JSON.stringify(st)})`);
+	await click('[data-setting="steps"]');
+	st = await steps();
+	const savedSteps = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.settings.steps)`);
+	check((await saved()).at(-1)?.steps === false && savedSteps === false && st.on === "false" && st.sub === "Off", `the Clicks and apps switch saves steps off and the row says Off (${savedSteps}, ${st.sub})`);
+	await open("index.html?phase=idle&steps=unset", SETUP);
+	st = await steps();
+	check(st.on === "true" && st.sub === "Recorded", `settings with no steps key show Clicks and apps on (${JSON.stringify(st)})`);
+	await click('[data-setting="steps"]');
+	check((await saved()).at(-1)?.steps === false && (await steps()).sub === "Off", "settings with no steps key: the first click turns Clicks and apps off");
 	const keys = await evaluate(`[...document.querySelectorAll('[data-act="start"] .kbd')].map((k) => k.textContent).join(" ")`);
 	const want = await evaluate(`import("./api.js").then((api) => api.invoke("get_setup")).then((s) => s.shortcuts.find((x) => x.action === "toggle").keys.join(" "))`);
 	check(keys === want, `Start recording shows the real start shortcut (${keys})`);
@@ -922,26 +934,26 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(dropped === "balanced", `the mock saves settings without a cadence as Balanced, as the backend does (${dropped})`);
 	const partial = await mock(`(async () => {
 		const { settings } = await m.invoke("get_setup"), out = [];
-		for (const name of ["mode", "system_audio", "live", "overlay_layout", "resolution", "source"]) {
-			await m.invoke("set_settings", { settings: { ...settings, resolution: "720p", source: { kind: "display", id: "2" } } });
+		for (const name of ["mode", "system_audio", "live", "overlay_layout", "resolution", "source", "steps"]) {
+			await m.invoke("set_settings", { settings: { ...settings, resolution: "720p", source: { kind: "display", id: "2" }, steps: false } });
 			const { [name]: _, ...rest } = (await m.invoke("get_setup")).settings;
 			out.push(await m.invoke("set_settings", { settings: rest }).then(() => m.invoke("get_setup")).then((s) => JSON.stringify(s.settings[name]), (e) => e.split(": ").pop()));
 		}
 		return out.join(" | ");
 	})()`);
-	check(partial === 'missing field `mode` | missing field `system_audio` | missing field `live` | missing field `overlay_layout` | "1080p" | {"kind":"display"}', `the mock replaces all settings at once, as the backend does: it refuses a write without a mode or a switch and resets a size or source left out (${partial})`);
+	check(partial === 'missing field `mode` | missing field `system_audio` | missing field `live` | missing field `overlay_layout` | "1080p" | {"kind":"display"} | true', `the mock replaces all settings at once, as the backend does: it refuses a write without a mode or a switch and resets a size, source or steps left out (${partial})`);
 
 	await open("index.html?phase=idle", SETUP);
 	await click('#detail-seg [data-value="lite"]');
-	for (const sel of ['[data-mode="meeting"]', '[data-setting="overlay_layout"][data-value="caption"]', '[data-setting="system_audio"]', '[data-setting="live"]', '[data-mode="walkthrough"]', '[data-setting="resolution"][data-value="720p"]', '[data-pick-display="2"]', "#win-card", '[data-pick-window="4201"]']) {
+	for (const sel of ['[data-mode="meeting"]', '[data-setting="overlay_layout"][data-value="caption"]', '[data-setting="system_audio"]', '[data-setting="live"]', '[data-setting="steps"]', '[data-mode="walkthrough"]', '[data-setting="resolution"][data-value="720p"]', '[data-pick-display="2"]', "#win-card", '[data-pick-window="4201"]']) {
 		await click(sel);
 		await settle();
 	}
 	const writes = await saved();
 	// A null mic is the system default. Left out, the backend would reset a chosen one to it.
-	const FIELDS = "live,mic,mode,overlay_layout,resolution,screenshot_cadence,source,system_audio";
+	const FIELDS = "live,mic,mode,overlay_layout,resolution,screenshot_cadence,source,steps,system_audio";
 	const short = writes.filter((w) => Object.keys(w).sort().join() !== FIELDS || Object.entries(w).some(([k, x]) => x == null && k !== "mic"));
-	check(short.length === 0 && writes.length === 9, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
+	check(short.length === 0 && writes.length === 10, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
 	check(writes.every((w) => w.screenshot_cadence === "lite"), `detail Light: it goes along with all ${writes.length} settings writes, from the mode to the picked window (${writes.map((w) => w.screenshot_cadence)})`);
 
 	// Start and the summary stay whole in view in every state, with the hint on one line.

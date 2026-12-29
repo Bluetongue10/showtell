@@ -228,7 +228,7 @@ mod tests {
     }
 
     fn recorded_window(id: &str, app: &str, title: &str, size: (u32, u32)) -> Source {
-        Source { kind: SourceKind::Window, name: format!("{app} — {title}"), width_px: size.0, height_px: size.1, id: Some(id.into()), app: Some(app.into()), title: Some(title.into()) }
+        Source { kind: SourceKind::Window, name: format!("{app} — {title}"), width_px: size.0, height_px: size.1, scale: None, id: Some(id.into()), app: Some(app.into()), title: Some(title.into()) }
     }
 
     fn found(windows: Vec<WindowSource>) -> DiscoveredSources {
@@ -258,7 +258,7 @@ mod tests {
         assert!(closed.message.contains("\"Firefox — Checkout\" (0x2a00003)"), "{}", closed.message);
         assert_eq!(gone(&checkout, &found(vec![]), true).reason, Reason::WindowMinimised);
 
-        let monitor = Source { kind: SourceKind::Display, name: "HDMI-1".into(), width_px: 2560, height_px: 1440, id: Some("HDMI-1".into()), app: None, title: None };
+        let monitor = Source { kind: SourceKind::Display, name: "HDMI-1".into(), width_px: 2560, height_px: 1440, scale: None, id: Some("HDMI-1".into()), app: None, title: None };
         let unplugged = gone(&monitor, &found(vec![]), false);
         assert_eq!(unplugged.reason, Reason::DisplayGone);
         assert!(unplugged.message.ends_with("Connected now: eDP-1"), "{}", unplugged.message);
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn only_a_capture_of_a_named_display_or_window_can_be_checked() {
-        let named = |kind, id: Option<&str>| Source { kind, name: "video.mp4".into(), width_px: 1, height_px: 1, id: id.map(Into::into), app: None, title: None };
+        let named = |kind, id: Option<&str>| Source { kind, name: "video.mp4".into(), width_px: 1, height_px: 1, scale: None, id: id.map(Into::into), app: None, title: None };
         assert_eq!(recorded(None).unwrap_err().reason, Reason::NoSource);
         assert!(recorded(Some(&named(SourceKind::File, None))).unwrap_err().message.contains("imported video (video.mp4)"));
         assert_eq!(recorded(Some(&named(SourceKind::Display, None))).unwrap_err().reason, Reason::NoSource);

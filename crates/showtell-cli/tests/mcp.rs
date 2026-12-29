@@ -10,7 +10,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use common::{Lib, MEET, WALK};
+use common::{repro_steps, Lib, MEET, WALK};
 use serde_json::{json, Value};
 use showtell_core::bundle::{read_bundle, write_bundle_files};
 use tiny_skia::Pixmap;
@@ -827,6 +827,28 @@ fn a_timeline_that_is_over_the_budget_is_cut_at_a_line() {
     // The last line before the note is whole.
     let last = timeline.lines().rev().find(|l| l.starts_with(|c: char| c.is_ascii_digit())).unwrap();
     assert!(last.contains("box x") && last.ends_with("at (1112, 10), 136x52"), "{last}");
+}
+
+#[test]
+fn the_brief_has_the_clicks_and_the_app_in_front_within_its_budget() {
+    let lib = Lib::new();
+    lib.add("steps.showtell", |m| {
+        m.id = "STEPS".into();
+        m.created_at = "2026-12-20T00:00:00Z".into();
+        repro_steps(m);
+    });
+    let mut c = Client::current(&lib);
+    for budget in [1000, 8000] {
+        let brief = c.ok("get_brief", json!({ "budget_tokens": budget }));
+        assert_eq!(parsed(&brief[0])["id"], "STEPS");
+        assert!(tokens(&brief) <= budget, "{budget}: {} tokens", tokens(&brief));
+        let timeline = text(&brief[1]);
+        for says in ["0:00 in front: Firefox, \"Login · Acme\"", "0:07.12 clicked (1180, 36) in Firefox, \"Login · Acme\"", "0:13.4 right-clicked (300, 420) in Terminal, \"zsh\""] {
+            assert!(timeline.contains(says), "{budget}: {says} is not in {timeline}");
+        }
+    }
+    let manifest = parsed(&c.ok("get_recording", json!({ "id": "STEPS" }))[0]);
+    assert_eq!(manifest["steps"][1], json!({ "kind": "click", "t": 7120, "button": "left", "at": [1180, 36], "app": "Firefox", "title": "Login · Acme" }));
 }
 
 #[test]

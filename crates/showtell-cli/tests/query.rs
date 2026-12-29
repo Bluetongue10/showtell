@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{finish, Lib, MEET, WALK};
+use common::{finish, repro_steps, Lib, MEET, WALK};
 use serde_json::Value;
 use showtell_core::bundle::{read_bundle, write_bundle_files};
 use showtell_core::Segment;
@@ -143,6 +143,41 @@ fn marks_names_the_close_up_and_the_picture_from_before() {
     assert!(a1["crop"].as_str().unwrap().ends_with("frames/a1.crop.png") && a1["before"].as_str().unwrap().ends_with("frames/a1.before.png"));
     assert!(m1["crop"].is_string() && m1.get("before").is_none(), "a mark was not drawn");
     assert!(lib.run(&["show", WALK, "--json"]).out.contains("a1.before.png"));
+}
+
+#[test]
+fn show_has_the_clicks_and_the_app_in_front_in_its_timeline() {
+    let lib = Lib::new();
+    lib.add("steps.showtell", |m| {
+        m.id = "STEPS".into();
+        repro_steps(m);
+        m.steps_note = Some("Clicks are not recorded, because this X server has no XInput2.".into());
+    });
+    let text = lib.ok(&["show", "STEPS"]);
+    let (head, timeline) = text.split_once("\n\n").unwrap();
+    assert!(head.ends_with("Clicks are not recorded, because this X server has no XInput2."), "{head}");
+    let lines: Vec<&str> = timeline.lines().collect();
+    let line = |start: &str| lines.iter().position(|l| l.starts_with(start)).unwrap_or_else(|| panic!("no {start:?} in {timeline}"));
+    let order = [
+        line("0:00 in front: Firefox, \"Login · Acme\""),
+        line("0:00.72 You: Here is the login page"),
+        line("0:05.9 box a1"),
+        line("0:07.12 clicked (1180, 36) in Firefox, \"Login · Acme\""),
+        line("0:09.6 mark m1"),
+        line("0:12 in front: Terminal, \"zsh\""),
+        line("0:13.4 right-clicked (300, 420) in Terminal, \"zsh\""),
+        line("0:14.7 arrow a2"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "in time order: {timeline}");
+    assert!(!lib.ok(&["show", WALK]).contains("in front:"), "a recording from before steps has none");
+
+    with_request_pictures(&lib);
+    lib.add("requests.showtell", |m| {
+        m.id = "REQUESTS".into();
+        repro_steps(m);
+    });
+    let timeline = lib.ok(&["show", "REQUESTS"]).split_once("## Timeline").unwrap().1.to_owned();
+    assert!(timeline.contains("\n0:07.12 clicked (1180, 36) in Firefox") && timeline.contains("\n0:12 in front: Terminal"), "{timeline}");
 }
 
 #[test]

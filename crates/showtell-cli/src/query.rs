@@ -13,7 +13,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
 use showtell_core::library::{library_dir, reasons, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, Named, QueryError, Recording};
-use showtell_core::readme::{clock, describe_annotation, gaps, requests};
+use showtell_core::readme::{clock, describe_annotation, gaps, requests, step_lines};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
 use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Speaker, Transcript};
@@ -399,9 +399,13 @@ pub fn show_whole(rec: &Recording, json: bool) -> Result<String> {
     if said.len() < total {
         let _ = writeln!(out, "Only the {} of {total} lines of speech with something to see are here. For all: showtell transcript {id}", said.len());
     }
+    if let Some(note) = &m.steps_note {
+        let _ = writeln!(out, "{note}");
+    }
+    let steps = step_lines(&m.steps).into_iter().map(|(at, line)| (at, format!("{} {line}", format_time(at))));
     let asked = requests(m, &t);
     if asked.is_empty() {
-        return Ok(out + "\n" + &timeline(&m.annotations, &frames, |f| frame_text(f, None, frames_dir), &said, &t));
+        return Ok(out + "\n" + &timeline(&m.annotations, &frames, |f| frame_text(f, None, frames_dir), &said, &t, steps));
     }
     // The requests have the drawings, marks and the frames that show them, so the timeline has the rest.
     out.push_str("\n## Requests\n\n");
@@ -410,7 +414,7 @@ pub fn show_whole(rec: &Recording, json: bool) -> Result<String> {
         out.push('\n');
     }
     let bare: Vec<&FrameRow> = frames.iter().filter(|f| f.annotations.is_empty()).collect();
-    let rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, &t))).chain(bare.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f, None, frames_dir))))).collect();
+    let rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, &t))).chain(bare.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f, None, frames_dir))))).chain(steps).collect();
     Ok(out + "## Timeline\n\n" + &sorted_lines(rows))
 }
 
@@ -433,14 +437,15 @@ fn show_moment(rec: &Recording, at: &Moment, json: bool) -> Result<String> {
         return Ok(serde_json::to_string(&view)? + "\n");
     }
     let head = format!("{}@{} in \"{}\"\n", view.id, format_time(at.t_ms), view.title);
-    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), |f| frame_text(f, Some(at), None), &view.said, &t))
+    Ok(head + &timeline(&view.marks, std::slice::from_ref(&view.frame), |f| frame_text(f, Some(at), None), &view.said, &t, []))
 }
 
-/// Speech, drawings and frames, one a line, in time order.
-fn timeline(marks: &[Annotation], frames: &[FrameRow], frame_text: impl Fn(&FrameRow) -> String, said: &[Line], t: &Transcript) -> String {
+/// Speech, drawings, frames and the `more` lines, one a line, in time order.
+fn timeline(marks: &[Annotation], frames: &[FrameRow], frame_text: impl Fn(&FrameRow) -> String, said: &[Line], t: &Transcript, more: impl IntoIterator<Item = (u64, String)>) -> String {
     let mut rows: Vec<(u64, String)> = said.iter().map(|l| (l.start_ms, line_text(l, t))).collect();
     rows.extend(marks.iter().map(|a| (a.t(), format!("{} {}", format_time(a.t()), describe_annotation(a)))));
     rows.extend(frames.iter().map(|f| (f.t_ms, format!("{} frame {}", format_time(f.t_ms), frame_text(f)))));
+    rows.extend(more);
     sorted_lines(rows)
 }
 

@@ -52,6 +52,8 @@ fn manifest(annotations: Vec<Annotation>) -> Manifest {
         annotations,
         screenshot_cadence: None,
         contact_sheet: None,
+        steps: vec![],
+        steps_note: None,
         readme: "README.md".into(),
         extra: Default::default(),
     }

@@ -721,6 +721,7 @@ pub fn process(
     };
     p.steps[3].detail = format!("{} frames · {found}", frames.len());
 
+    let (steps, steps_note) = crate::steps::for_bundle(&s.work_dir, &tl, &s.cfg);
     let mut audio_tracks = vec![AudioTrack {
         id: TrackId::Mic, file: "audio/mic.wav".into(), device: s.cfg.mic_label.clone(), sample_rate: 16000, channels: 1, missing: mic_missing,
     }];
@@ -746,6 +747,8 @@ pub fn process(
         frames,
         screenshot_cadence,
         contact_sheet: None,
+        steps,
+        steps_note,
         readme: "README.md".into(),
         extra: Default::default(),
     };

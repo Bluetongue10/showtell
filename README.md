@@ -17,7 +17,7 @@ showtell record --window <id>    # record a specific window
 
 The CLI does not fall back: an unknown `--display` or `--window` is an error.
 
-The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, plus `app` and `title` for windows).
+The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, `scale`, plus `app` and `title` for windows). `scale` is the display's pixels per point, 2 on a Retina display, so an agent can turn positions in the video into CSS pixels.
 
 ## Choose the microphone
 
@@ -37,6 +37,20 @@ After you stop, showtell looks through the video and adds a key frame each time 
 - **Light** looks every 2 s and skips screens you leave quickly, so there are fewer screenshots for your agent to read.
 
 On the command line, pass `--cadence balanced` for Full or `--cadence lite` for Light to `showtell record`, `process` or `import`. It also takes `heavy` (every 0.25 s) and a number of seconds from 0.2 to 10. A bundle holds up to 20 key frames, or 40 when it looks more often than every 0.5 s. [SPEC.md](SPEC.md#screenshot-cadence) has the exact rules.
+
+## Clicks and the app in front
+
+While you record, showtell notes which app is in front with its window title, and each mouse click with where it landed. Your agent gets them as repro steps instead of guessing from the frames where you clicked:
+
+```
+- 0:00 (0 ms) in front: Firefox, "Login · Acme"
+- 0:07 (7120 ms) clicked (1180, 36) in Firefox, "Login · Acme"
+- 0:12 (12000 ms) in front: Terminal, "zsh"
+```
+
+They are in the bundle's `README.md` under **Steps**, in `manifest.json` under `steps`, and in the timeline of `showtell show` and MCP `get_brief`. Positions are pixels of the video, like the drawings. Clicks outside the recorded monitor or window, clicks while paused, and clicks on showtell's own windows are left out.
+
+**Keys you type are never recorded.** showtell asks the system for mouse buttons only, so passwords and tokens you type during a demo stay out of every recording. To record no steps at all, turn off **Clicks and apps** in the setup screen (or pass `--no-steps` to `showtell record`). On macOS the click watcher may need Input Monitoring; without it the recording has the app in front but no clicks, and its README says why. [SPEC.md](SPEC.md#repro-steps) has the details.
 
 ## Choose the speech model
 
@@ -71,7 +85,7 @@ The `showtell` CLI finds a recording and prints the part an agent needs, as shor
 
 ```
 showtell list --since 7d                 # recordings, newest first
-showtell latest                          # the newest one: speech, drawings and key frames in time order
+showtell latest                          # the newest one: speech, drawings, clicks and key frames in time order
 showtell search "pay button"             # where it was said, in every recording
 showtell show latest@a1                  # one moment: its frame, the drawings and the words around it
 showtell marks latest                    # each drawing and mark, with its words and its frame
@@ -95,7 +109,7 @@ showtell check latest@a1                 # after a fix: does what a1 points at l
 
 ### Turn a recording into an issue
 
-`showtell export` writes the requests of a recording as Markdown for a GitHub issue or a pull request comment, for a teammate or an agent that works from issues. Each request has what was drawn, the words said from 2 s before it to 2 s after it, and one picture: the close-up, or the whole frame when the recording has no close-up. A recording without its words says why at the top. It never posts anything.
+`showtell export` writes the requests of a recording as Markdown for a GitHub issue or a pull request comment, for a teammate or an agent that works from issues. Each request has what was drawn, the words said from 2 s before it to 2 s after it, and one picture: the close-up, or the whole frame when the recording has no close-up. A recording without its words says why at the top, and one with [repro steps](#clicks-and-the-app-in-front) lists them next under **Steps to reproduce**. It never posts anything.
 
 ```
 showtell export latest --markdown                  # <recording>-issue/issue.md, with request-1.png and so on beside it
@@ -220,6 +234,7 @@ This runs `cargo build --release --workspace` and `npx @tauri-apps/cli@2 build -
 **Grant access.** On first run the panel lists anything still missing and has buttons that open the right System Settings pane.
 - Screen Recording. Turn on showtell under Privacy & Security > Screen Recording, then quit and reopen showtell. macOS applies this permission only after a restart.
 - Microphone. Click **Allow access** in the panel, or turn on showtell under Privacy & Security > Microphone.
+- Input Monitoring, for the clicks in [repro steps](#clicks-and-the-app-in-front). If a recording's README says clicks are not recorded, turn on showtell under Privacy & Security > Input Monitoring and restart it. showtell watches mouse buttons only, never keys.
 - ffmpeg. If the panel says ffmpeg is missing, run `brew install ffmpeg` and click **Check again**.
 
 On first use, the app downloads the English-only transcription model (730 MB) to `~/Library/Application Support/showtell/models`. Settings live in the same folder. Recordings stay in `~/Recordings/showtell`, the same place as on Linux, so the CLI and docs read the same on both.

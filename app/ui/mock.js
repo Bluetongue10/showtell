@@ -76,6 +76,7 @@ const settings = {
 	source: { kind: "display" },
 	screenshot_cadence: params.get("cadence") || "balanced",
 	mic: null,
+	steps: true,
 };
 
 /** The microphones as the backend lists them. `?mic=shure` saves one that is connected, `?mic=gone` one that is not. */
@@ -106,13 +107,13 @@ function parseCadence(value) {
 	return String(ms / 1000);
 }
 
-/** Settings as the backend reads them: the whole object, with a default for a missing size, source or cadence only. */
-function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced", mic = null }) {
+/** Settings as the backend reads them: the whole object, with a default for a missing size, source, cadence, mic or steps only. */
+function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced", mic = null, steps = true }) {
 	for (const [name, value] of Object.entries({ mode, system_audio, live, overlay_layout })) {
 		if (value === undefined) throw `invalid args \`settings\` for command \`set_settings\`: missing field \`${name}\``;
 	}
 	if (mic !== null && (typeof mic?.id !== "string" || typeof mic?.name !== "string")) throw "invalid args `settings` for command `set_settings`: mic needs an id and a name";
-	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence), mic };
+	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence), mic, steps };
 }
 
 const sources = {
@@ -151,6 +152,8 @@ if (SRC === "long") {
 	];
 }
 if (params.has("keep")) Object.assign(settings, JSON.parse(sessionStorage.getItem("settings")));
+// Settings with no steps key, as a build from before steps existed hands them over.
+if (params.get("steps") === "unset") delete settings.steps;
 if (params.has("notes")) sources.notes = ["Windows cannot be listed because xprop is not installed."];
 if (params.get("sel") === "gonewin") settings.source = { kind: "window", id: "99999", app: "Zoom", title: "Zoom Meeting" };
 if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "42", name: "Dell U2720Q" };

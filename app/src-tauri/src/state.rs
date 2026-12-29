@@ -7,6 +7,7 @@ use showtell_media::pipeline::Progress;
 use showtell_media::recorder::Phase;
 use showtell_media::session::RecordingSession;
 use showtell_media::sources::SourceSelection;
+use showtell_media::steps::Watch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -30,6 +31,13 @@ pub struct Settings {
     /// The microphone to record. `None` is the system default.
     #[serde(default)]
     pub mic: Option<Mic>,
+    /// Note the app in front and each click as repro steps. Keys are never recorded.
+    #[serde(default = "on")]
+    pub steps: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -44,6 +52,7 @@ impl Default for Settings {
             screenshot_cadence: Cadence::default(),
             shortcuts: Shortcuts::default(),
             mic: None,
+            steps: true,
         }
     }
 }
@@ -140,6 +149,8 @@ pub struct Recording {
     /// Logical `[x, y, width, height]` of the monitor holding the recorded source,
     /// where the capsule and transcript go.
     pub monitor: [i32; 4],
+    /// Notes repro steps until the recording is dropped. `None` when they are turned off.
+    pub watch: Option<Watch>,
 }
 
 impl Recording {
@@ -288,6 +299,17 @@ mod tests {
         assert_eq!((old.mic, old.mode), (None, Mode::Meeting), "the system default");
         let odd = Settings::read(br#"{"mode":"meeting","mic":"USB"}"#);
         assert_eq!((odd.mic, odd.mode), (None, Mode::Meeting), "a mic this version cannot read costs only itself");
+    }
+
+    #[test]
+    fn repro_steps_are_on_until_turned_off_and_stay_off() {
+        let old = Settings::read(br#"{"mode":"walkthrough","system_audio":false,"live":false,"overlay_layout":"side"}"#);
+        assert!(old.steps, "settings from before steps record them");
+        let off = Settings { steps: false, ..Default::default() };
+        assert!(!Settings::read(&serde_json::to_vec(&off).unwrap()).steps);
+        let from_panel: Settings = serde_json::from_str(r#"{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"side","steps":false}"#).unwrap();
+        assert!(!from_panel.steps);
+        assert!(Settings::read(br#"{"steps":"no"}"#).steps, "a value that cannot be read keeps the default");
     }
 
     #[test]

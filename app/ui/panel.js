@@ -169,13 +169,16 @@ function resolveUiMic() {
 function railRows(s) {
 	const mic = resolveUiMic();
 	const row = (ic, name, sub, end, title) => `<div class="rrow" title="${esc(title)}">${icon(ic)}<div class="rt"><div class="rn">${name}</div><div class="rs" title="${sub}">${sub}</div></div>${end}</div>`;
-	const sw = (k, label) => `<button class="toggle ${s[k] ? "on" : ""}" data-setting="${k}" role="switch" aria-label="${label}" aria-checked="${!!s[k]}"></button>`;
+	const sw = (k, label, on = !!s[k]) => `<button class="toggle ${on ? "on" : ""}" data-setting="${k}" role="switch" aria-label="${label}" aria-checked="${on}"></button>`;
+	// Settings saved before steps existed have no such key, and the backend reads that as on.
+	const steps = s.steps !== false;
 	return row("mic", "Mic", esc(mic.missing ? `Not connected: ${mic.name}` : mic.name), `<button class="rbtn sm" data-act="mics">Change</button>`, mic.missing ? mic.said : `Every recording includes the microphone: ${mic.name}.`)
 		+ row("speaker", "System audio", s.system_audio ? esc(setup.system?.device || "Default output") : "Off", sw("system_audio", "System audio"), "What your computer plays, such as the other side of a call.")
 		+ row("transcript", "Live transcript", "On this device", sw("live", "Live transcript"), "A transcript is always made on this device after you stop. Live also shows it on screen while you record.")
 		+ (s.live ? `<div class="seg sub" role="group" aria-label="Live transcript layout">${[["side", "Side panel"], ["caption", "Caption bar"]].map(([id, label]) =>
 			`<button data-setting="overlay_layout" data-value="${id}" aria-pressed="${s.overlay_layout === id}">${label}</button>`).join("")}</div>` : "")
-		+ modelRow();
+		+ modelRow()
+		+ row("pointer", "Clicks and apps", steps ? "Recorded" : "Off", sw("steps", "Clicks and apps", steps), "Notes the app in front, its window title and where you click, as steps the agent can follow. Keys you type are never recorded.");
 }
 
 /** The Shortcuts button in the app bar lists them in its tooltip and turns red when one does not work. */
@@ -1040,7 +1043,8 @@ document.addEventListener("click", async (e) => {
 	const pick = t.closest("[data-setting]");
 	if (pick && setup) {
 		const k = pick.dataset.setting;
-		setup.settings = { ...setup.settings, [k]: pick.dataset.value ?? !setup.settings[k] };
+		// A switch flips what it shows, so one whose setting is missing but shown on turns off.
+		setup.settings = { ...setup.settings, [k]: pick.dataset.value ?? pick.getAttribute("aria-checked") !== "true" };
 		syncSetup();
 		return call("set_settings", { settings: setup.settings });
 	}

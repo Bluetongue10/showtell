@@ -64,7 +64,7 @@ fn manifest(id: &str, title: &str, mode: Mode, duration_ms: Ms, tracks: Vec<Audi
         mode,
         recorder: Recorder { version: "0.1.0".into(), os: "Debian 13 (X11)".into(), capture: "ffmpeg-x11grab".into(), extra: Default::default() },
         video: Video { file: "video.mp4".into(), width: W, height: H, fps: 5, overlay: Overlay::Burned, subtitles: None, extra: Default::default() },
-        source: Some(Source { kind: SourceKind::Display, name: ":12".into(), width_px: W, height_px: H, id: None, app: None, title: None }),
+        source: Some(Source { kind: SourceKind::Display, name: ":12".into(), width_px: W, height_px: H, scale: None, id: None, app: None, title: None }),
         audio: Audio { tracks },
         transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word, error: None },
         captions: Some("captions.vtt".into()),
@@ -74,6 +74,8 @@ fn manifest(id: &str, title: &str, mode: Mode, duration_ms: Ms, tracks: Vec<Audi
         frames,
         screenshot_cadence: None,
         contact_sheet: Some("contact-sheet.png".into()),
+        steps: vec![],
+        steps_note: None,
         readme: "README.md".into(),
         extra: Default::default(),
     }

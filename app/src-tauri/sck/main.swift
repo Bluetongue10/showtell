@@ -5,6 +5,7 @@
 //   showtell-sck capture (--display ID | --window ID) --width W --height H --fps N --start-us T0
 //                        --video FIFO [--mic FIFO [--mic-device ID]] [--system FIFO] [--exclude-pid PID]
 //   showtell-sck still (--display ID | --window ID) --width W --height H [--exclude-pid PID]
+//   showtell-sck watch [--exclude-pid PID] [--window ID]
 //
 // capture writes raw NV12 frames at a constant rate starting at wall time T0, and
 // 48 kHz mono s16le audio placed by sample position from T0. ffmpeg reads each FIFO
@@ -16,6 +17,10 @@
 // still prints one image for the setup screen's live preview: the line "showtell-still W H"
 // and then W*H BGRA pixels, shrunk to W x H by ScreenCaptureKit. It exits with status 4 when
 // Screen Recording is off. Nothing keeps running afterwards.
+//
+// watch prints one JSON line when the app in front or its window title changes, one for each
+// mouse press with the window under it, and with --window that window's area when it moves.
+// It watches mouse presses only and never reads the keyboard. Closing stdin stops it.
 
 import AVFoundation
 import AppKit
@@ -749,6 +754,122 @@ func still(_ args: [String]) {
     exit(wrote ? 0 : 3)
 }
 
+/// State of `watch`. The event tap calls back into C, which cannot capture context, so this is global.
+/// Window lookups, lastFocus, lastArea and every printed line belong to watchQueue.
+let watchQueue = DispatchQueue(label: "showtell.watch")
+var watchTap: CFMachPort?
+var watchExcludePid: Int32?
+var lastFocus: [String: String]?
+var lastArea: [Int]?
+let otherButtons: [Int64: String] = [2: "middle", 3: "back", 4: "forward"]
+
+/// On-screen windows, front to back.
+func windowsOnScreen() -> [[String: Any]] {
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+}
+
+func windowText(_ w: [String: Any]?, _ key: CFString) -> String? {
+    guard let s = w?[key as String] as? String, !s.isEmpty else { return nil }
+    return s
+}
+
+func windowBounds(_ w: [String: Any]) -> CGRect? {
+    guard let d = w[kCGWindowBounds as String] as? NSDictionary else { return nil }
+    return CGRect(dictionaryRepresentation: d as CFDictionary)
+}
+
+/// "app" and "title", leaving out the unknown ones.
+func appTitle(_ app: String?, _ title: String?) -> [String: String] {
+    var d: [String: String] = [:]
+    d["app"] = app
+    d["title"] = title
+    return d
+}
+
+/// Prints the app in front (unless it is showtell) and the area of the window, each when it changes.
+func watchSample(_ front: NSRunningApplication?, windowID: UInt32?) {
+    if let front, front.processIdentifier != watchExcludePid {
+        let pid = front.processIdentifier
+        let win = windowsOnScreen().first {
+            ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+        }
+        let focus = appTitle(front.localizedName, windowText(win, kCGWindowName))
+        if focus != lastFocus {
+            lastFocus = focus
+            printJSON(["focus": focus])
+        }
+    }
+    if let id = windowID,
+       let w = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[String: Any]])?.first,
+       let b = windowBounds(w) {
+        let area = [Int(b.origin.x.rounded()), Int(b.origin.y.rounded()), Int(b.width.rounded()), Int(b.height.rounded())]
+        if area != lastArea {
+            lastArea = area
+            printJSON(["area": area])
+        }
+    }
+}
+
+/// Prints a mouse press with the frontmost window under it, unless that window is showtell's.
+func watchClick(_ button: String, at p: CGPoint) {
+    let win = windowsOnScreen().first { windowBounds($0)?.contains(p) ?? false }
+    if let ex = watchExcludePid, (win?[kCGWindowOwnerPID as String] as? Int32) == ex { return }
+    var click: [String: Any] = appTitle(windowText(win, kCGWindowOwnerName), windowText(win, kCGWindowName))
+    click["button"] = button
+    click["at"] = [Int(p.x.rounded()), Int(p.y.rounded())]
+    printJSON(["click": click])
+}
+
+func watchEvent(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent, _ info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    let button: String?
+    switch type {
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        if let tap = watchTap { CGEvent.tapEnable(tap: tap, enable: true) }
+        button = nil
+    case .leftMouseDown: button = "left"
+    case .rightMouseDown: button = "right"
+    case .otherMouseDown: button = otherButtons[event.getIntegerValueField(.mouseEventButtonNumber)]
+    default: button = nil
+    }
+    if let button {
+        let at = event.location
+        watchQueue.async { watchClick(button, at: at) }
+    }
+    return Unmanaged.passUnretained(event)
+}
+
+func watch(_ args: [String]) {
+    watchExcludePid = arg("exclude-pid", args).flatMap { Int32($0) }
+    let windowArg = arg("window", args)
+    let windowID = windowArg.flatMap { UInt32($0) }
+    if windowArg != nil && windowID == nil { fail("bad --window value") }
+
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+        let front = NSWorkspace.shared.frontmostApplication
+        watchQueue.async { watchSample(front, windowID: windowID) }
+    }.fire()
+
+    // Mouse presses only: showtell never reads the keyboard.
+    let presses: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    let mask = presses.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+    if let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                   eventsOfInterest: mask, callback: watchEvent, userInfo: nil) {
+        watchTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    } else {
+        watchQueue.async {
+            printJSON(["no_clicks": "Clicks are not recorded, because macOS does not let showtell watch the mouse. Turn on showtell in System Settings > Privacy & Security > Input Monitoring, then restart showtell."])
+        }
+    }
+
+    Thread.detachNewThread {
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        watchQueue.sync { exit(0) }
+    }
+    CFRunLoopRun()
+}
+
 let argv = Array(CommandLine.arguments.dropFirst())
 let rest = Array(argv.dropFirst())
 switch argv.first {
@@ -762,6 +883,8 @@ case "capture":
     capture(rest)
 case "still":
     still(rest)
+case "watch":
+    watch(rest)
 default:
-    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO [--mic-device ID]] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID] [--no-cursor]")
+    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO [--mic-device ID]] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID] [--no-cursor] | watch [--exclude-pid PID] [--window ID]")
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::cadence::seconds;
 use crate::crop::crop_area;
 use crate::keyframes::REQUEST_WORDS_MS;
-use crate::model::{Annotation, Frame, FrameReason, Manifest, Ms, TrackId, Transcript};
+use crate::model::{Annotation, Frame, FrameReason, Manifest, MouseButton, Ms, Step, TrackId, Transcript};
 use crate::slice::Line;
 
 /// `m:ss`, or `h:mm:ss` from one hour.
@@ -72,6 +72,58 @@ pub fn gaps(m: &Manifest) -> Vec<String> {
         out.push(format!("No transcript: transcription failed ({}). Processing the recording again fills it in.", one_line(why)));
     }
     out
+}
+
+/// Clicks this close together in time and place are one double click, or one run of clicks.
+const CLICK_RUN_MS: Ms = 500;
+const CLICK_RUN_PX: i32 = 4;
+
+/// The repro steps as lines a reader follows, each with its time: `in front: Firefox, "Login"` and
+/// `clicked (1180, 36) in Firefox, "Login"`. Quick clicks on one spot are one line.
+pub fn step_lines(steps: &[Step]) -> Vec<(Ms, String)> {
+    let mut out: Vec<(Ms, String)> = vec![];
+    let mut i = 0;
+    while i < steps.len() {
+        match &steps[i] {
+            Step::Focus { t, app, title } => out.push((*t, format!("in front: {}", window(Some(app), title.as_deref())))),
+            Step::Click { t, button, at, app, title } => {
+                let mut n = 1;
+                while let Some(Step::Click { t: next, button: b, at: a, .. }) = steps.get(i + n) {
+                    let last = steps[i + n - 1].t();
+                    if b != button || next - last > CLICK_RUN_MS || (a[0] - at[0]).abs() > CLICK_RUN_PX || (a[1] - at[1]).abs() > CLICK_RUN_PX {
+                        break;
+                    }
+                    n += 1;
+                }
+                let name = match button {
+                    MouseButton::Left => "",
+                    MouseButton::Middle => "middle-",
+                    MouseButton::Right => "right-",
+                    MouseButton::Back => "back-button-",
+                    MouseButton::Forward => "forward-button-",
+                };
+                let [x, y] = at;
+                let mut line = match n {
+                    1 => format!("{name}clicked ({x}, {y})"),
+                    2 => format!("{name}double-clicked ({x}, {y})"),
+                    n => format!("{name}clicked ({x}, {y}) {n} times"),
+                };
+                if app.is_some() || title.is_some() {
+                    let _ = write!(line, " in {}", window(app.as_deref(), title.as_deref()));
+                }
+                out.push((*t, line));
+                i += n - 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `Firefox, "Login"`, with what is known of the two.
+fn window(app: Option<&str>, title: Option<&str>) -> String {
+    let title = title.filter(|t| !t.is_empty()).map(|t| format!("\"{}\"", t.replace('"', "'")));
+    [app.filter(|a| !a.is_empty()).map(str::to_owned), title].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 /// One drawing group with what the speaker said around it and the pictures that show it. A
@@ -233,6 +285,18 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
             out.push_str(&r.text(i + 1, t, &|file| file.to_owned()));
             out.push('\n');
         }
+    }
+    if !m.steps.is_empty() || m.steps_note.is_some() {
+        out.push_str("## Steps\n\nThe app in front and each click, as recorded. Keys typed are never recorded.\n\n");
+        for (at, line) in step_lines(&m.steps) {
+            let _ = writeln!(out, "- {} ({at} ms) {line}", clock(at));
+        }
+        if let Some(note) = &m.steps_note {
+            let _ = writeln!(out, "\n{note}");
+        }
+        out.push('\n');
+    }
+    if !reqs.is_empty() || !m.steps.is_empty() || m.steps_note.is_some() {
         out.push_str("## Timeline\n\n");
     }
 
@@ -309,7 +373,7 @@ fn frame_label(f: &Frame) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CadenceName, FrameReason, ScreenshotCadence};
+    use crate::model::{CadenceName, FrameReason, MouseButton, ScreenshotCadence, Step};
 
     #[test]
     fn scene_changes_are_listed_with_their_time_and_reason() {
@@ -372,6 +436,55 @@ mod tests {
         assert!(readme.contains("Captured: Firefox, window \"Login - 'Acme'\".\nTranscript language: en (parakeet-tdt-0.6b-v3)."), "{readme}");
     }
 
+    fn click(t: Ms, button: MouseButton, at: [i32; 2], app: Option<&str>, title: Option<&str>) -> Step {
+        Step::Click { t, button, at, app: app.map(Into::into), title: title.map(Into::into) }
+    }
+
+    #[test]
+    fn clicks_and_the_app_in_front_are_steps_to_follow() {
+        let (mut m, t, dir) = with_requests();
+        let (firefox, login) = (Some("Firefox"), Some("Login · Acme"));
+        m.steps = vec![
+            Step::Focus { t: 0, app: "Firefox".into(), title: login.map(Into::into) },
+            click(7_120, MouseButton::Left, [1180, 36], firefox, login),
+            click(9_000, MouseButton::Left, [600, 400], firefox, login),
+            click(9_180, MouseButton::Left, [602, 401], firefox, login),
+            click(10_000, MouseButton::Left, [600, 400], firefox, login),
+            Step::Focus { t: 12_000, app: "Terminal".into(), title: Some("vim \"notes\"".into()) },
+            click(13_000, MouseButton::Right, [100, 200], Some("Terminal"), None),
+            click(14_000, MouseButton::Left, [50, 50], None, None),
+            click(14_100, MouseButton::Left, [50, 50], None, None),
+            click(14_200, MouseButton::Left, [50, 50], None, None),
+            click(15_000, MouseButton::Back, [5, 5], firefox, None),
+        ];
+        let readme = render_readme(&m, &t, &dir);
+        let (requests, rest) = readme.split_once("## Steps\n\n").expect("a steps section");
+        assert!(requests.contains("## Requests"), "the requests come first: {readme}");
+        let (steps, timeline) = rest.split_once("## Timeline\n\n").expect("then the timeline under its heading");
+        assert_eq!(
+            steps,
+            "The app in front and each click, as recorded. Keys typed are never recorded.\n\n\
+             - 0:00 (0 ms) in front: Firefox, \"Login · Acme\"\n\
+             - 0:07 (7120 ms) clicked (1180, 36) in Firefox, \"Login · Acme\"\n\
+             - 0:09 (9000 ms) double-clicked (600, 400) in Firefox, \"Login · Acme\"\n\
+             - 0:10 (10000 ms) clicked (600, 400) in Firefox, \"Login · Acme\"\n\
+             - 0:12 (12000 ms) in front: Terminal, \"vim 'notes'\"\n\
+             - 0:13 (13000 ms) right-clicked (100, 200) in Terminal\n\
+             - 0:14 (14000 ms) clicked (50, 50) 3 times\n\
+             - 0:15 (15000 ms) back-button-clicked (5, 5) in Firefox\n\n"
+        );
+        assert!(timeline.starts_with("| Time | Who | Said | Drew | Frame |"), "{timeline}");
+    }
+
+    #[test]
+    fn steps_that_could_not_be_recorded_say_why() {
+        let (mut m, t, dir) = with_requests();
+        m.steps = vec![Step::Focus { t: 0, app: "Safari".into(), title: None }];
+        m.steps_note = Some("Clicks are not recorded, because macOS does not let showtell watch the mouse.".into());
+        let readme = render_readme(&m, &t, &dir);
+        assert!(readme.contains("- 0:00 (0 ms) in front: Safari\n\nClicks are not recorded, because macOS does not let showtell watch the mouse.\n\n## Timeline"), "{readme}");
+    }
+
     #[test]
     fn a_recording_made_before_request_pictures_reads_as_it_did() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundles/walkthrough.showtell");
@@ -379,6 +492,7 @@ mod tests {
         assert!(requests(&m, &t).is_empty());
         let readme = render_readme(&m, &t, &dir);
         assert!(!readme.contains("### Request") && !readme.contains("## Marks"), "{readme}");
+        assert!(!readme.contains("## Steps") && !readme.contains("## Timeline"), "a recording without steps has none: {readme}");
         assert!(readme.contains("box a1 at (1112, 10), 136x52; arrow a2 from (900, 260) to (1120, 60)"), "the table still has the details: {readme}");
     }
 

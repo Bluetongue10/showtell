@@ -4,7 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{Lib, MEET, WALK};
+use common::{repro_steps, Lib, MEET, WALK};
 use serde_json::Value;
 use showtell_core::bundle::{read_bundle, write_bundle_files};
 
@@ -178,4 +178,27 @@ fn words_from_the_recording_are_never_markup() {
     assert!(o.out.starts_with(r"From the showtell recording **\<!-- hide --\> \*all\* of \[it\](https://example.com)**"), "{}", o.out);
     assert!(o.out.contains(r"The \`rm -rf\` \<img src=x\> button"), "{}", o.out);
     assert!(o.out.contains(r#"Drew: mark m1 "\_mine\_ \~gone\~" at (1180, 36)"#), "{}", o.out);
+}
+
+#[test]
+fn an_issue_lists_the_clicks_and_the_app_in_front_as_steps_to_reproduce() {
+    let lib = Lib::new();
+    lib.add("steps.showtell", |m| {
+        m.id = "STEPS".into();
+        repro_steps(m);
+        m.steps.push(showtell_core::Step::Focus { t: 14_000, app: "Code".into(), title: Some("*main* [draft] <b>".into()) });
+    });
+    let body = lib.run(&["export", "STEPS", "--gh-issue", "--out", "-"]).out;
+    let steps = body.split("### Steps to reproduce\n\n").nth(1).unwrap().split("\n### Request 1").next().unwrap();
+    assert_eq!(
+        steps,
+        "The app in front and each click, at its time into the recording. Positions are pixels of the video.\n\n\
+         - 0:00 in front: Firefox, \"Login · Acme\"\n\
+         - 0:07 clicked (1180, 36) in Firefox, \"Login · Acme\"\n\
+         - 0:12 in front: Terminal, \"zsh\"\n\
+         - 0:13 right-clicked (300, 420) in Terminal, \"zsh\"\n\
+         - 0:14 in front: Code, \"\\*main\\* \\[draft\\] \\<b\\>\"\n",
+        "a window title is text, never markup"
+    );
+    assert!(!lib.run(&["export", WALK, "--gh-issue", "--out", "-"]).out.contains("Steps to reproduce"), "a recording without steps has none");
 }

@@ -10,6 +10,7 @@ use showtell_media::process::{end_now, say};
 use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
 use showtell_media::sources::{self, DiscoveredSources};
+use showtell_media::steps::Watch;
 use showtell_media::models::Models;
 use showtell_media::transcribe::Engine;
 use anyhow::{bail, Context, Result};
@@ -434,6 +435,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         annotations: vec![],
         own_windows: vec![],
     };
+    let watch = c.settings.steps.then(|| Watch::start(&cfg, &work_dir));
     let capture = FfmpegCapture::new(cfg, work_dir.join("ffmpeg.log"));
     let mut rec = Recording {
         session,
@@ -446,6 +448,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         last_look_us: 0,
         drawings: 0,
         monitor: mon,
+        watch,
     };
     start_segment(&mut rec)?;
     let no_mic = rec.session.running().and_then(|s| s.files.mic_missing.as_ref());
@@ -858,6 +861,8 @@ fn stop_and_process(app: &AppHandle, c: &mut Core) -> Result<()> {
     let mut rec = c.rec.take().context("no recording")?;
     let ended = rec.capture.ended();
     let stopped = if rec.session.running().is_some() { stop_segment(&mut rec) } else { Ok(()) };
+    // Every step is written down before processing reads them.
+    drop(rec.watch.take());
     if let Some(live) = rec.live.take() {
         let path = rec.session.work_dir.join("live-latency.json");
         live.stop(move |lat| {

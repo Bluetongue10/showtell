@@ -22,7 +22,7 @@ use crate::query::{json_rows, moment_view, name, next, no_speaker, nobody_says, 
 
 pub const INSTRUCTIONS: &str = "\
 showtell records the user's screen, their voice and what they draw on it. These tools read the recordings on this computer and change nothing. \
-Call get_brief when the user says they just recorded or showed you something: it returns the words, drawings and pictures of a recording in one answer. Call wait_for_recording when they are about to record. Use search_transcripts to find where something was said.
+Call get_brief when the user says they just recorded or showed you something: it returns the words, drawings, clicks and pictures of a recording in one answer. Call wait_for_recording when they are about to record. Use search_transcripts to find where something was said.
 
 An id is `latest`, a recording's id or the start of it, a folder name, or a path. `id@moment` names one moment, where the moment is a time such as `0:09.6`, or the id of a drawing, mark or key frame such as `a1`, `m1` or `f03`. Times ending in _ms count from the start of the recording, and positions are pixels in its video. \
 A recording that says `No transcript:` or `No mic audio:` lacks its words for that reason, not because nothing was said.
@@ -85,7 +85,7 @@ pub fn all() -> Vec<Tool> {
         Tool::new(
             "get_brief",
             "Get the whole brief",
-            "Returns what was said, drawn and shown in a recording, in one answer that stays within budget_tokens: the timeline of words, drawings and marks with a numbered block for each drawing request, then JPEG pictures until the budget runs out. The pictures are the close-up of each request, the key frames that show one, the screen just before each was drawn, then the other key frames. What was left out is named. Start here when the user says they recorded or showed you something. id is latest unless given.",
+            "Returns what was said, drawn and shown in a recording, in one answer that stays within budget_tokens: the timeline of words, drawings, marks and repro steps (each click with its place, and the app and window title in front) with a numbered block for each drawing request, then JPEG pictures until the budget runs out. The pictures are the close-up of each request, the key frames that show one, the screen just before each was drawn, then the other key frames. What was left out is named. Start here when the user says they recorded or showed you something. id is latest unless given.",
             |lib, a: GetBrief| about(lib.resolve(a.id.as_deref().unwrap_or("latest"))?, |rec, at| get_brief(rec, at, &a)),
         ),
         Tool::new(
@@ -103,13 +103,13 @@ pub fn all() -> Vec<Tool> {
         Tool::new(
             "latest_recording",
             "Latest recording",
-            "Returns the newest recording: its manifest (drawings, marks and key frames, each with its time and file) and its README, a table of what was said, drawn and shown. Start here when the user says they recorded or showed you something.",
+            "Returns the newest recording: its manifest (drawings, marks, key frames and repro steps, each with its time) and its README, a table of what was said, drawn and shown. Start here when the user says they recorded or showed you something.",
             |lib, a: LatestRecording| about(lib.latest(a.mode)?, |rec, _| whole(rec)),
         ),
         Tool::new(
             "get_recording",
             "Get a recording",
-            "Returns one recording: its manifest (drawings, marks and key frames, each with its time and file) and its README, a table of what was said, drawn and shown. With id@moment, returns only the frame, drawings and words at that moment.",
+            "Returns one recording: its manifest (drawings, marks, key frames and repro steps, each with its time) and its README, a table of what was said, drawn and shown. With id@moment, returns only the frame, drawings and words at that moment.",
             |lib, a: GetRecording| about(lib.resolve(&a.id)?, get_recording),
         ),
         Tool::new(

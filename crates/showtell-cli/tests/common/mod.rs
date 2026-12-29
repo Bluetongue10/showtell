@@ -94,3 +94,15 @@ pub fn copy(from: &Path, to: &Path) {
         }
     }
 }
+
+/// Clicks and the app in front, as processing writes them.
+pub fn repro_steps(m: &mut showtell_core::Manifest) {
+    use showtell_core::{MouseButton, Step};
+    let some = |s: &str| Some(s.to_owned());
+    m.steps = vec![
+        Step::Focus { t: 0, app: "Firefox".into(), title: some("Login · Acme") },
+        Step::Click { t: 7_120, button: MouseButton::Left, at: [1180, 36], app: some("Firefox"), title: some("Login · Acme") },
+        Step::Focus { t: 12_000, app: "Terminal".into(), title: some("zsh") },
+        Step::Click { t: 13_400, button: MouseButton::Right, at: [300, 420], app: some("Terminal"), title: some("zsh") },
+    ];
+}
