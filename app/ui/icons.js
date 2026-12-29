@@ -20,6 +20,7 @@ const PATHS = {
 	folder: `<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/>`,
 	check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
 	display: `<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7"/><path d="M12 16.5V20"/>`,
+	keyboard: `<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M8 14h8"/>`,
 	warn: `<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.5"/><path d="M12 17v.5"/>`,
 };
 

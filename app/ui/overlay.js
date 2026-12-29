@@ -43,11 +43,11 @@ function shell() {
 			<span>live transcript</span><span class="sep">·</span><span style="color:#9DA2A9">on-device</span>
 			<span class="grow"></span>
 			<button class="tbtn ${pinned ? "on" : ""}" id="pin" title="Pin to the newest line"><span class="i i-pin"></span></button>
-			<button class="tbtn" id="hide" title="Hide (Ctrl Alt Shift T)"><svg width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="8" width="8" height="2"/></svg></button>
+			<button class="tbtn" id="hide" title="Hide"><svg width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="8" width="8" height="2"/></svg></button>
 		</div>
 		<div class="ov-sub">
 			<span class="i i-wave" style="color:var(--mint)"></span><span id="sources">listening</span><span class="grow"></span>
-			<span class="chord"><span class="kbd dark">Ctrl</span><span class="kbd dark">Alt</span><span class="kbd dark">Shift</span><span class="kbd dark">T</span></span>
+			<span class="chord" id="keys"></span>
 		</div>
 		<div class="ov-lines" id="lines"></div>
 		<div class="ov-foot">
@@ -72,8 +72,18 @@ function onState(s) {
 	if (el) el.textContent = s.phase === "paused" ? "paused" : `listening · ${s.system_audio ? "2 sources" : "mic"}`;
 }
 
+function onShortcuts(list) {
+	const { keys, text } = list.find((s) => s.action === "overlay");
+	document.getElementById("keys").innerHTML = keys.map((k) => `<span class="kbd dark">${esc(k)}</span>`).join("");
+	document.getElementById("hide").title = `Hide (${text})`;
+}
+
 if (caption) document.body.classList.add("caption");
-else shell();
+else {
+	shell();
+	listen("shortcuts", onShortcuts);
+	invoke("get_shortcuts").then(onShortcuts).catch(console.error);
+}
 render();
 listen("live", (payload) => { live = { lines: payload.lines || [], marks: payload.marks || [] }; render(); });
 listen("state", onState);

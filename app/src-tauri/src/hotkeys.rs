@@ -1,7 +1,8 @@
-//! Global chords (XGrabKey on X11 through tauri-plugin-global-shortcut) and
-//! the local socket the `showtell` CLI control commands talk to.
+//! Global shortcuts (XGrabKey on X11, RegisterEventHotKey on macOS, through tauri-plugin-global-shortcut)
+//! and the local socket the `showtell` CLI control commands talk to.
 
-use crate::actions::{self, dispatch};
+use crate::actions::{self, core, dispatch};
+use crate::shortcuts::{Bindings, Entry, Refusal, Registrar, Shortcuts, MAC};
 use showtell_media::recorder::Input;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -10,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::AppHandle;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+#[cfg(target_os = "linux")]
+use tauri_plugin_global_shortcut::Code;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -18,16 +21,9 @@ pub fn errors() -> Vec<String> {
     ERRORS.lock().unwrap().clone()
 }
 
-const CHORD: Modifiers = Modifiers::CONTROL.union(Modifiers::ALT).union(Modifiers::SHIFT);
-
-pub const BINDINGS: [(Code, &str); 6] = [
-    (Code::Space, "toggle"),
-    (Code::KeyD, "draw"),
-    (Code::KeyP, "pause"),
-    (Code::KeyM, "mark"),
-    (Code::KeyT, "overlay"),
-    (Code::KeyA, "panel"),
-];
+/// Registering waits for the main thread, so only startup and the synchronous commands, which run
+/// there, may register. A key press must not lock this.
+static BINDINGS: Mutex<Bindings> = Mutex::new(Bindings::new());
 
 pub fn run_action(app: &AppHandle, action: &str) -> bool {
     match action {
@@ -50,25 +46,53 @@ pub fn run_action(app: &AppHandle, action: &str) -> bool {
 }
 
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, shortcut, event| {
-            if event.state() != ShortcutState::Pressed {
-                return;
-            }
-            if let Some((_, action)) = BINDINGS.iter().find(|(code, _)| shortcut.matches(CHORD, *code)) {
-                let (app, action) = (app.clone(), *action);
-                std::thread::spawn(move || run_action(&app, action));
-            }
-        })
-        .build()
+    tauri_plugin_global_shortcut::Builder::new().build()
 }
 
-pub fn register(app: &AppHandle) {
-    for (code, action) in BINDINGS {
-        if let Err(e) = app.global_shortcut().register(Shortcut::new(Some(CHORD), code)) {
-            ERRORS.lock().unwrap().push(format!("Ctrl+Alt+Shift+{code:?} ({action}): {e}"));
+impl Registrar for AppHandle {
+    fn register(&self, shortcut: Shortcut, action: &'static str) -> Result<(), String> {
+        let pressed = move |app: &AppHandle, _: &Shortcut, event: tauri_plugin_global_shortcut::ShortcutEvent| {
+            if event.state() == ShortcutState::Pressed {
+                let app = app.clone();
+                std::thread::spawn(move || run_action(&app, action));
+            }
+        };
+        self.global_shortcut().on_shortcut(shortcut, pressed).map_err(|e| e.to_string())
+    }
+
+    /// One at a time, because the plugin's `unregister_all` deadlocks with a key press on X11: it
+    /// waits for the X11 thread while holding the lock that thread's handler needs.
+    fn unregister(&self, shortcut: Shortcut) {
+        if let Err(e) = self.global_shortcut().unregister(shortcut) {
+            eprintln!("showtell: cannot release {shortcut}: {e}");
         }
     }
+}
+
+fn saved(app: &AppHandle) -> Shortcuts {
+    core(app).lock().unwrap().settings.shortcuts.clone()
+}
+
+/// Registers the saved shortcuts.
+pub fn register(app: &AppHandle) {
+    let saved = saved(app);
+    BINDINGS.lock().unwrap().bind(app, &saved, MAC);
+}
+
+/// Lets every key press reach the panel until `register` or `change`.
+pub fn release(app: &AppHandle) {
+    BINDINGS.lock().unwrap().release(app);
+}
+
+/// Registers `wanted` in place of the saved shortcuts and returns the set to save.
+pub fn change(app: &AppHandle, wanted: &Shortcuts) -> Result<Shortcuts, Refusal> {
+    let saved = saved(app);
+    BINDINGS.lock().unwrap().change(app, &saved, wanted, MAC)
+}
+
+pub fn entries(app: &AppHandle) -> Vec<Entry> {
+    let saved = saved(app);
+    BINDINGS.lock().unwrap().entries(&saved, MAC)
 }
 
 /// Hear Esc from any window during the countdown, which runs while another app has the keyboard,
@@ -97,8 +121,10 @@ pub fn escape_cancels(app: &AppHandle, on: bool) {
         } else {
             let given_up = shortcuts.unregister(key);
             // The library leaves that request in its buffer, so Esc would reach no window at all.
-            // Asking for a chord it already holds changes nothing and sends the buffer.
-            let _ = shortcuts.register(Shortcut::new(Some(CHORD), BINDINGS[0].0));
+            // Asking for a shortcut it already holds changes nothing and sends the buffer.
+            if let Some(held) = BINDINGS.lock().unwrap().any() {
+                let _ = shortcuts.register(held);
+            }
             given_up
         };
         if let Err(e) = res {

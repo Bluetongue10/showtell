@@ -4,6 +4,7 @@ mod hotkeys;
 #[cfg(target_os = "macos")]
 mod macos;
 mod media;
+mod shortcuts;
 mod state;
 
 use showtell_media::recorder::Input;
@@ -25,6 +26,9 @@ fn main() {
             commands::list_sources,
             commands::preview_source,
             commands::set_settings,
+            commands::get_shortcuts,
+            commands::set_shortcuts,
+            commands::hold_shortcuts,
             commands::list_models,
             commands::set_model,
             commands::add_model,

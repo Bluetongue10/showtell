@@ -12,8 +12,10 @@ input { font: inherit; color: inherit; }
 .ondevice { display: flex; align-items: center; gap: 6px; color: var(--mint-ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .ondevice .ic { width: 17px; height: 17px; }
 .ondevice .wait { color: #8A6A1C; font-weight: 500; }
-.libbtn { height: 36px; margin-left: 14px; padding: 0 12px 0 10px; gap: 8px; border-radius: 9px; font-size: 13.5px; font-weight: 600; }
+.libbtn, .keysbtn { height: 36px; margin-left: 14px; padding: 0 12px 0 10px; gap: 8px; border-radius: 9px; font-size: 13.5px; font-weight: 600; }
 .libbtn[aria-expanded="true"] { border-color: var(--ink); }
+.keysbtn + .libbtn { margin-left: 6px; }
+.keysbtn.bad { color: var(--rec); }
 .count { font-size: 11.5px; font-weight: 500; line-height: 18px; color: var(--graphite); background: var(--paper-3); border-radius: 5px; padding: 0 6px; flex: none; }
 .count[hidden] { display: none; }
 .winctl { display: flex; gap: 2px; margin-left: 10px; }
@@ -241,6 +243,12 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .rlabel { display: block; margin-top: 12px; font-size: 12.5px; font-weight: 600; }
 .rfail { margin: 12px 0 0; font-size: 12.5px; color: var(--rec-ink); overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
 .rfail:empty { display: none; }
+.keyrow { display: grid; grid-template-columns: 82px 1fr 74px; gap: 0 8px; align-items: center; margin-top: 8px; }
+.keyrow .rfield { margin-top: 0; }
+.keyrow .rfield[aria-invalid="true"] { border-color: var(--rec); }
+.keyrow .rbtn { justify-content: center; padding: 0; }
+.keyrow .rbtn[aria-pressed="true"] { color: #FFFFFF; background: var(--rec); box-shadow: none; }
+.rbtn.reset { margin-top: 12px; }
 .rnote { margin-top: 8px; font-size: 12px; color: var(--graphite); }
 .retro details { margin-top: 6px; font-size: 12px; color: var(--graphite); }
 .retro ul.access { margin: 6px 0 0; padding-left: 16px; }

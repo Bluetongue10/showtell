@@ -164,6 +164,93 @@ function railRows(s) {
 		+ modelRow();
 }
 
+/** The Shortcuts button in the app bar lists them in its tooltip and turns red when one does not work. */
+function syncShortcutsButton() {
+	const button = document.querySelector('.appbar [data-act="shortcuts"]');
+	const list = setup?.shortcuts || [];
+	const broken = list.filter((s) => s.error);
+	button.classList.toggle("bad", broken.length > 0);
+	button.title = (broken.length ? `Not working: ${broken.map((s) => s.label).join(", ")}\n` : "")
+		+ list.map((s) => `${s.label}: ${s.text}`).join("\n");
+}
+
+let recorder = null;
+let held = Promise.resolve();
+/** In order, so a quick stop and start cannot leave the shortcuts switched off. */
+const holdShortcuts = (on) => { held = held.then(() => invoke("hold_shortcuts", { held: on })).catch(console.error); };
+
+/** Fills `input` with the next combination pressed. The global shortcuts are off meanwhile, so one in use can be pressed too. */
+function recordInto(input) {
+	const before = input.value;
+	const mac = document.documentElement.dataset.os === "macos";
+	const mods = [["ctrlKey", "⌃", "Ctrl"], ["altKey", "⌥", "Alt"], ["shiftKey", "⇧", "Shift"], ["metaKey", "⌘", "Super"]];
+	const button = input.parentElement.querySelector("[data-record]");
+	let superDown = false;
+	const stop = (text = before) => {
+		recorder = null;
+		input.value = text;
+		input.readOnly = false;
+		input.removeAttribute("aria-invalid");
+		button.setAttribute("aria-pressed", "false");
+		input.removeEventListener("blur", cancel);
+		for (const type of ["keydown", "keyup"]) window.removeEventListener(type, onKey, true);
+		holdShortcuts(false);
+	};
+	const cancel = () => stop();
+	const onKey = (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		// WebKitGTK leaves metaKey false while Super is down.
+		if (/^(Meta|OS)/.test(e.code)) superDown = e.type === "keydown";
+		const names = mods.filter(([flag]) => e[flag] || (flag === "metaKey" && superDown)).map(([, symbol, name]) => mac ? symbol : name);
+		const join = (parts) => parts.join(mac ? "" : "+");
+		if (e.type === "keyup" || /^(Control|Alt|Shift|Meta|OS)/.test(e.code)) { input.value = names.length ? join([...names, "…"]) : ""; return; }
+		if (e.code === "Escape" && !names.length) return cancel();
+		// X11 registers the letter a key types, macOS the position of the key.
+		const key = !mac && /^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : e.code.replace(/^(Key|Digit|Arrow)/, "");
+		stop(join([...names, key]));
+	};
+	recorder = { input, cancel };
+	input.value = "";
+	input.readOnly = true;
+	input.focus();
+	button.setAttribute("aria-pressed", "true");
+	input.addEventListener("blur", cancel);
+	for (const type of ["keydown", "keyup"]) window.addEventListener(type, onKey, true);
+	holdShortcuts(true);
+}
+
+function shortcutsDialog() {
+	const rows = setup.shortcuts.map((s) => `<div class="keyrow"><label for="key-${s.action}">${esc(s.label)}</label>
+		<input class="rfield" id="key-${s.action}" name="${s.action}" value="${esc(s.text)}" placeholder="Press keys, Esc to cancel" autocomplete="off" spellcheck="false" ${s.error ? `aria-invalid="true" title="${esc(s.error)}"` : ""}>
+		<button class="rbtn" data-record aria-pressed="false">Record</button></div>`).join("");
+	const broken = setup.shortcuts.filter((s) => s.error).map((s) => `${s.label}: ${s.error}`).join(" ");
+	openDialog({
+		title: "showtell · shortcuts",
+		body: `Click Record and press the keys, or type them. These work from any app.${rows}<button class="rbtn reset" data-reset>Reset to defaults</button>`,
+		actions: [{ act: "cancel", label: "Cancel" }, { act: "save", label: "Save", def: true }],
+		onAction: async (_, shortcuts) => {
+			await invoke("set_shortcuts", { shortcuts }).catch((err) => {
+				const input = document.getElementById(`key-${err?.action}`);
+				if (!input) throw err;
+				input.setAttribute("aria-invalid", "true");
+				throw `${setup.shortcuts.find((s) => s.action === err.action).label}: ${err.message}`;
+			});
+		},
+	});
+	if (broken) modal.querySelector(".rfail").textContent = broken;
+	const body = modal.querySelector(".body");
+	// Keeps the focus in the field, because losing it stops the recorder.
+	body.onmousedown = (e) => { if (e.target.closest("[data-record]")) e.preventDefault(); };
+	body.onclick = (e) => {
+		const input = e.target.closest("[data-record]")?.parentElement.querySelector("input");
+		const again = recorder?.input === input;
+		if (input || e.target.closest("[data-reset]")) recorder?.cancel();
+		if (input && !again) recordInto(input);
+		if (e.target.closest("[data-reset]")) for (const s of setup.shortcuts) document.getElementById(`key-${s.action}`).value = s.default;
+	};
+}
+
 const SCOPE = { english: "English only", multilingual: "Multilingual" };
 const STATUS = { ready: "On this computer", download: "Downloads on first use", missing: "File is missing" };
 const sizeText = (bytes) => (bytes == null ? "" : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
@@ -506,7 +593,7 @@ export function openDialog({ title, body, actions, onAction }) {
 		try { await onAction(act, values); close(); } catch (err) {
 			work(false);
 			failed.textContent = String(err);
-			modal.querySelector("input")?.focus();
+			(modal.querySelector('input[aria-invalid="true"]') ?? modal.querySelector("input"))?.select();
 		}
 	};
 	modal.onkeydown = (e) => { if (e.key === "Escape" && !working) close(); if (e.key === "Enter") modal.querySelector(".rbtn.def")?.click(); };
@@ -927,6 +1014,7 @@ document.addEventListener("click", async (e) => {
 		return render();
 	}
 	if (act === "models") return modelsDialog();
+	if (act === "shortcuts") return shortcutsDialog();
 	if (act === "import") importDialog();
 	else if (act === "start") call("start_recording");
 	else if (act === "stop") call("stop_recording");
@@ -938,7 +1026,7 @@ document.addEventListener("click", async (e) => {
 	}
 });
 
-for (const [sel, name] of [[".lib-ic", "library"], [".imp-ic", "import"], [".dir-ic", "folder"], ['[data-act="close-library"]', "close"],
+for (const [sel, name] of [[".lib-ic", "library"], [".keys-ic", "keyboard"], [".imp-ic", "import"], [".dir-ic", "folder"], ['[data-act="close-library"]', "close"],
 	['[data-win="minimize"]', "minimize"], ['[data-win="maximize"]', "maximize"], ['[data-win="close"]', "close"]]) {
 	document.querySelector(sel).innerHTML = icon(name);
 }
@@ -946,6 +1034,15 @@ for (const [sel, name] of [[".lib-ic", "library"], [".imp-ic", "import"], [".dir
 listen("state", apply);
 listen("toast", toast);
 listen("library", refreshLibrary);
+listen("shortcuts", (list) => {
+	if (!setup) return;
+	setup.shortcuts = list;
+	syncShortcutsButton();
+	if (state?.phase === "review") return;
+	shown = "";
+	render();
+});
 setup = await invoke("get_setup");
+syncShortcutsButton();
 await refreshLibrary();
 apply(await invoke("get_state"));

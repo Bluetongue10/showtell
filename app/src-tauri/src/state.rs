@@ -1,3 +1,4 @@
+use crate::shortcuts::Shortcuts;
 use showtell_core::{Cadence, Mode};
 use showtell_media::capture::{wall_us, FfmpegCapture, Resolution};
 use showtell_media::live::{LiveHandle, LiveSource};
@@ -23,6 +24,8 @@ pub struct Settings {
     /// How often processing looks for a changed screen.
     #[serde(default)]
     pub screenshot_cadence: Cadence,
+    #[serde(default)]
+    pub shortcuts: Shortcuts,
 }
 
 impl Default for Settings {
@@ -35,6 +38,7 @@ impl Default for Settings {
             resolution: Resolution::default(),
             source: SourceSelection::default(),
             screenshot_cadence: Cadence::default(),
+            shortcuts: Shortcuts::default(),
         }
     }
 }
@@ -263,5 +267,19 @@ mod tests {
             let back: Settings = serde_json::from_value(v).unwrap();
             assert_eq!(back.screenshot_cadence, s.screenshot_cadence);
         }
+    }
+
+    #[test]
+    fn shortcuts_survive_a_restart_and_old_files_get_the_defaults() {
+        let mut chosen = Settings { live: true, ..Default::default() };
+        chosen.shortcuts = serde_json::from_value(serde_json::json!({ "draw": "Ctrl+Alt+K", "panel": "F9" })).unwrap();
+        let back = Settings::read(&serde_json::to_vec(&chosen).unwrap());
+        assert_eq!((back.live, &back.shortcuts), (true, &chosen.shortcuts));
+
+        // As written before shortcuts could be changed.
+        let old = Settings::read(br#"{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"caption","resolution":"720p"}"#);
+        assert_eq!((old.mode, old.overlay_layout.as_str()), (Mode::Meeting, "caption"));
+        assert_eq!(old.shortcuts, Shortcuts::default());
+        assert_eq!(Settings::read(br#"{"live":true,"shortcuts":7}"#).shortcuts, Shortcuts::default());
     }
 }

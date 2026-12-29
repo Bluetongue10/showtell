@@ -707,6 +707,92 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await send("Emulation.setUserAgentOverride", { userAgent: pageUA });
 	await viewport(1280, 800);
 
+	// Shortcuts: the app bar opens an editor that records or takes typed keys, refuses a repeat in its row, and applies at once.
+	const keyField = (action) => evaluate(`document.getElementById("key-${action}").value`);
+	const recordKey = (action) => click(`#key-${action} ~ [data-record]`);
+	const dialogOpen = () => evaluate(`document.getElementById("modal").classList.contains("open")`);
+	const startKeys = () => evaluate(`[...document.querySelectorAll('[data-act="start"] .kbd')].map((k) => k.textContent).join(" ")`);
+	const MOD = { Alt: [1, "AltLeft", 18], Control: [2, "ControlLeft", 17], Meta: [4, "MetaLeft", 91], Shift: [8, "ShiftLeft", 16] };
+	const chord = async (mods, key, code, vk) => {
+		let modifiers = 0;
+		const one = (type, k, c, v) => send("Input.dispatchKeyEvent", { type, key: k, code: c, windowsVirtualKeyCode: v, modifiers });
+		for (const m of mods) { modifiers |= MOD[m][0]; await one("rawKeyDown", m, MOD[m][1], MOD[m][2]); }
+		if (key) { await one("rawKeyDown", key, code, vk); await one("keyUp", key, code, vk); }
+		return async () => { for (const m of mods) { modifiers &= ~MOD[m][0]; await one("keyUp", m, MOD[m][1], MOD[m][2]); } };
+	};
+	const holds = () => mock(`m.calls.filter((c) => c.cmd === "hold_shortcuts").map((c) => c.args.held).join()`);
+	await viewport(960, 640);
+	await open("index.html?phase=idle&mode=meeting", SETUP);
+	l = await layout();
+	check(fits(l).length === 0, `shortcuts: the app bar button costs the setup screen nothing at 960×640${fits(l).map((o) => ` [${o}]`).join("")}`);
+	await click('.appbar [data-act="shortcuts"]');
+	check(await keyField("draw") === "Ctrl+Alt+Shift+D", `shortcuts: the editor opens with the current shortcut in each field (${await keyField("draw")})`);
+	await dialogFits("shortcuts editor at 960×640");
+	await recordKey("draw");
+	let letGo = await chord(["Control", "Alt"]);
+	check(await keyField("draw") === "Ctrl+Alt+…", `shortcuts: recording shows the modifiers as they go down (${await keyField("draw")})`);
+	await letGo();
+	letGo = await chord(["Control", "Alt"], "k", "KeyK", 75);
+	await letGo();
+	check(await keyField("draw") === "Ctrl+Alt+K", `shortcuts: pressing Ctrl+Alt+K records it (${await keyField("draw")})`);
+	await settle();
+	check(await holds() === "true,false", `shortcuts: the global shortcuts are off only while recording (${await holds()})`);
+	await recordKey("mark");
+	await chord([], "Escape", "Escape", 27);
+	check(await keyField("mark") === "Ctrl+Alt+Shift+M" && await dialogOpen(), `shortcuts: Esc stops recording, keeps the old shortcut and leaves the editor open (${await keyField("mark")})`);
+	await recordKey("mark");
+	await recordKey("pause");
+	letGo = await chord(["Control"], "a", "KeyQ", 65);
+	await letGo();
+	check(await keyField("mark") === "Ctrl+Alt+Shift+M" && await keyField("pause") === "Ctrl+A", `shortcuts: recording another action drops the first, and a letter is the one the key types (${await keyField("mark")}, ${await keyField("pause")})`);
+	await evaluate(`document.getElementById("key-mark").value = "Ctrl+Alt+K", true`);
+	await click('#modal [data-act="save"]');
+	await waitFor(`document.querySelector("#modal .rfail")?.textContent !== ""`, "the refusal");
+	const refused = await evaluate(`({ fail: document.querySelector("#modal .rfail").textContent, invalid: [...document.querySelectorAll('#modal input[aria-invalid="true"]')].map((i) => i.name).join() })`);
+	check(refused.fail === "mark: Ctrl+Alt+K is already used for draw." && refused.invalid === "mark" && await dialogOpen(), `shortcuts: a refused shortcut is named, its field is marked and the editor stays open (${JSON.stringify(refused)})`);
+	await shot("shortcuts-refused.png");
+	await evaluate(`document.getElementById("key-mark").value = "F9", true`);
+	await click('#modal [data-act="save"]');
+	await waitFor(`!document.getElementById("modal").classList.contains("open")`, "the editor to close");
+	check(await startKeys() === "Ctrl Alt Shift Space", `shortcuts: Start recording keeps its shortcut when others change (${await startKeys()})`);
+	await click('.appbar [data-act="shortcuts"]');
+	await evaluate(`document.getElementById("key-toggle").value = "Super+F8", true`);
+	await click('#modal [data-act="save"]');
+	await waitFor(`!document.getElementById("modal").classList.contains("open")`, "the editor to close");
+	check(await startKeys() === "Super F8", `shortcuts: Start recording shows a new start shortcut at once (${await startKeys()})`);
+	await click('.appbar [data-act="shortcuts"]');
+	await click("#modal [data-reset]");
+	check(await keyField("toggle") === "Ctrl+Alt+Shift+Space" && await startKeys() === "Super F8", "shortcuts: Reset to defaults fills the fields and waits for Save");
+	await click('#modal [data-act="save"]');
+	await waitFor(`!document.getElementById("modal").classList.contains("open")`, "the editor to close");
+	check(await startKeys() === "Ctrl Alt Shift Space", `shortcuts: saving the defaults puts them back (${await startKeys()})`);
+
+	await open("index.html?phase=idle&taken=panel", SETUP);
+	const bar = await evaluate(`(() => { const b = document.querySelector('.appbar [data-act="shortcuts"]'); return { bad: b.classList.contains("bad"), title: b.title }; })()`);
+	check(bar.bad && bar.title.startsWith("Not working: panel\n"), `shortcuts: one another app holds turns the button red and its tooltip says which (${JSON.stringify(bar)})`);
+	await click('.appbar [data-act="shortcuts"]');
+	const taken = await evaluate(`({ fail: document.querySelector("#modal .rfail").textContent, invalid: document.getElementById("key-panel").getAttribute("aria-invalid") })`);
+	check(taken.fail.includes("not available") && taken.invalid === "true", `shortcuts: and the editor says why (${JSON.stringify(taken)})`);
+	await click('#modal [data-act="cancel"]');
+
+	await send("Emulation.setUserAgentOverride", { userAgent: MAC_UA });
+	await open("index.html?phase=idle", SETUP);
+	check(await startKeys() === "⌃ ⌥ ⇧ Space", `shortcuts, macos: Start recording uses the Mac symbols (${await startKeys()})`);
+	await click('.appbar [data-act="shortcuts"]');
+	await recordKey("toggle");
+	letGo = await chord(["Alt", "Meta"], "®", "KeyR", 82);
+	await letGo();
+	check(await keyField("toggle") === "⌥⌘R", `shortcuts, macos: Option+Command+R records as ⌥⌘R, not the symbol it types (${await keyField("toggle")})`);
+	await shot("shortcuts-editor-macos.png");
+	await open("overlay.html", `!!document.querySelector("#keys .kbd")`);
+	check(await evaluate(`document.getElementById("keys").textContent`) === "⌃⌥⇧T", "shortcuts, macos: the transcript window shows its shortcut with the Mac symbols");
+	await send("Emulation.setUserAgentOverride", { userAgent: pageUA });
+	await open("overlay.html", `!!document.querySelector("#keys .kbd")`);
+	await evaluate(`import("./api.js").then((api) => api.invoke("set_shortcuts", { shortcuts: { toggle: "Ctrl+Alt+Shift+Space", draw: "Ctrl+Alt+D", pause: "Ctrl+Shift+P", mark: "Alt+Shift+M", overlay: "Ctrl+T", panel: "Super+A" } })).then(() => true)`);
+	const tip = await evaluate(`document.getElementById("keys").textContent + " / " + document.getElementById("hide").title`);
+	check(tip === "CtrlT / Hide (Ctrl+T)", `shortcuts: the transcript window follows a change while it is open (${tip})`);
+	await viewport(1280, 800);
+
 	// A window's name comes from another app and can be any length: no card leaves the stage, open or closed.
 	const LONG = "Refactor the capture pipeline so drawings stay aligned by dev · Pull Request #4821 · org/repo - Google Chrome";
 	for (const [w, h] of [[960, 640], [1280, 800]]) for (const app of ["Google-chrome", ""]) {

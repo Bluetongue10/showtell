@@ -176,7 +176,17 @@ function sourceName() {
 	return (sources.displays.find((d) => d.id === sel.id) || sources.displays.find((d) => d.main)).name;
 }
 
-const chord = ["Ctrl", "Alt", "Shift"];
+const mac = /Macintosh/.test(navigator.userAgent);
+const SYMBOLS = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘" };
+const LABELS = { toggle: "start/stop", draw: "draw", pause: "pause", mark: "mark", overlay: "transcript", panel: "panel" };
+const KEYS = { toggle: "Space", draw: "D", pause: "P", mark: "M", overlay: "T", panel: "A" };
+/** One shortcut as the backend shows it. `?taken=panel` starts with that action's shortcut in use by another app. */
+function shortcutEntry(action, text) {
+	const show = (names) => names.map((k) => (mac && SYMBOLS[k]) || k);
+	const join = (keys) => keys.join(mac ? "" : "+");
+	const typed = Object.entries(SYMBOLS).reduce((t, [name, symbol]) => t.replace(symbol, `${name}+`), text).split("+");
+	return { action, label: LABELS[action], keys: show(typed), text: join(show(typed)), default: join(show(["Ctrl", "Alt", "Shift", KEYS[action]])), error: null };
+}
 const setup = {
 	display: {
 		kind: "display", id: "1",
@@ -191,14 +201,7 @@ const setup = {
 	library_dir: "/home/kaito/Recordings/showtell",
 	free_gb: 38,
 	settings,
-	shortcuts: [
-		{ action: "toggle", keys: [...chord, "Space"], label: "start/stop" },
-		{ action: "draw", keys: [...chord, "D"], label: "draw" },
-		{ action: "pause", keys: [...chord, "P"], label: "pause" },
-		{ action: "mark", keys: [...chord, "M"], label: "mark" },
-		{ action: "overlay", keys: [...chord, "T"], label: "transcript" },
-		{ action: "panel", keys: [...chord, "A"], label: "panel" },
-	],
+	shortcuts: Object.keys(KEYS).map((a) => shortcutEntry(a, `Ctrl+Alt+Shift+${KEYS[a]}`)).map((s) => ({ ...s, error: params.get("taken") === s.action ? `${s.text} is not available. The system or another app may be using it.` : null })),
 };
 
 
@@ -385,6 +388,16 @@ const handlers = {
 		state.mode = settings.mode;
 		emit("state", state);
 	},
+	get_shortcuts: () => setup.shortcuts,
+	// shortcuts.rs has the real rules. This refuses only a repeat, to show how the dialog reports one.
+	set_shortcuts: ({ shortcuts }) => {
+		const list = Object.keys(KEYS).map((a) => shortcutEntry(a, shortcuts[a]));
+		const twice = list.find((s, i) => list.findIndex((o) => o.text === s.text) < i);
+		if (twice) throw { action: twice.action, message: `${twice.text} is already used for ${list.find((s) => s.text === twice.text).label}.` };
+		setup.shortcuts = list;
+		emit("shortcuts", list);
+	},
+	hold_shortcuts: () => {},
 	list_library: () => library,
 	open_bundle: ({ path }) => setPhase("review", { review_path: path }),
 	load_bundle: ({ path }) => ({ path, manifest, transcript }),

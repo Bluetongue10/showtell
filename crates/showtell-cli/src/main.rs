@@ -96,7 +96,7 @@ enum Command {
         #[arg(long)]
         capture_only: bool,
     },
-    /// Start or stop recording in the running app (same as Ctrl+Alt+Shift+Space).
+    /// Start or stop recording in the running app (same as the start/stop shortcut).
     Toggle,
     /// Toggle draw mode in the running app.
     Draw,

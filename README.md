@@ -138,7 +138,26 @@ See [the build notes](BUILD-NOTES.md) for dependencies, fixture audio, and test 
 
 On X11, **Window** records the area the window covered on screen when recording started, without the invisible shadow margins of GTK windows. The area does not follow a window you move or resize, and anything on top of it is in the video, including showtell's own capsule. Without `xrandr`, the whole X screen shows as one display. Without `xprop` or `xwininfo`, no windows are listed. `showtell sources` and the app say which tool is missing.
 
-Hold **Ctrl+Alt+Shift** and press **Space** to start or stop, **D** to draw, **M** to mark, **P** to pause or resume, and **T** to toggle the transcript. While drawing, use **B** for a box, **A** for an arrow, **P** for pen, **H** for highlighter, and **S** for spotlight. Press **Esc** to return to the live display.
+While drawing, use **B** for a box, **A** for an arrow, **P** for pen, **H** for highlighter, and **S** for spotlight. Press **Esc** to return to the live display.
+
+## Shortcuts
+
+These work from any app. The defaults are:
+
+| Action | Linux | macOS |
+| --- | --- | --- |
+| Start or stop recording | Ctrl+Alt+Shift+Space | ⌃⌥⇧Space |
+| Draw | Ctrl+Alt+Shift+D | ⌃⌥⇧D |
+| Pause or resume | Ctrl+Alt+Shift+P | ⌃⌥⇧P |
+| Mark this moment | Ctrl+Alt+Shift+M | ⌃⌥⇧M |
+| Show or hide the live transcript | Ctrl+Alt+Shift+T | ⌃⌥⇧T |
+| Open the control panel | Ctrl+Alt+Shift+A | ⌃⌥⇧A |
+
+To change them, click **Shortcuts** at the top of the control panel. Click **Record** and press the new keys, or type them, for example `Ctrl+Alt+K` or `Cmd+Shift+K`. Click **Save** to use them at once. **Reset to defaults** fills in the table above, and **Save** applies it.
+
+A shortcut needs Ctrl, Alt or Super (⌃ or ⌘ on a Mac) so that it does not get in the way of typing. Function keys work alone. Two actions cannot share a shortcut. If the system refuses a shortcut, usually because another app holds it, the editor says so and the old one keeps working. If that happens to a saved shortcut when showtell starts, the **Shortcuts** button turns red and its tooltip names the action.
+
+The choices are saved under `shortcuts` in `settings.json`, in `~/.config/showtell` on Linux and `~/Library/Application Support/showtell` on macOS.
 
 ## Run on macOS
 
@@ -164,9 +183,11 @@ This runs `cargo build --release --workspace` and `npx @tauri-apps/cli@2 build -
 
 On first use, the app downloads the English-only transcription model (730 MB) to `~/Library/Application Support/showtell/models`. Settings live in the same folder. Recordings stay in `~/Recordings/showtell`, the same place as on Linux, so the CLI and docs read the same on both.
 
-Shortcuts are the same chord as on Linux: hold **⌃⌥⇧** (Control, Option, Shift) and press **Space**, **D**, **M**, **P**, **T** or **A**. On macOS, monitor and window discovery and capture use ScreenCaptureKit (`SCContentFilter` for either a display or a single window). showtell leaves its own windows (panel, capsule, live transcript, draw toolbar) out of the capture, aligns the draw surface to the chosen monitor or window, and composites your drawings and placed marks onto `video.mp4` during processing (manifest `"overlay": "composited"`). Key frames keep both inked (`frames/fNN.png`) and clean (`frames/fNN.clean.png`) copies. Window capture leaves out the app's menus, popovers and sheets, which are separate windows. If the recorded window closes, capture ends there: the bundle still completes with the video holding its last frame, but nothing said after that point is recorded. You can pick **Native**, **1080p** (default), or **720p** under **Resolution** in the setup screen or pass `--resolution` to `showtell record`. The live preview works as on Linux, about once a second for the chosen monitor or window and every 15 s for the other monitors' thumbnails, only while the panel shows the setup screen. Each still is one run of `showtell-sck still`, which has ScreenCaptureKit shrink that display or window to the preview's size, so a 5K display costs no more to read than its preview, and nothing keeps running between stills. It leaves showtell's own windows out, as recordings do. Without Screen Recording access the stage says where to turn it on.
+The default [shortcuts](#shortcuts) are the same chord as on Linux: **⌃⌥⇧** (Control, Option, Shift) and a key. On macOS, monitor and window discovery and capture use ScreenCaptureKit (`SCContentFilter` for either a display or a single window). showtell leaves its own windows (panel, capsule, live transcript, draw toolbar) out of the capture, aligns the draw surface to the chosen monitor or window, and composites your drawings and placed marks onto `video.mp4` during processing (manifest `"overlay": "composited"`). Key frames keep both inked (`frames/fNN.png`) and clean (`frames/fNN.clean.png`) copies. Window capture leaves out the app's menus, popovers and sheets, which are separate windows. If the recorded window closes, capture ends there: the bundle still completes with the video holding its last frame, but nothing said after that point is recorded. You can pick **Native**, **1080p** (default), or **720p** under **Resolution** in the setup screen or pass `--resolution` to `showtell record`. The live preview works as on Linux, about once a second for the chosen monitor or window and every 15 s for the other monitors' thumbnails, only while the panel shows the setup screen. Each still is one run of `showtell-sck still`, which has ScreenCaptureKit shrink that display or window to the preview's size, so a 5K display costs no more to read than its preview, and nothing keeps running between stills. It leaves showtell's own windows out, as recordings do. Without Screen Recording access the stage says where to turn it on.
 
 ### Manual test on a Mac
+
+These steps use the default [shortcuts](#shortcuts).
 
 Walkthrough:
 1. Open showtell, grant access, and keep Walkthrough selected. Put a full-screen app such as Safari on the display.
@@ -181,6 +202,11 @@ Meeting:
 2. CALL lines appear in the transcript overlay within a few seconds, and YOU lines when you talk. ⌃⌥⇧T hides and shows the overlay.
 3. Mute the call for 10 seconds. The capsule shows "No call audio".
 4. Stop. Review shows YOU and CALL rows, and `showtell validate ~/Recordings/showtell/<bundle>` prints `ok`.
+
+Shortcuts:
+1. Click **Shortcuts**, then **Record** beside draw. Press ⇧⌘K and click **Save**.
+2. Start recording in another app. ⇧⌘K opens the draw surface and ⌃⌥⇧D does nothing.
+3. Quit and reopen showtell. ⇧⌘K is still set. Use **Reset to defaults** and **Save** to go back.
 
 The [One stroke artwork](assets/logo/) holds the app icon and its recording version, in which the record dot blinks.
 

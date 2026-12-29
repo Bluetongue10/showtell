@@ -1,4 +1,6 @@
 use crate::actions::{self, core, dispatch, emit_state};
+use crate::hotkeys;
+use crate::shortcuts::{Entry, Refusal, Shortcuts};
 use crate::state::{AppState, Settings};
 use showtell_core::library::{QueryError, Recording};
 use showtell_core::{align, attach, bundle, import, Annotation, Import, SourceKind};
@@ -200,7 +202,6 @@ pub fn get_setup(app: AppHandle) -> Value {
         .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().nth(1).and_then(|l| l.split_whitespace().nth(3)?.parse::<u64>().ok()))
         .map(|kb| kb / 1_048_576)
         .unwrap_or(0);
-    let keys = |k: &str| if cfg!(target_os = "macos") { json!(["⌃", "⌥", "⇧", k]) } else { json!(["Ctrl", "Alt", "Shift", k]) };
     json!({
         "display": {
             "kind": kind,
@@ -219,15 +220,8 @@ pub fn get_setup(app: AppHandle) -> Value {
         "library_dir": library_dir(),
         "free_gb": free_gb,
         "settings": settings,
-        "shortcuts": [
-            { "action": "toggle", "keys": keys("Space"), "label": "start/stop" },
-            { "action": "draw", "keys": keys("D"), "label": "draw" },
-            { "action": "pause", "keys": keys("P"), "label": "pause" },
-            { "action": "mark", "keys": keys("M"), "label": "mark" },
-            { "action": "overlay", "keys": keys("T"), "label": "transcript" },
-            { "action": "panel", "keys": keys("A"), "label": "panel" }
-        ],
-        "shortcut_errors": crate::hotkeys::errors(),
+        "shortcuts": hotkeys::entries(&app),
+        "shortcut_errors": hotkeys::errors(),
     })
 }
 
@@ -279,10 +273,45 @@ pub fn remove_model(app: AppHandle, id: String) -> R<Value> {
 }
 
 #[tauri::command]
-pub fn set_settings(app: AppHandle, settings: Settings) {
-    settings.save();
-    core(&app).lock().unwrap().settings = settings;
+pub fn set_settings(app: AppHandle, mut settings: Settings) {
+    {
+        let shared = core(&app);
+        let mut c = shared.lock().unwrap();
+        // Only set_shortcuts changes these, because it also registers them.
+        settings.shortcuts = c.settings.shortcuts.clone();
+        settings.save();
+        c.settings = settings;
+    }
     emit_state(&app);
+}
+
+#[tauri::command]
+pub fn get_shortcuts(app: AppHandle) -> Vec<Entry> {
+    hotkeys::entries(&app)
+}
+
+/// Registers and saves the shortcuts, or explains which one to fix and changes nothing.
+#[tauri::command]
+pub fn set_shortcuts(app: AppHandle, shortcuts: Shortcuts) -> Result<(), Refusal> {
+    let shortcuts = hotkeys::change(&app, &shortcuts)?;
+    {
+        let shared = core(&app);
+        let mut c = shared.lock().unwrap();
+        c.settings.shortcuts = shortcuts;
+        c.settings.save();
+    }
+    let _ = app.emit("shortcuts", hotkeys::entries(&app));
+    Ok(())
+}
+
+/// The panel holds the shortcuts while it records a new combination, which may be one in use.
+#[tauri::command]
+pub fn hold_shortcuts(app: AppHandle, held: bool) {
+    if held {
+        hotkeys::release(&app);
+    } else {
+        hotkeys::register(&app);
+    }
 }
 
 #[tauri::command(async)]

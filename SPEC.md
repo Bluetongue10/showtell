@@ -547,7 +547,7 @@ The header of `README.md` has the capture's app and window title when the manife
 
 ## Default shortcuts
 
-Every global shortcut is one chord plus one key. All of them can be changed in settings.
+Every default global shortcut is one chord plus one key. The **Shortcuts** button in the control panel's header changes them. Each needs Ctrl, Alt or Super (⌃ or ⌘ on macOS), or is a function key, and no two actions share one. A change applies at once. If the OS refuses a changed shortcut, the editor names it and the old set stays registered. The choices are saved under `shortcuts` in `settings.json`.
 
 | Action | macOS | Windows | Linux |
 |---|---|---|---|
