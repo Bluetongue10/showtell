@@ -297,6 +297,9 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 .rv-title:hover { border-color: var(--rule); }
 .rv-title:focus { border-color: var(--ink); background: var(--card); }
 .meta { display: flex; gap: 5px; flex-wrap: wrap; }
+.rv-gaps { margin-top: 8px; align-items: center; }
+.rv-gaps p { margin: 0; }
+.rv-gaps .btn { flex: none; margin-left: auto; }
 .meta .src-tag { max-width: 100%; min-width: 0; }
 .meta .src-tag .src-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rv-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
@@ -365,4 +368,5 @@ main { flex: 1; position: relative; overflow: auto; min-width: 0; }
 @media (max-width: 1279px) {
 	.rv-left, .rv-right { min-height: 570px; }
 	.review { min-height: 780px; }
+	.review.has-gaps { min-height: 860px; }
 }

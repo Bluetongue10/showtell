@@ -47,7 +47,8 @@ pub fn next(p: Phase, i: Input) -> Option<Phase> {
         (P::Recording | P::Drawing | P::Paused, I::Toggle | I::Stop) => P::Processing,
         (P::Processing, I::Processed) => P::Review,
         (P::Processing, I::Failed) => P::Error,
-        (P::Error, I::Retry) => P::Processing,
+        // From Review, to transcribe a recording whose transcription failed.
+        (P::Error | P::Review, I::Retry) => P::Processing,
         (P::Idle | P::Review | P::Error, I::Open) => P::Review,
         (P::Review | P::Error, I::GoIdle) => P::Idle,
         _ => return None,
@@ -76,6 +77,12 @@ mod tests {
         assert_eq!(next(Phase::Drawing, Input::TogglePause), Some(Phase::Paused));
         assert_eq!(next(Phase::Paused, Input::ToggleDraw), None);
         assert_eq!(next(Phase::Paused, Input::Toggle), Some(Phase::Processing));
+    }
+
+    #[test]
+    fn a_recording_in_review_can_be_processed_again() {
+        assert_eq!(next(Phase::Review, Input::Retry), Some(Phase::Processing));
+        assert_eq!(next(Phase::Idle, Input::Retry), None);
     }
 
     #[test]

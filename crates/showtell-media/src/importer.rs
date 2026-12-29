@@ -97,7 +97,7 @@ pub fn import_media(video: &Path, transcript_file: &Path, out_dir: &Path, title:
                 title: None,
             }),
             audio: Audio::default(),
-            transcript: TranscriptRef { file: "transcript.json".into(), language: t.language.clone(), granularity: t.granularity },
+            transcript: TranscriptRef { file: "transcript.json".into(), language: t.language.clone(), granularity: t.granularity, error: None },
             captions: None,
             imports: vec![Import { file: import_rel, format: imported.format.clone(), offset_ms: 0, matched_words: 0, confidence: Confidence::High }],
             pauses: vec![],

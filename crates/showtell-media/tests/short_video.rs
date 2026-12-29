@@ -72,15 +72,14 @@ fn a_video_that_ends_early_is_held_to_the_end_of_its_segment() {
     assert_eq!(tl.duration_ms(), STOP_MS);
     assert!((5_500..=6_100).contains(&tl.video_short_ms), "video fell short by {} ms", tl.video_short_ms);
 
-    // No model here: processing stops at transcription, after the video is finalised.
+    // No model here, so the bundle has no words.
     let mut details = vec![];
     let no_model = || -> anyhow::Result<showtell_media::transcribe::Engine> { anyhow::bail!("no model in this test") };
-    let failed = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |p| details.push(p.steps[0].detail.clone()))
-        .expect_err("transcription has no model");
-    assert_eq!(failed.step, "Transcribe on-device");
+    let bundle = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |p| details.push(p.steps[0].detail.clone()))
+        .unwrap_or_else(|f| panic!("{}: {:#}", f.step, f.error));
     assert!(details.iter().any(|d| d.contains("video ended 6.0 s early")), "{details:?}");
 
-    let video = s.work_dir.join("2026-12-19_0000_short-video.showtell/video.nosubs.mp4");
+    let video = bundle.join("video.mp4");
     let d = video_ms(&video, 30);
     assert!(d.abs_diff(STOP_MS) < 150, "video lasts {d} ms, the segment {STOP_MS} ms");
     for t in [1_000, 6_000, STOP_MS - 100] {
@@ -142,10 +141,10 @@ fn segments_without_video_are_left_out_and_the_rest_keeps_its_times() {
 
     let no_model = || -> anyhow::Result<showtell_media::transcribe::Engine> { anyhow::bail!("no model in this test") };
     let mut details = vec![];
-    let failed = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |p| details.push(p.steps[0].detail.clone())).expect_err("transcription has no model");
-    assert_eq!(failed.step, "Transcribe on-device", "{:#}", failed.error);
+    let bundle = showtell_media::pipeline::process(&no_model, &s, &s.work_dir, |p| details.push(p.steps[0].detail.clone()))
+        .unwrap_or_else(|f| panic!("{}: {:#}", f.step, f.error));
     assert!(details.iter().any(|d| d.contains("2 parts without video left out")), "{details:?}");
-    let d = video_ms(&s.work_dir.join("2026-12-19_0000_short-video.showtell/video.nosubs.mp4"), 30);
+    let d = video_ms(&bundle.join("video.mp4"), 30);
     assert!(d.abs_diff(2 * STOP_MS) < 150, "video lasts {d} ms");
     std::fs::remove_dir_all(&s.work_dir).unwrap();
 }

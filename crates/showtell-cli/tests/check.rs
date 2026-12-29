@@ -341,7 +341,7 @@ mod on_x11 {
             video: Video { file: "video.mp4".into(), width: VIDEO.0, height: VIDEO.1, fps: 30, overlay: Overlay::Burned, subtitles: None, extra: Default::default() },
             source: Some(display("screen", SCREEN)),
             audio: Audio::default(),
-            transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word },
+            transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word, error: None },
             captions: None,
             imports: vec![],
             pauses: vec![],

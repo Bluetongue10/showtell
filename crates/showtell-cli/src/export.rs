@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use showtell_core::integrations::quoted;
 use showtell_core::library::{library_dir, Library, Recording};
-use showtell_core::readme::{clock, describe_annotation, every_request, Request};
+use showtell_core::readme::{clock, describe_annotation, every_request, gaps, Request};
 use showtell_core::Transcript;
 
 use crate::query::{answer, read, usage};
@@ -144,6 +144,9 @@ fn body(rec: &Recording, t: &Transcript, asked: &[Request], picture: impl Fn(usi
         0 => " Nothing was drawn or marked in it.\n",
         _ => " Each request below is a drawing or mark, with what was said from 2 s before it to 2 s after it, and a picture of it.\n",
     });
+    for gap in gaps(m) {
+        let _ = write!(out, "\n{}\n", escape(&gap));
+    }
     for (i, r) in asked.iter().enumerate() {
         let n = i + 1;
         let drew: Vec<String> = r.drawn.iter().map(|a| escape(&describe_annotation(a))).collect();

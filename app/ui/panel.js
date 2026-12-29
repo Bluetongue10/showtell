@@ -152,11 +152,25 @@ function windowRows(active) {
 	}).join("");
 }
 
+/**
+ * The microphone that records, by the backend's rule (`mics::resolve`): the saved one while it is connected, else the
+ * system default. `name` is the saved one even when it is gone, so the user knows what comes back.
+ */
+function resolveUiMic() {
+	const saved = setup?.settings?.mic;
+	const fallback = setup?.mic?.default || setup?.mic?.device || "Default microphone";
+	if (!saved) return { name: fallback, missing: false };
+	const hit = (setup.mic?.devices || []).find((d) => d.id === saved.id);
+	if (hit) return { name: hit.name, missing: false };
+	const said = setup.mic?.fallback || `The microphone "${saved.name}" is not connected, so the system default records: ${fallback}.`;
+	return { name: saved.name, missing: true, said };
+}
+
 function railRows(s) {
-	const mic = setup.mic?.device || "Default microphone";
+	const mic = resolveUiMic();
 	const row = (ic, name, sub, end, title) => `<div class="rrow" title="${esc(title)}">${icon(ic)}<div class="rt"><div class="rn">${name}</div><div class="rs" title="${sub}">${sub}</div></div>${end}</div>`;
 	const sw = (k, label) => `<button class="toggle ${s[k] ? "on" : ""}" data-setting="${k}" role="switch" aria-label="${label}" aria-checked="${!!s[k]}"></button>`;
-	return row("mic", "Mic", esc(mic), `<span class="rv">Always on</span>`, `Every recording includes the microphone: ${mic}.`)
+	return row("mic", "Mic", esc(mic.missing ? `Not connected: ${mic.name}` : mic.name), `<button class="rbtn sm" data-act="mics">Change</button>`, mic.missing ? mic.said : `Every recording includes the microphone: ${mic.name}.`)
 		+ row("speaker", "System audio", s.system_audio ? esc(setup.system?.device || "Default output") : "Off", sw("system_audio", "System audio"), "What your computer plays, such as the other side of a call.")
 		+ row("transcript", "Live transcript", "On this device", sw("live", "Live transcript"), "A transcript is always made on this device after you stop. Live also shows it on screen while you record.")
 		+ (s.live ? `<div class="seg sub" role="group" aria-label="Live transcript layout">${[["side", "Side panel"], ["caption", "Caption bar"]].map(([id, label]) =>
@@ -264,6 +278,47 @@ function modelRow() {
 	const sub = over ? `SHOWTELL_MODEL: ${over}` : `${SCOPE[m.scope]} · ${m.name}`;
 	const title = over ? `SHOWTELL_MODEL names the file that transcribes, whatever is chosen here: ${over}` : `${m.name}. ${SCOPE[m.scope]}. ${STATUS[m.status]}${m.size_bytes ? ` (${sizeText(m.size_bytes)})` : ""}.`;
 	return `<div class="rrow" title="${esc(title)}">${icon("model")}<div class="rt"><div class="rn">Speech model</div><div class="rs" title="${esc(sub)}">${esc(sub)}</div></div><button class="rbtn sm" data-act="models">Change</button></div>`;
+}
+
+/** The microphones: the system default, then each one connected, and the saved one when it is gone. A click chooses one. */
+function micsDialog() {
+	const close = () => { modal.classList.remove("open"); modal.innerHTML = ""; document.querySelector('[data-act="mics"]')?.focus(); };
+	const render = () => {
+		const saved = setup.settings.mic;
+		const devices = setup.mic?.devices || [];
+		const row = (id, name, meta, tags = "", gone = false) => `<button class="mrow" role="radio" aria-checked="${(saved?.id ?? "") === id}" data-mic="${esc(id)}" ${gone ? "disabled" : ""}>
+			<span class="radio"></span><span class="mt"><span class="mn"><span class="nm">${esc(name)}</span>${tags}</span>${meta ? `<span class="ms">${esc(meta)}</span>` : ""}</span></button>`;
+		const rows = [row("", "System default", `Now ${setup.mic?.default || setup.mic?.device || "the default input"}`),
+			...devices.map((d) => row(d.id, d.name, "")),
+			...(saved && !devices.some((d) => d.id === saved.id) ? [row(saved.id, saved.name, "The system default records in its place.", `<span class="tag amber">Not connected</span>`, true)] : [])];
+		modal.innerHTML = `<div class="retro models mics"><div class="titlebar"><span>showtell · microphone</span><span class="grow"></span><span class="ctl"><i data-mact="done"></i></span></div>
+			<div class="body"><p class="mhead">Every recording includes this microphone. One that is not connected when a recording starts gives way to the system default.</p>
+			<div class="mlist" role="radiogroup" aria-label="Microphone">${rows.join("")}</div>
+			${devices.length ? "" : `<p class="mnote">No other microphones were found.</p>`}<p class="rfail" role="alert"></p></div>
+			<div class="actions"><span class="grow"></span><button class="rbtn def" data-mact="done">Done</button></div></div>`;
+		modal.classList.add("open");
+		(modal.querySelector('.mrow[aria-checked="true"]:not([disabled])') ?? modal.querySelector(".mrow"))?.focus();
+	};
+	render();
+	modal.onclick = async (e) => {
+		const pick = e.target.closest("[data-mic]");
+		if (pick && !pick.disabled && pick.getAttribute("aria-checked") !== "true") {
+			const d = (setup.mic?.devices || []).find((x) => x.id === pick.dataset.mic);
+			setup.settings = { ...setup.settings, mic: d ? { id: d.id, name: d.name } : null };
+			setup.mic = { ...setup.mic, fallback: null };
+			render();
+			syncSetup();
+			await call("set_settings", { settings: setup.settings });
+		} else if (e.target.closest('[data-mact="done"]')) close();
+	};
+	modal.onkeydown = (e) => { if (e.key === "Escape") close(); };
+	// Microphones come and go, so the list is asked for again.
+	invoke("get_setup").then((fresh) => {
+		if (!modal.querySelector(".mics") || JSON.stringify(fresh.mic.devices) === JSON.stringify(setup.mic?.devices)) return;
+		setup.mic = fresh.mic;
+		render();
+		syncSetup();
+	}).catch(() => {});
 }
 
 const KEY_ATTRS = ["pickWindow", "pickDisplay", "act", "mode", "setting", "value"];
@@ -1014,6 +1069,7 @@ document.addEventListener("click", async (e) => {
 		return render();
 	}
 	if (act === "models") return modelsDialog();
+	if (act === "mics") return micsDialog();
 	if (act === "shortcuts") return shortcutsDialog();
 	if (act === "import") importDialog();
 	else if (act === "start") call("start_recording");

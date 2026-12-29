@@ -19,6 +19,16 @@ The CLI does not fall back: an unknown `--display` or `--window` is an error.
 
 The **Native**, **1080p** (default), and **720p** resolution presets scale the chosen monitor or window without upscaling. Each bundle records the captured source in `manifest.json` under `source` (`kind`, `id`, `name`, `width_px`, `height_px`, plus `app` and `title` for windows).
 
+## Choose the microphone
+
+Press **Change** on the **Mic** row of the setup screen to pick a microphone, or keep **System default**. On Linux the list is what `pactl list short sources` gives, without the monitors of outputs, which **System audio** records. On macOS it is every microphone the system knows. If the chosen one is not connected when a recording starts, the system default records, and the capsule says so.
+
+While you record, the capsule shows **No mic audio** in place of the mic meter (**No mic** in Meeting mode) when nothing has come from the mic for 10 seconds, or at once when the mic cannot be recorded. It goes away when sound comes. A mic that cannot be recorded, because it was unplugged, has no permission or has no sound server, does not stop the recording: the screen records on with silence for the mic, and the bundle's `README.md` and `manifest.json` (`audio.tracks[].missing`) say why.
+
+## When transcription fails
+
+The bundle is made anyway, with the video, the drawings, the key frames and an empty transcript. `README.md`, `manifest.json` (`transcript.error`), `showtell show` and the MCP `get_brief` say why, so an agent knows the recording is not silent. **Transcribe again** in Review, or `showtell process ~/Recordings/showtell/.work/<id>`, processes the kept capture again and fills the words in.
+
 ## Choose how much detail your agent gets
 
 After you stop, showtell looks through the video and adds a key frame each time the screen changed, so your agent sees the pages and dialogs you clicked through even when you drew nothing. **Detail** sets how closely it looks:
@@ -85,7 +95,7 @@ showtell check latest@a1                 # after a fix: does what a1 points at l
 
 ### Turn a recording into an issue
 
-`showtell export` writes the requests of a recording as Markdown for a GitHub issue or a pull request comment, for a teammate or an agent that works from issues. Each request has what was drawn, the words said from 2 s before it to 2 s after it, and one picture: the close-up, or the whole frame when the recording has no close-up. It never posts anything.
+`showtell export` writes the requests of a recording as Markdown for a GitHub issue or a pull request comment, for a teammate or an agent that works from issues. Each request has what was drawn, the words said from 2 s before it to 2 s after it, and one picture: the close-up, or the whole frame when the recording has no close-up. A recording without its words says why at the top. It never posts anything.
 
 ```
 showtell export latest --markdown                  # <recording>-issue/issue.md, with request-1.png and so on beside it
@@ -231,7 +241,7 @@ Walkthrough:
 Meeting:
 1. Pick Meeting and start. Play a video call or any video with speech.
 2. CALL lines appear in the transcript overlay within a few seconds, and YOU lines when you talk. ⌃⌥⇧T hides and shows the overlay.
-3. Mute the call for 10 seconds. The capsule shows "No call audio".
+3. Mute the call for 10 seconds. The capsule shows "No call audio". Mute your microphone for 10 seconds. The capsule shows "No mic" in place of YOU, until you unmute and talk.
 4. Stop. Review shows YOU and CALL rows, and `showtell validate ~/Recordings/showtell/<bundle>` prints `ok`.
 
 Shortcuts:

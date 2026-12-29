@@ -19,10 +19,13 @@ function sources() {
 	return esc(parts.join(" + "));
 }
 
+/** The meters. A mic that is not heard shows that in place of its meter, which is flat then anyway. */
 function levels() {
 	const { mic = 0, system = 0 } = state.levels || {};
-	if (!state.system_audio) return `<span class="lvl"><span class="i i-mic"></span><span class="meter">${meter(mic, 8)}</span></span>`;
-	return `<span class="lvl"><span class="spk you">YOU</span><span class="meter">${meter(mic, 6)}</span></span>`
+	// A meeting has a second meter and may have "No call audio" too, so there it says less.
+	const nomic = state.no_mic_audio ? `<span class="nocall nomic" title="${esc(state.no_mic_audio)}"><span class="i i-mic"></span>${state.system_audio ? "No mic" : "No mic audio"}</span>` : "";
+	if (!state.system_audio) return nomic || `<span class="lvl"><span class="i i-mic"></span><span class="meter">${meter(mic, 8)}</span></span>`;
+	return (nomic || `<span class="lvl"><span class="spk you">YOU</span><span class="meter">${meter(mic, 6)}</span></span>`)
 		+ `<span class="lvl"><span class="spk call">CALL</span><span class="meter">${meter(system, 6)}</span></span>`;
 }
 
@@ -74,11 +77,12 @@ function apply(next) {
 	const running = state.phase === "recording" || state.phase === "drawing";
 	clock = { base: state.elapsed_ms || 0, at: performance.now(), running };
 	const same = previous?.phase === state.phase && previous.overlay_visible === state.overlay_visible && previous.no_call_audio === state.no_call_audio
-		&& previous.notice === state.notice && previous.source_fallback === state.source_fallback;
+		&& previous.no_mic_audio === state.no_mic_audio && previous.notice === state.notice && previous.source_fallback === state.source_fallback;
 	if (running && same) {
 		const meters = cap.querySelectorAll(".meter");
-		meters[0].innerHTML = meter(state.levels.mic, state.system_audio ? 6 : 8);
-		if (meters[1]) meters[1].innerHTML = meter(state.levels.system, 6);
+		const [mic, system] = state.no_mic_audio ? [null, meters[0]] : [meters[0], meters[1]];
+		if (mic) mic.innerHTML = meter(state.levels.mic, state.system_audio ? 6 : 8);
+		if (system) system.innerHTML = meter(state.levels.system, 6);
 	} else render();
 }
 

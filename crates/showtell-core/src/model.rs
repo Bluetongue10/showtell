@@ -151,6 +151,9 @@ pub struct AudioTrack {
     pub device: String,
     pub sample_rate: u32,
     pub channels: u16,
+    /// Why the device was not recorded, in all or part of the recording. `file` is silence there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -166,6 +169,9 @@ pub struct TranscriptRef {
     pub file: String,
     pub language: String,
     pub granularity: Granularity,
+    /// Why transcription failed. `file` then has no words, and processing the recording again fills them in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

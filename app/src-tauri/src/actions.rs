@@ -281,7 +281,7 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
             }
             stop_and_process(app, &mut c)
         }
-        (Phase::Error, Phase::Processing) => retry(app, &mut c),
+        (Phase::Error | Phase::Review, Phase::Processing) => retry(app, &mut c),
         (_, Phase::Idle) => {
             c.review_path = None;
             c.error = None;
@@ -406,7 +406,8 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
     }
     let meeting = c.settings.mode == Mode::Meeting;
     let probe = Probe::take()?;
-    let (cfg, fallback) = CaptureConfig::from_probe(&probe, &c.settings.source, c.settings.system_audio, c.settings.resolution, false)?;
+    let (mut cfg, fallback) = CaptureConfig::from_probe(&probe, &c.settings.source, c.settings.system_audio, c.settings.resolution, false)?;
+    let mic_fallback = cfg.choose_mic(c.settings.mic.as_ref(), &probe.mics);
     // The source can go away during the countdown.
     if let Some(reason) = fallback.as_ref().filter(|r| c.source_fallback.as_ref() != Some(*r)) {
         toast(app, "Recording the main display", reason);
@@ -416,7 +417,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
     let mon = host_monitor(&probe.sources, cfg.logical_bounds());
     let id = new_id();
     let (created_at, stamp) = now_stamps();
-    let work_dir = library_dir().join(".work").join(&id);
+    let work_dir = pipeline::work_dir(&id);
     std::fs::create_dir_all(&work_dir)?;
     let hhmm = stamp.rsplit('_').next().unwrap_or("").to_string();
     let title = format!("{} {}:{}", if meeting { "Meeting" } else { "Walkthrough" }, &hhmm[..2.min(hhmm.len())], &hhmm[2.min(hhmm.len())..]);
@@ -441,17 +442,21 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         live: None,
         live_src: Arc::new(Mutex::new(LiveSource::default())),
         last_call_sound_us: wall_us(),
+        last_mic_sound_us: wall_us(),
         last_look_us: 0,
         drawings: 0,
         monitor: mon,
     };
     start_segment(&mut rec)?;
+    let no_mic = rec.session.running().and_then(|s| s.files.mic_missing.as_ref());
+    c.notice = no_mic.map(|why| format!("No mic audio: {why}. The screen records on.")).or(mic_fallback);
     c.overlay_visible = c.settings.live;
     if c.overlay_visible {
         start_live(app, &mut rec);
         ensure_overlay(app, &c.settings.overlay_layout.clone(), mon);
     }
     c.no_call_audio = false;
+    c.no_mic_audio = None;
     c.rec = Some(rec);
     Ok(())
 }
@@ -485,6 +490,7 @@ fn start_live(app: &AppHandle, rec: &mut Recording) {
 fn start_segment(rec: &mut Recording) -> Result<()> {
     let seg_offset_ms = rec.elapsed_ms();
     rec.last_call_sound_us = wall_us();
+    rec.last_mic_sound_us = wall_us();
     rec.session.start_segment(&mut rec.capture)?;
     let files = &rec.session.running().context("the segment did not start")?.files;
     *rec.live_src.lock().unwrap() = LiveSource { mic: Some(files.live_mic.clone()), system: files.live_system.clone(), seg_offset_ms, paused: false };
@@ -947,8 +953,12 @@ fn floating_areas(app: &AppHandle) -> Vec<[i32; 4]> {
     ["capsule", "overlay"].into_iter().filter_map(|label| win(app, label)).chain(draw_windows(app)).filter_map(area).collect()
 }
 
-/// Meters, the "No call audio" watch, where showtell's own windows are in the video, and whether the
-/// capture still runs, four times a second.
+/// Quieter than this, a mic is taken to give nothing: muted, unplugged or the wrong input. A live mic in a quiet
+/// room stays above it.
+const MIC_SOUND_DB: f32 = -70.0;
+
+/// Meters, the "No call audio" and "No mic audio" watches, where showtell's own windows are in the video, and
+/// whether the capture still runs, four times a second.
 pub fn spawn_ticker(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(250));
@@ -963,7 +973,8 @@ pub fn spawn_ticker(app: AppHandle) {
             continue;
         }
         let meeting_like = c.rec.as_ref().map(|r| r.session.cfg.system.is_some()).unwrap_or(false);
-        let level = |p: &Option<PathBuf>| p.as_ref().map(|p| ((rms_db(&tail_raw(p, 150)) + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
+        let sound = |p: Option<&PathBuf>| p.map_or(-120.0, |p| rms_db(&tail_raw(p, 150)));
+        let level = |db: f32| ((db + 60.0) / 60.0).clamp(0.0, 1.0);
         let Some(rec) = c.rec.as_mut() else { continue };
         if rec.capture.ended().is_some() {
             drop(c);
@@ -972,17 +983,25 @@ pub fn spawn_ticker(app: AppHandle) {
         }
         let now = wall_us();
         rec.session.saw_own_windows(&own_windows, std::mem::replace(&mut rec.last_look_us, now), now);
-        let (mic, sys) = match rec.session.running() {
-            Some(s) => (level(&Some(s.files.live_mic.clone())), level(&s.files.live_system)),
-            None => (0.0, 0.0),
+        let (mic_db, sys) = match rec.session.running() {
+            Some(s) => (sound(Some(&s.files.live_mic)), level(sound(s.files.live_system.as_ref()))),
+            None => (-120.0, 0.0),
         };
         if sys > 0.12 {
             rec.last_call_sound_us = now;
         }
+        if mic_db > MIC_SOUND_DB {
+            rec.last_mic_sound_us = now;
+        }
         let silent_for = now.saturating_sub(rec.last_call_sound_us);
         let paused = rec.session.running().is_none();
-        c.levels = Levels { mic, system: sys };
+        let quiet_mic = now.saturating_sub(rec.last_mic_sound_us) > 10_000_000;
+        let no_mic = rec.session.running().and_then(|s| s.files.mic_missing.clone()).or_else(|| {
+            quiet_mic.then(|| "Nothing has come from the mic for 10 s. Check that it is on and not muted.".to_owned())
+        });
+        c.levels = Levels { mic: level(mic_db), system: sys };
         c.no_call_audio = meeting_like && !paused && silent_for > 10_000_000;
+        c.no_mic_audio = no_mic.filter(|_| !paused);
         drop(c);
         emit_state(&app);
     });

@@ -3,6 +3,7 @@
 //! the `showtell-sck` helper feeds ScreenCaptureKit video, system audio and the
 //! microphone to ffmpeg through FIFOs. Both write the same segment files.
 
+use crate::mics::{self, Mic, PulseSource};
 use crate::process::spawn_tied;
 use crate::sources::{self, DiscoveredSources, ResolvedTarget, SourceSelection};
 use showtell_core::{Overlay, Source, SourceKind};
@@ -72,7 +73,7 @@ pub struct CaptureConfig {
     #[serde(default)]
     pub source_px: Option<[u32; 2]>,
     pub fps: u32,
-    /// PulseAudio source for the mic.
+    /// The mic's PulseAudio source on Linux. On macOS the device's unique ID, or empty for the system default.
     pub mic: String,
     pub mic_label: String,
     /// `SHOWTELL_FAKE_MIC`: a file paced in real time into a FIFO that capture
@@ -213,12 +214,25 @@ impl CaptureConfig {
             system,
         }
     }
+
+    /// Record the `saved` microphone in place of the system default while it is one of `connected`. When it is
+    /// not, the default records, and this gives the sentence that says so.
+    pub fn choose_mic(&mut self, saved: Option<&Mic>, connected: &[Mic]) -> Option<String> {
+        if self.fake_mic.is_some() {
+            return None;
+        }
+        let default = Mic { id: self.mic.clone(), name: self.mic_label.clone() };
+        let (mic, fallback) = mics::resolve(saved, connected, default);
+        (self.mic, self.mic_label) = (mic.id, mic.name);
+        fallback
+    }
 }
 
-/// One look at the machine: the sources on screen and, on macOS, the
+/// One look at the machine: the sources on screen, the microphones and, on macOS, the
 /// permission and microphone report the helper gave in the same run.
 pub struct Probe {
     pub sources: DiscoveredSources,
+    pub mics: Vec<Mic>,
     #[cfg(target_os = "macos")]
     pub info: sck::Info,
     #[cfg(not(target_os = "macos"))]
@@ -230,12 +244,12 @@ impl Probe {
         #[cfg(target_os = "macos")]
         {
             let info = sck::info()?;
-            Ok(Probe { sources: sources::sources_from_sck_info(&info, Some(std::process::id())), info })
+            Ok(Probe { sources: sources::sources_from_sck_info(&info, Some(std::process::id())), mics: info.mics.clone(), info })
         }
         #[cfg(not(target_os = "macos"))]
         {
             let x_display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
-            Ok(Probe { sources: sources::discover_x11(&x_display, Some(std::process::id())), x_display })
+            Ok(Probe { sources: sources::discover_x11(&x_display, Some(std::process::id())), mics: mics::pulse_mics(), x_display })
         }
     }
 }
@@ -364,6 +378,9 @@ pub mod sck {
         /// `granted`, `denied`, `restricted` or `not_determined`.
         pub mic: String,
         pub mic_name: String,
+        /// Every microphone, by its device's unique ID.
+        #[serde(default)]
+        pub mics: Vec<crate::mics::Mic>,
         pub displays: Vec<Display>,
         #[serde(default)]
         pub windows: Vec<Window>,
@@ -438,6 +455,9 @@ pub struct SegmentFiles {
     /// so 0 there. The macOS FIFO tracks count from the helper's start time.
     #[serde(default)]
     pub pts_epoch_us: u64,
+    /// Why the microphone could not be recorded. Its track is silence then, and the screen records on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic_missing: Option<String>,
 }
 
 impl SegmentFiles {
@@ -447,13 +467,14 @@ impl SegmentFiles {
             live_mic: dir.join(format!("live-mic-{index:03}.raw")),
             live_system: system.then(|| dir.join(format!("live-system-{index:03}.raw"))),
             pts_epoch_us: 0,
+            mic_missing: None,
         }
     }
 }
 
 /// Screen, mic and system audio as separate tracks on one wall clock.
 pub trait Capture: Send {
-    /// May set `files.pts_epoch_us`.
+    /// May set `files.pts_epoch_us`, and `files.mic_missing` when the mic cannot be recorded.
     fn start_segment(&mut self, files: &mut SegmentFiles) -> Result<()>;
     fn stop_segment(&mut self) -> Result<()>;
     /// Why the running segment ended by itself, if it did.
@@ -520,6 +541,10 @@ impl FfmpegCapture {
             Some(_) => vec![s("-f"), s("s16le"), s("-sample_rate"), s("48000"), s("-ch_layout"), s("mono"), s("-use_wallclock_as_timestamps"), s("1"),
                 s("-i"), fake_mic_fifo(f).to_string_lossy().into_owned()],
             None if sck => sck_pcm(sck_fifo(f, "mic")),
+            // Silence keeps the mic's place among the tracks, at the pace and on the clock of a pulse source.
+            None if f.mic_missing.is_some() => {
+                vec![s("-f"), s("lavfi"), s("-use_wallclock_as_timestamps"), s("1"), s("-i"), s("anullsrc=r=48000:cl=mono,arealtime")]
+            }
             None => vec![s("-f"), s("pulse"), s("-use_wallclock_as_timestamps"), s("1"), s("-fragment_size"), s("1920"),
                 s("-sample_rate"), s("48000"), s("-channels"), s("1"), s("-i"), c.mic.clone()],
         };
@@ -572,7 +597,11 @@ impl Capture for FfmpegCapture {
         if self.cfg.backend == Backend::ScreenCaptureKit {
             files.pts_epoch_us = t0;
         }
-        let files = &*files;
+        // ffmpeg records nothing when one of its inputs cannot be opened, so a mic that is gone is replaced first.
+        let pulse_mic = (self.cfg.backend == Backend::X11 && self.cfg.fake_mic.is_none()).then(|| mics::pulse_source(&self.cfg.mic, &self.cfg.mic_label));
+        if let Some(PulseSource::Gone(why)) = &pulse_mic {
+            files.mic_missing = Some(why.clone());
+        }
         if let Some(file) = &self.cfg.fake_mic {
             let fifo = fake_mic_fifo(files);
             let _ = std::fs::remove_file(&fifo);
@@ -611,16 +640,24 @@ impl Capture for FfmpegCapture {
             anyhow::ensure!(st.success(), "mkfifo {}", fifo.display());
         }
         let log = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
-        let mut ffmpeg = Command::new("ffmpeg");
-        ffmpeg.args(self.args(files)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log.try_clone()?);
-        self.child = Some(spawn_tied(ffmpeg).context("start ffmpeg")?);
+        let logged = log.metadata()?.len();
+        self.start_ffmpeg(files, &log)?;
+        if pulse_mic == Some(PulseSource::Unknown) {
+            if let Some(why) = self.mic_refused(logged) {
+                files.mic_missing = Some(why);
+                self.start_ffmpeg(files, &log)?;
+            }
+        }
         if !sck_tracks.is_empty() {
-            if let Err(e) = self.start_helper(&sck_tracks, t0, log) {
-                if let Some(mut c) = self.child.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
+            match self.start_helper(&sck_tracks, t0, log) {
+                Ok(no_mic) => files.mic_missing = no_mic,
+                Err(e) => {
+                    if let Some(mut c) = self.child.take() {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
+                    return Err(e);
                 }
-                return Err(e);
             }
         }
         Ok(())
@@ -649,6 +686,36 @@ impl Capture for FfmpegCapture {
 }
 
 impl FfmpegCapture {
+    fn start_ffmpeg(&mut self, files: &SegmentFiles, log: &std::fs::File) -> Result<()> {
+        let mut ffmpeg = Command::new("ffmpeg");
+        ffmpeg.args(self.args(files)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log.try_clone()?);
+        self.child = Some(spawn_tied(ffmpeg).context("start ffmpeg")?);
+        Ok(())
+    }
+
+    /// Without `pactl` to ask first, waits a second for ffmpeg to give up on a mic it cannot open, which it does
+    /// at once. Gives why it did, from what it logged after `logged` bytes.
+    fn mic_refused(&mut self, logged: u64) -> Option<String> {
+        let until = Instant::now() + Duration::from_secs(1);
+        while self.child.as_mut()?.try_wait().ok()?.is_none() {
+            if Instant::now() > until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let log = std::fs::read(&self.log).ok()?;
+        let said = String::from_utf8_lossy(log.get(logged as usize..)?);
+        let mic = &self.cfg.mic;
+        // ffmpeg 7 names the input on a line of its own, and ffmpeg 6 before its error.
+        let named = said.lines().any(|l| l.trim() == format!("Error opening input file {mic}.") || l.starts_with(&format!("{mic}: ")));
+        if !named {
+            return None;
+        }
+        self.child = None;
+        let error = said.lines().find_map(|l| l.split_once("Error opening input: ").or_else(|| l.split_once(&format!("{mic}: ")))).map(|(_, e)| e.trim());
+        Some(format!("the microphone \"{}\" could not be opened ({})", self.cfg.mic_label, error.unwrap_or("ffmpeg gave no reason")))
+    }
+
     fn helper_args(&self, tracks: &[(&str, PathBuf)], t0: u64) -> Vec<String> {
         let c = &self.cfg;
         let mut args = vec!["capture".to_string()];
@@ -671,6 +738,9 @@ impl FfmpegCapture {
             "--exclude-pid".into(),
             std::process::id().to_string(),
         ]);
+        if !c.mic.is_empty() && c.fake_mic.is_none() {
+            args.extend(["--mic-device".into(), c.mic.clone()]);
+        }
         for (track, fifo) in tracks {
             args.push(format!("--{track}"));
             args.push(fifo.to_string_lossy().into_owned());
@@ -678,7 +748,8 @@ impl FfmpegCapture {
         args
     }
 
-    fn start_helper(&mut self, tracks: &[(&str, PathBuf)], t0: u64, log: std::fs::File) -> Result<()> {
+    /// Gives why the helper records silence for the mic, which it says when it is ready.
+    fn start_helper(&mut self, tracks: &[(&str, PathBuf)], t0: u64, log: std::fs::File) -> Result<Option<String>> {
         let mut cmd = Command::new(sck::helper());
         cmd.args(self.helper_args(tracks, t0));
         let mut child = cmd
@@ -697,7 +768,8 @@ impl FfmpegCapture {
         });
         // The first run may wait on the system's microphone prompt.
         let ready = rx.recv_timeout(Duration::from_secs(60)).unwrap_or_default();
-        if ready.trim() != "ready" {
+        let no_mic = ready.trim().strip_prefix("ready no-mic: ").map(str::to_owned);
+        if ready.trim() != "ready" && no_mic.is_none() {
             let _ = child.kill();
             let _ = child.wait();
             let log = std::fs::read_to_string(&self.log).unwrap_or_default();
@@ -705,7 +777,7 @@ impl FfmpegCapture {
             bail!("{}", why.trim_start_matches("showtell-sck: "));
         }
         self.helper = Some((child, stdin));
-        Ok(())
+        Ok(no_mic)
     }
 
     /// Closing stdin tells the helper to pad every track to now and exit, so
@@ -952,6 +1024,35 @@ mod tests {
         assert_eq!(ms.app.as_deref(), Some("Brave-browser"));
         assert_eq!(ms.title.as_deref(), Some("Checkout"));
         assert_eq!((ms.width_px, ms.height_px), (1441, 901));
+    }
+
+    #[test]
+    fn a_saved_mic_records_while_it_is_connected_and_the_default_does_when_it_is_gone() {
+        let f = SegmentFiles::in_dir(Path::new("/w"), 1, false);
+        let mic_input = |c: &CaptureConfig| {
+            let a = FfmpegCapture::new(c.clone(), "/w/log".into()).args(&f);
+            a.windows(2).filter(|w| w[0] == "-i").nth(1).map(|w| w[1].clone()).unwrap()
+        };
+        let shure = Mic { id: "alsa_input.usb-Shure_MV7-00.mono-fallback".into(), name: "alsa_input.usb-Shure_MV7-00.mono-fallback".into() };
+        let mut c = cfg(Backend::X11, false);
+        assert_eq!(c.choose_mic(Some(&shure), &[shure.clone()]), None);
+        assert_eq!((mic_input(&c), c.mic_label.as_str()), (shure.id.clone(), shure.name.as_str()));
+
+        let mut c = cfg(Backend::X11, false);
+        let said = c.choose_mic(Some(&shure), &[Mic { id: "mic".into(), name: "mic".into() }]);
+        assert_eq!(mic_input(&c), "default", "the system default records in its place");
+        assert_eq!(said.as_deref(), Some("The microphone \"alsa_input.usb-Shure_MV7-00.mono-fallback\" is not connected, so the system default records: default."));
+
+        // macOS names the device to the helper, and the default by naming none.
+        let tracks = vec![("video", PathBuf::from("/w/seg-001.video.fifo"))];
+        let mut c = cfg(Backend::ScreenCaptureKit, false);
+        (c.mic, c.mic_label) = (String::new(), "MacBook Pro Microphone".into());
+        assert!(!FfmpegCapture::new(c.clone(), "/w/log".into()).helper_args(&tracks, 1).contains(&"--mic-device".to_string()));
+        let yeti = Mic { id: "AppleUSBAudioEngine:Blue:Yeti:1".into(), name: "Yeti Stereo Microphone".into() };
+        c.choose_mic(Some(&yeti), &[yeti.clone()]);
+        let a = FfmpegCapture::new(c.clone(), "/w/log".into()).helper_args(&tracks, 1);
+        assert!(a.windows(2).any(|w| w[0] == "--mic-device" && w[1] == yeti.id), "{a:?}");
+        assert_eq!(c.mic_label, "Yeti Stereo Microphone");
     }
 
     #[test]

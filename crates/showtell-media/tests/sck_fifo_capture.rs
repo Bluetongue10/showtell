@@ -5,6 +5,10 @@ use std::time::Duration;
 
 /// Three seconds through the fake helper: (config, files, start µs, stop µs).
 fn capture(dir: &Path, fake_mic: Option<PathBuf>) -> (CaptureConfig, SegmentFiles, u64, u64) {
+    capture_with_mic(dir, fake_mic, "")
+}
+
+fn capture_with_mic(dir: &Path, fake_mic: Option<PathBuf>, mic: &str) -> (CaptureConfig, SegmentFiles, u64, u64) {
     std::fs::create_dir_all(dir).unwrap();
     std::env::set_var("SHOWTELL_SCK", Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-sck.py"));
     let cfg = CaptureConfig {
@@ -20,7 +24,7 @@ fn capture(dir: &Path, fake_mic: Option<PathBuf>) -> (CaptureConfig, SegmentFile
         height: 200,
         source_px: Some([640, 400]),
         fps: 30,
-        mic: String::new(),
+        mic: mic.into(),
         mic_label: "fake".into(),
         fake_mic,
         system: Some("fake system".into()),
@@ -79,6 +83,21 @@ fn screencapturekit_window_capture_uses_window_flag_and_produces_valid_segment()
     assert_eq!(ms.id.as_deref(), Some("4123"));
     assert_eq!(ms.app.as_deref(), Some("Safari"));
     assert_eq!(ms.title.as_deref(), Some("Checkout"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_microphone_the_helper_cannot_open_is_silence_and_the_segment_says_why() {
+    let dir = temp("sck-no-mic");
+    let (_, files, ..) = capture_with_mic(&dir, None, "gone");
+    assert_eq!(files.mic_missing.as_deref(), Some("the microphone \"gone\" is not connected"));
+    let (v0, v1) = ffmpeg::stream_span(&files.video, "v:0").unwrap().expect("the screen records on");
+    let (a0, a1) = ffmpeg::stream_span(&files.video, "a:0").unwrap().expect("the mic keeps its track");
+    assert!(v1 - v0 > 2.5 && a1 - a0 > 2.5, "screen {:.3} s, mic {:.3} s", v1 - v0, a1 - a0);
+    let live = std::fs::read(&files.live_mic).unwrap();
+    assert!(live.len() > 64_000 && live.iter().all(|&b| b == 0), "{} bytes of live mic, all silence", live.len());
+    let system = std::fs::read(files.live_system.as_ref().unwrap()).unwrap();
+    assert!(system.iter().any(|&b| b != 0), "the system audio still sounds");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

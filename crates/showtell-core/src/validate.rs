@@ -112,6 +112,7 @@ pub fn validate_bundle(dir: &Path) -> Report {
     if m.frames.len() > MAX_FRAMES {
         r.warnings.push(format!("{} frames; agents read at most {MAX_FRAMES} images per turn", m.frames.len()));
     }
+    r.warnings.extend(crate::readme::gaps(&m));
 
     let Some(t) = parse::<Transcript>(dir, &m.transcript.file, &mut r) else {
         return r;
@@ -249,7 +250,8 @@ mod tests {
             assert_eq!(m.screenshot_cadence, None);
             assert!(!serde_json::to_string(&m).unwrap().contains("screenshot_cadence"));
             let json = serde_json::to_string(&m).unwrap();
-            assert!(!["crop", "before_file", "also"].iter().any(|key| json.contains(&format!("\"{key}\""))), "{name}: a bundle from before requests gains no keys");
+            assert!(!["crop", "before_file", "also", "missing", "error"].iter().any(|key| json.contains(&format!("\"{key}\""))), "{name}: a bundle from before requests gains no keys");
+            assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
         }
     }
 

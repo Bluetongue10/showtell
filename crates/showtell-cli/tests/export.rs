@@ -31,6 +31,17 @@ fn with_close_ups(lib: &Lib) {
 }
 
 #[test]
+fn a_recording_without_words_says_why_in_the_issue() {
+    let lib = Lib::new();
+    lib.without_words("walkthrough.showtell");
+    let o = lib.run(&["export", WALK, "--gh-issue", "--out", "-"]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let said = "\nNo mic audio: the microphone \"USB Audio\" is not connected.\n\nNo transcript: transcription failed (the speech model could not be loaded). Processing the recording again fills it in.\n\n### Request 1, 0:05";
+    assert!(o.out.contains(said), "{}", o.out);
+    assert!(o.out.contains("Said: nothing within 2 s"), "{}", o.out);
+}
+
+#[test]
 fn markdown_has_each_request_with_its_words_and_a_picture_beside_it() {
     let lib = Lib::new();
     let out = lib.0.join("for the issue");

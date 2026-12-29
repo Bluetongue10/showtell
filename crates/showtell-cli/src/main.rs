@@ -313,7 +313,7 @@ fn cmd_record(
     }
     let id = importer::new_id();
     let (created_at, local_stamp) = importer::now_stamps();
-    let work_dir = pipeline::library_dir().join(".work").join(&id);
+    let work_dir = pipeline::work_dir(&id);
     std::fs::create_dir_all(&work_dir)?;
     let mode = if meeting { Mode::Meeting } else { Mode::Walkthrough };
     let title = format!("{} from the CLI", if meeting { "Meeting" } else { "Walkthrough" });

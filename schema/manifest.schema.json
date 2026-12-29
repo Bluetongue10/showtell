@@ -469,6 +469,13 @@
         "id": {
           "$ref": "#/definitions/TrackId"
         },
+        "missing": {
+          "description": "Why the device was not recorded, in all or part of the recording. `file` is silence there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sample_rate": {
           "type": "integer",
           "format": "uint32",
@@ -816,6 +823,13 @@
         "language"
       ],
       "properties": {
+        "error": {
+          "description": "Why transcription failed. `file` then has no words, and processing the recording again fills them in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "type": "string"
         },

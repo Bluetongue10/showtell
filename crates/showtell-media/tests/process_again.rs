@@ -46,7 +46,7 @@ fn manifest(changes: &[Ms]) -> Manifest {
         video: Video { file: "video.mp4".into(), width: 320, height: 180, fps: 30, overlay: Overlay::Burned, subtitles: None, extra: Default::default() },
         source: None,
         audio: Audio::default(),
-        transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word },
+        transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word, error: None },
         captions: None,
         imports: vec![],
         pauses: vec![],

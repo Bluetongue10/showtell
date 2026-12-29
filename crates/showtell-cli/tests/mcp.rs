@@ -725,6 +725,21 @@ fn pictures(brief: &[Value]) -> Vec<(Value, &Value)> {
 }
 
 #[test]
+fn a_brief_of_a_recording_without_words_says_why() {
+    let lib = Lib::new();
+    lib.without_words("walkthrough.showtell");
+    let mut c = Client::current(&lib);
+    let brief = c.ok("get_brief", json!({ "id": "walkthrough" }));
+    let timeline = text(&brief[1]);
+    for says in ["No mic audio: the microphone \"USB Audio\" is not connected.", "No transcript: transcription failed (the speech model could not be loaded).", "box a1 at (1112, 10)"] {
+        assert!(timeline.contains(says), "{says} is not in {timeline}");
+    }
+    assert!(!pictures(&brief).is_empty(), "the pictures still come");
+    let words = c.ok("get_transcript", json!({ "id": "walkthrough" }));
+    assert!(text(words.last().unwrap()).starts_with("No mic audio: "), "{words:?}");
+}
+
+#[test]
 fn the_brief_is_one_answer_that_stays_within_its_budget() {
     let lib = Lib::new();
     let mut c = Client::current(&lib);

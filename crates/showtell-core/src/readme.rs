@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::cadence::seconds;
 use crate::crop::crop_area;
 use crate::keyframes::REQUEST_WORDS_MS;
-use crate::model::{Annotation, Frame, FrameReason, Manifest, Ms, Transcript};
+use crate::model::{Annotation, Frame, FrameReason, Manifest, Ms, TrackId, Transcript};
 use crate::slice::Line;
 
 /// `m:ss`, or `h:mm:ss` from one hour.
@@ -49,6 +49,29 @@ pub fn describe_annotation(a: &Annotation) -> String {
             d
         }
     }
+}
+
+/// What the recording lacks and why, a sentence each: a device that was not recorded, and a transcript that
+/// failed. Its readers then know that silence is not the user saying nothing.
+pub fn gaps(m: &Manifest) -> Vec<String> {
+    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_owned();
+    let mut out: Vec<String> = m
+        .audio
+        .tracks
+        .iter()
+        .filter_map(|a| {
+            let device = match a.id {
+                TrackId::Mic => "mic",
+                TrackId::System => "system",
+                TrackId::Import => "imported",
+            };
+            Some(format!("No {device} audio: {}.", one_line(a.missing.as_deref()?)))
+        })
+        .collect();
+    if let Some(why) = &m.transcript.error {
+        out.push(format!("No transcript: transcription failed ({}). Processing the recording again fills it in.", one_line(why)));
+    }
+    out
 }
 
 /// One drawing group with what the speaker said around it and the pictures that show it. A
@@ -145,6 +168,9 @@ pub fn render_readme(m: &Manifest, t: &Transcript, bundle_dir: &Path) -> String 
         Some(model) => writeln!(out, "Transcript language: {language} ({model})."),
         None => writeln!(out, "Transcript language: {language}."),
     };
+    for gap in gaps(m) {
+        let _ = writeln!(out, "{gap}");
+    }
     out.push('\n');
 
     let reqs = requests(m, t);
@@ -354,6 +380,23 @@ mod tests {
         let readme = render_readme(&m, &t, &dir);
         assert!(!readme.contains("### Request") && !readme.contains("## Marks"), "{readme}");
         assert!(readme.contains("box a1 at (1112, 10), 136x52; arrow a2 from (900, 260) to (1120, 60)"), "the table still has the details: {readme}");
+    }
+
+    #[test]
+    fn a_recording_without_mic_audio_or_a_transcript_says_why() {
+        let (mut m, _, dir) = with_requests();
+        let t = Transcript::empty("und");
+        m.audio.tracks[0].missing = Some("the microphone \"USB Audio\" is not connected, from 0:04 to 0:21".into());
+        m.transcript.error = Some("load parakeet.gguf:\n  No such file or directory.".into());
+        let readme = render_readme(&m, &t, &dir);
+        assert!(
+            readme.contains("Transcript language: not known.\nNo mic audio: the microphone \"USB Audio\" is not connected, from 0:04 to 0:21.\nNo transcript: transcription failed (load parakeet.gguf: No such file or directory). Processing the recording again fills it in.\n\n"),
+            "{readme}"
+        );
+        assert!(readme.contains("### Request 1, 0:05 (5900 ms)\nDrew: box a1 at (1112, 10), 136x52\nSaid: nothing within 2 s\n"), "the drawings are all there: {readme}");
+        let (m, t) = crate::bundle::read_bundle(&dir).unwrap();
+        let readme = render_readme(&m, &t, &dir);
+        assert!(gaps(&m).is_empty() && !readme.contains("No mic audio") && !readme.contains("No transcript"), "a recording with everything has nothing to say about it");
     }
 
     #[test]

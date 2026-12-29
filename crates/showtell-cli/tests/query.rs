@@ -179,6 +179,21 @@ fn show_of_a_moment_has_its_words_drawings_and_frame() {
 }
 
 #[test]
+fn a_recording_without_words_says_why_where_an_agent_reads_it() {
+    let lib = Lib::new();
+    lib.without_words("walkthrough.showtell");
+    let said = "No mic audio: the microphone \"USB Audio\" is not connected.\nNo transcript: transcription failed (the speech model could not be loaded). Processing the recording again fills it in.\n";
+    let shown = lib.ok(&["show", "walkthrough"]);
+    assert!(shown.contains(&format!("UTC\n{said}Folder: LIB/walkthrough.showtell\n")), "{shown}");
+    assert!(shown.contains("box a1 at (1112, 10), 136x52") && shown.contains("frame f02.png a1"), "the drawings and frames are there: {shown}");
+    let words = lib.run(&["transcript", "walkthrough"]);
+    assert_eq!((words.code, words.out.as_str(), words.err.as_str()), (0, "", said.replace(".\nNo", ". No").as_str()));
+    let checked = lib.run(&["validate", lib.0.join("walkthrough.showtell").to_str().unwrap()]);
+    assert_eq!(checked.code, 0, "{}", checked.err);
+    assert!(checked.err.contains("warning: No transcript: transcription failed"), "{}", checked.err);
+}
+
+#[test]
 fn transcript_prints_a_slice_in_each_format() {
     let lib = Lib::new();
     let slice = ["transcript", "meeting", "--from", "0:10", "--to", "17000"];

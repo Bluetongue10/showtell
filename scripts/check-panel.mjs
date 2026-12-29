@@ -289,11 +289,11 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await press("Escape");
 	await evaluate(`document.activeElement.blur(), true`);
 	const reached = [];
-	for (let i = 0; i < 24; i++) {
+	for (let i = 0; i < 26; i++) {
 		await press("Tab");
 		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.className.split(" ")[0] || a.tagName); })()`));
 	}
-	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "system_audio", "live", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
+	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "mics", "system_audio", "live", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
 	check(need.every((n) => reached.includes(n)), `Tab reaches every setup control (missing: ${need.filter((n) => !reached.includes(n)).join(", ") || "none"})`);
 	await shot("fix5-keyboard-focus.png");
 
@@ -704,6 +704,58 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await open("index.html?phase=idle&override=/models/anything.gguf", SETUP);
 	row = await modelRowText();
 	check(row.sub === "SHOWTELL_MODEL: /models/anything.gguf", `models: SHOWTELL_MODEL is shown as what transcribes (${row.sub})`);
+
+	// The microphone: the rail names the one that records and offers Change, the dialog lists the system default and every
+	// microphone, a click saves the choice, and a saved one that is gone says so and what records instead.
+	const micRow = () => evaluate(`(() => { const r = [...document.querySelectorAll("#rows .rrow")].find((x) => x.querySelector(".rn")?.textContent === "Mic"); return r && { sub: r.querySelector(".rs").textContent, title: r.title, button: r.querySelector("button")?.textContent }; })()`);
+	const micDialog = () => evaluate(`(() => {
+		const modal = document.getElementById("modal");
+		const r = modal.querySelector(".retro")?.getBoundingClientRect();
+		return { open: modal.classList.contains("open") && !!modal.querySelector(".mics"),
+			rows: [...modal.querySelectorAll(".mrow")].map((r) => ({ id: r.dataset.mic, name: r.querySelector(".nm").textContent, tags: [...r.querySelectorAll(".tag")].map((t) => t.textContent), checked: r.getAttribute("aria-checked") === "true", off: r.disabled })),
+			inside: !!r && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth };
+	})()`);
+	const savedMics = async () => (await saved()).map((x) => x.mic);
+	for (const [w, h] of [[1280, 800], [960, 640]]) {
+		await viewport(w, h);
+		for (const extra of ["", "&mode=meeting&mic=gone"]) {
+			await open(`index.html?phase=idle${extra}`, SETUP);
+			const lay = await layout();
+			check(fits(lay).length === 0, `mic ${w}×${h}${extra}: the setup screen with the mic row still fits${fits(lay).map((o) => ` [${o}]`).join("")}`);
+		}
+	}
+	await viewport(960, 640);
+	await send("Emulation.setUserAgentOverride", { userAgent: MAC_UA });
+	await open("index.html?phase=idle", SETUP);
+	row = await micRow();
+	check(row?.sub === "MacBook Pro Microphone" && row.button === "Change", `mic: the rail names the system default and offers Change (${JSON.stringify(row)})`);
+	await shot("mic-rail.png");
+	await click('[data-act="mics"]');
+	await settle();
+	let md = await micDialog();
+	check(md.open && md.inside && md.rows.map((r) => r.name).join() === "System default,MacBook Pro Microphone,Shure MV7,Elgato Wave:3", `mic: the dialog lists the system default and then each microphone (${md.rows.map((r) => r.name)})`);
+	check(md.rows.filter((r) => r.checked).map((r) => r.name).join() === "System default", "mic: the system default is chosen at first");
+	await shot("mic-dialog.png");
+	await click('#modal [data-mic="AppleUSBAudioEngine:Shure:MV7:1"]');
+	await settle();
+	md = await micDialog();
+	check(md.rows.filter((r) => r.checked).map((r) => r.name).join() === "Shure MV7" && JSON.stringify((await savedMics()).at(-1)) === `{"id":"AppleUSBAudioEngine:Shure:MV7:1","name":"Shure MV7"}`, `mic: a click chooses a microphone and saves its id and name (${JSON.stringify((await savedMics()).at(-1))})`);
+	check((await micRow()).sub === "Shure MV7", "mic: the rail follows the choice");
+	await click('#modal [data-mic=""]');
+	await settle();
+	check((await savedMics()).at(-1) === null && (await micRow()).sub === "MacBook Pro Microphone", `mic: choosing the system default saves none (${JSON.stringify((await savedMics()).at(-1))})`);
+	await press("Escape");
+	check(!(await micDialog()).open && await evaluate(`document.activeElement?.dataset.act`) === "mics", "mic: Escape closes the dialog and gives the focus back to Change");
+	await open("index.html?phase=idle&mic=gone", SETUP);
+	row = await micRow();
+	check(row.sub === "Not connected: Yeti Stereo Microphone" && row.title === `The microphone "Yeti Stereo Microphone" is not connected, so the system default records: MacBook Pro Microphone.`, `mic: a saved microphone that is gone is named, with what records instead (${JSON.stringify(row)})`);
+	await click('[data-act="mics"]');
+	await settle();
+	md = await micDialog();
+	const gone = md.rows.at(-1);
+	check(gone.name === "Yeti Stereo Microphone" && gone.tags.join() === "Not connected" && gone.checked && gone.off, `mic: the dialog keeps the saved one, not connected and not to be clicked (${JSON.stringify(gone)})`);
+	await shot("mic-gone.png");
+	await press("Escape");
 	await send("Emulation.setUserAgentOverride", { userAgent: pageUA });
 	await viewport(1280, 800);
 
@@ -886,8 +938,9 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await settle();
 	}
 	const writes = await saved();
-	const FIELDS = "live,mode,overlay_layout,resolution,screenshot_cadence,source,system_audio";
-	const short = writes.filter((w) => Object.keys(w).sort().join() !== FIELDS || Object.values(w).some((x) => x == null));
+	// A null mic is the system default. Left out, the backend would reset a chosen one to it.
+	const FIELDS = "live,mic,mode,overlay_layout,resolution,screenshot_cadence,source,system_audio";
+	const short = writes.filter((w) => Object.keys(w).sort().join() !== FIELDS || Object.entries(w).some(([k, x]) => x == null && k !== "mic"));
 	check(short.length === 0 && writes.length === 9, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
 	check(writes.every((w) => w.screenshot_cadence === "lite"), `detail Light: it goes along with all ${writes.length} settings writes, from the mode to the picked window (${writes.map((w) => w.screenshot_cadence)})`);
 
@@ -963,6 +1016,27 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	g = await review();
 	check(g.below && (g.whole || g.scrolls), "review at 960×640: the prompt shows or scrolls, with Copy for agent under it");
 
+	// A recording without words says why under its title, and its saved capture can be transcribed again.
+	const RV = `!!document.getElementById("rv-preview")?.textContent`;
+	const gapsSeen = () => evaluate(`(() => { const g = document.querySelector(".rv-gaps"); return g && { lines: [...g.querySelectorAll("p")].map((p) => p.textContent), again: g.querySelector('[data-rv="transcribe"]')?.textContent ?? null, none: document.querySelector("#rv-list .none")?.textContent }; })()`);
+	const SAID = ['No mic audio: the microphone "USB Audio" is not connected, from 0:00 to 0:12.', "No transcript: transcription failed (the speech model could not be loaded: download parakeet-tdt-0.6b-v2: connection refused). Processing the recording again fills it in."];
+	check((await gapsSeen()) === null, "review: a recording with everything has no note about what it lacks");
+	for (const [w, h] of [[1280, 800], [960, 640]]) {
+		await viewport(w, h);
+		await open("index.html?phase=review&nowords", RV);
+		const gp = await gapsSeen();
+		check(gp?.lines.join("\n") === SAID.join("\n") && gp.again === "Transcribe again" && gp.none === "Transcription failed, so this recording has no words yet.", `review ${w}×${h}: a recording without words says why and offers Transcribe again (${JSON.stringify(gp)})`);
+		g = await review();
+		check(g.below && (g.whole || g.scrolls), `review ${w}×${h} without words: the prompt shows or scrolls, with Copy for agent under it`);
+		if (w === 960) await shot("mic-review.png");
+	}
+	await click('[data-rv="transcribe"]');
+	await settle();
+	const retried = await mock(`m.calls.filter((c) => c.cmd === "retry").map((c) => c.args)`);
+	check(JSON.stringify(retried) === `[{"path":"/home/kaito/Recordings/showtell/${REC}.showtell"}]` && await evaluate(`document.querySelector("main h1")?.textContent`) === "Processing", `review: Transcribe again processes the capture of this recording (${JSON.stringify(retried)})`);
+	await open("index.html?phase=review&nowords&gone", RV);
+	check((await gapsSeen())?.again === null, "review: without its capture, a recording without words cannot be transcribed again");
+
 	// 7. The capsule says in words when it fell back, and shows notices.
 	await viewport(760, 64);
 	const capsule = () => evaluate(`(() => {
@@ -985,6 +1059,21 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	}
 	await open("capsule.html?phase=recording", CAP);
 	check((await capsule()) === null, "capsule: nothing extra shows when the source is found and there is no notice");
+	// No mic audio: the chip says so and its tooltip why, and with every other warning the capsule still holds it all.
+	const chips = () => evaluate(`(() => {
+		const c = document.getElementById("cap").getBoundingClientRect();
+		const out = [...document.querySelectorAll("#controls > *")].filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.left < c.left - .5 || r.right > c.right + .5 || r.top < c.top - .5 || r.bottom > c.bottom + .5); });
+		return { chips: [...document.querySelectorAll("#cap .nocall")].map((n) => n.innerText.trim() + (n.title ? " | " + n.title : "")), out: out.map((el) => el.className) };
+	})()`);
+	await open("capsule.html?phase=recording&nomic", CAP);
+	let ch = await chips();
+	check(ch.chips.join() === "No mic audio | Nothing has come from the mic for 10 s. Check that it is on and not muted." && !ch.out.length, `capsule: a silent mic shows "No mic audio" with why (${ch.chips})`);
+	await shot("mic-capsule.png");
+	await open(`capsule.html?phase=recording&mode=meeting&nocall&nomic=${encodeURIComponent('the microphone "USB Audio" is not connected')}&notice=${encodeURIComponent('No mic audio: the microphone "USB Audio" is not connected. The screen records on.')}`, CAP);
+	ch = await chips();
+	const noticed = await capsule();
+	check(ch.chips.join() === 'No mic | the microphone "USB Audio" is not connected,No call audio' && !ch.out.length && noticed?.whole && noticed.inside, `capsule: no mic, no call audio and a notice all fit in 760×64 (${JSON.stringify(ch)}, ${JSON.stringify(noticed)})`);
+	await shot("mic-capsule-meeting.png");
 
 	// A recording that ended by itself is processed, and the panel says so until that has been read.
 	await viewport(1280, 800);

@@ -1,4 +1,5 @@
 import { invoke, fileUrl, mediaUrl, joinPath, fmtTime, esc } from "./api.js";
+import { icon } from "./icons.js";
 
 const NAMED_COLORS = ["var(--spk-a)", "var(--spk-b)", "var(--violet)", "var(--sky)", "var(--pink)"];
 const KIND_ICON = { ink: "pen", box: "box", arrow: "arrow", spotlight: "spotlight", mark: "flag" };
@@ -134,12 +135,16 @@ export async function renderReview(main, path, ctx) {
 	const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${fmtTime(f * dur)}</span>`).join("");
 
 	const captions = m.captions ? mediaUrl(joinPath(path, m.captions)) : "";
-	main.innerHTML = `<div class="review">
+	// What the recording lacks and why. Its saved capture can be transcribed again.
+	const again = m.transcript?.error && bundle.kept ? `<button class="btn ghost sm" data-rv="transcribe">Transcribe again</button>` : "";
+	const gaps = (bundle.gaps || []).length ? `<div class="src-warn rv-gaps" role="status">${icon("warn")}<div>${bundle.gaps.map((g) => `<p>${esc(g)}</p>`).join("")}</div>${again}</div>` : "";
+	main.innerHTML = `<div class="review ${gaps ? "has-gaps" : ""}">
 		<div class="rv-head">
 			<div class="tl">
 				<span class="label mint">Review · ready for your agent</span>
 				<input class="rv-title heading" id="rv-title" value="${esc(m.title)}" spellcheck="false" title="Click to rename">
 				<div class="meta">${metaTags}</div>
+				${gaps}
 			</div>
 			<button class="btn primary" data-act="idle"><span class="i i-rec" style="color:var(--rec)"></span>New recording</button>
 		</div>
@@ -229,7 +234,7 @@ export async function renderReview(main, path, ctx) {
 			html = segments.filter((g) => !q || g.text.toLowerCase().includes(q) || (spk[g.speaker]?.label || "").toLowerCase().includes(q)).map((g) => {
 				const tags = (bySegment.get(g) || []).map(inlineTag).join("");
 				return `<div class="row-t" data-seek="${g.start_ms}" data-s="${g.start_ms}" data-e="${g.end_ms}"><span class="tm">${fmtTime(g.start_ms)}</span><div><div class="who">${speakerTag(g.speaker)}</div><div class="tx">${highlight(g.text, q)}</div>${tags ? `<div class="refs">${tags}</div>` : ""}</div></div>`;
-			}).join("") || `<div class="none">${segments.length ? "No lines match." : "No transcript in this bundle. Attach one below the player."}</div>`;
+			}).join("") || `<div class="none">${segments.length ? "No lines match." : m.transcript?.error ? "Transcription failed, so this recording has no words yet." : "No transcript in this bundle. Attach one below the player."}</div>`;
 		} else if (view.tab === "annotations") {
 			html = anns.filter((a) => !q || `${a.kind} ${a.style || ""} ${a.label || ""} ${a.id}`.toLowerCase().includes(q)).map((a) => `
 				<div class="ann-row" data-seek="${annStart(a)}"><span class="tm">${fmtTime(annStart(a))}</span>
@@ -281,6 +286,8 @@ export async function renderReview(main, path, ctx) {
 		await ctx.call("copy_text", { text: $("rv-preview").textContent });
 		ctx.toast({ text: "Copied the prompt", detail: "paste it into your agent's chat" });
 	});
+
+	main.querySelector('[data-rv="transcribe"]')?.addEventListener("click", () => ctx.call("retry", { path }));
 
 	main.querySelector(".actions-row").addEventListener("click", async (e) => {
 		const act = e.target.closest("[data-rv]")?.dataset.rv;

@@ -28,6 +28,7 @@ def video(path):
     os.close(fd)
 
 def audio(path, hz):
+    """A tone, or silence at 0 Hz."""
     fd = os.open(path, os.O_WRONLY)
     n = 0
     while True:
@@ -42,13 +43,15 @@ def audio(path, hz):
             time.sleep(0.02)
     os.close(fd)
 
+# The helper records silence for a microphone it cannot open, and says why. Here "gone" is one.
+no_mic = opt.get("mic-device") == "gone"
 threads = [threading.Thread(target=video, args=(opt["video"],))]
-for track, hz in (("mic", 440), ("system", 660)):
+for track, hz in (("mic", 0 if no_mic else 440), ("system", 660)):
     if track in opt:
         threads.append(threading.Thread(target=audio, args=(opt[track], hz)))
 for t in threads:
     t.start()
-print("ready", flush=True)
+print('ready no-mic: the microphone "gone" is not connected' if no_mic else "ready", flush=True)
 sys.stdin.read()
 stop_at[0] = time.time()
 stop.set()

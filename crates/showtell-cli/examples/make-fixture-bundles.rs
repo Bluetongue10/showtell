@@ -66,7 +66,7 @@ fn manifest(id: &str, title: &str, mode: Mode, duration_ms: Ms, tracks: Vec<Audi
         video: Video { file: "video.mp4".into(), width: W, height: H, fps: 5, overlay: Overlay::Burned, subtitles: None, extra: Default::default() },
         source: Some(Source { kind: SourceKind::Display, name: ":12".into(), width_px: W, height_px: H, id: None, app: None, title: None }),
         audio: Audio { tracks },
-        transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word },
+        transcript: TranscriptRef { file: "transcript.json".into(), language: "en".into(), granularity: Granularity::Word, error: None },
         captions: Some("captions.vtt".into()),
         imports: vec![],
         pauses: vec![],
@@ -80,7 +80,7 @@ fn manifest(id: &str, title: &str, mode: Mode, duration_ms: Ms, tracks: Vec<Audi
 }
 
 fn audio_track(id: TrackId, file: &str, device: &str) -> AudioTrack {
-    AudioTrack { id, file: file.into(), device: device.into(), sample_rate: 16000, channels: 1 }
+    AudioTrack { id, file: file.into(), device: device.into(), sample_rate: 16000, channels: 1, missing: None }
 }
 
 /// A flat page mock-up: header bar, search field, login button, error banner.

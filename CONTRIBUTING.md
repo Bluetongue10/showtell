@@ -20,7 +20,7 @@ cargo fetch --locked && python3 scripts/make-notices.py --check
 cargo test --workspace --no-fail-fast
 ```
 
-Some tests need `ffmpeg`. On Linux the tests of `showtell check` also need `Xvfb` and the X tools `xrandr`, `xprop` and `xwininfo` (the `xvfb`, `x11-xserver-utils` and `x11-utils` packages on Debian and Ubuntu). They start private displays of their own.
+Some tests need `ffmpeg`. On Linux the tests of `showtell check` and the X11 capture tests also need `Xvfb` and the X tools `xrandr`, `xprop` and `xwininfo` (the `xvfb`, `x11-xserver-utils` and `x11-utils` packages on Debian and Ubuntu). The mic capture test also needs PulseAudio (`pulseaudio` and `pulseaudio-utils`). They start private displays and a private sound server of their own.
 
 If you add or update a Rust dependency, run `python3 scripts/make-notices.py` and commit the new `THIRD-PARTY-LICENSES.md`. If you change a type in `showtell-core`, regenerate the schemas (`showtell schema manifest > schema/manifest.schema.json`, and the same for `transcript`). A test fails when they are out of date.
 

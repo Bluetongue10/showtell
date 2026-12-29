@@ -13,7 +13,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 
 use showtell_core::library::{library_dir, reasons, said_around, Filter, FrameRow, Library, Listing, MarkRow, Moment, Named, QueryError, Recording};
-use showtell_core::readme::{clock, describe_annotation, requests};
+use showtell_core::readme::{clock, describe_annotation, gaps, requests};
 use showtell_core::slice::Line;
 use showtell_core::timecode::{format_time, parse_span, parse_time};
 use showtell_core::{captions, keyframes::WORDS_AROUND_MS, Annotation, Mode, Speaker, Transcript};
@@ -380,6 +380,9 @@ pub fn show_whole(rec: &Recording, json: bool) -> Result<String> {
 
     let id = &m.id;
     let mut out = format!("# {}\nRecording {id}, {}, {}, {}\n", m.title, clock(m.duration_ms), name(&m.mode), made(&m.created_at));
+    for gap in gaps(m) {
+        let _ = writeln!(out, "{gap}");
+    }
     if let Some(title) = m.source.as_ref().and_then(|s| s.title.as_ref()) {
         let _ = writeln!(out, "Window: {title}");
     }
@@ -451,7 +454,7 @@ fn transcript(lib: &Library, a: TranscriptArgs) -> Result<String> {
     let (from, to) = span(&rec, at.as_ref(), a.from, a.to)?;
     let t = said(&rec, &rec.transcript()?, from, to, &a.speaker)?;
     if t.segments.is_empty() {
-        eprintln!("nothing was said there");
+        eprintln!("{}", unsaid(&rec));
     }
     Ok(match if a.json { Format::Json } else { a.format } {
         Format::Text => transcript_text(&t),
@@ -459,6 +462,12 @@ fn transcript(lib: &Library, a: TranscriptArgs) -> Result<String> {
         Format::Srt => captions::render_srt(&t),
         Format::Json => serde_json::to_string(&transcript_slice(&rec, t))? + "\n",
     })
+}
+
+/// What an empty part of the speech means: nothing was said there, or the words were never made.
+pub fn unsaid(rec: &Recording) -> String {
+    let gaps = gaps(&rec.manifest);
+    if gaps.is_empty() { "nothing was said there".to_owned() } else { gaps.join(" ") }
 }
 
 /// The part of a recording to read: around its moment, or between two times.

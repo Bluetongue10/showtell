@@ -5,7 +5,7 @@
 use crate::ffmpeg::{self, rms_db};
 use crate::making::Unfinished;
 use crate::session::{to_annotations, RecordingSession, Timeline};
-use crate::transcribe::{Engine, RawWord, ENGINE};
+use crate::transcribe::{Engine, RawWord, ENGINE, UNDETERMINED};
 use showtell_core::*;
 use anyhow::Result;
 use serde::Serialize;
@@ -64,6 +64,11 @@ pub struct Failure {
 }
 
 pub use showtell_core::library::library_dir;
+
+/// Where a recording's capture is kept until its bundle is made, and after, so it can be processed again.
+pub fn work_dir(id: &str) -> PathBuf {
+    library_dir().join(".work").join(id)
+}
 
 /// A segment that was stopped before its first picture came has no video, as when Resume is clicked
 /// twice, and the process can die that early too. Such a segment is left out, and what happened in it
@@ -569,7 +574,25 @@ fn pick(
     (keyframes::select_frames(annotations, words, duration_ms, &changes, cadence.max_frames(), &same), used)
 }
 
-/// Make the bundle of a kept capture in `library`. Doing it again replaces that bundle.
+/// Why the mic is silence in the bundle, with where when that is not all of it, and whether any of it was recorded.
+fn mic_gaps(s: &RecordingSession, tl: &Timeline) -> (Option<String>, bool) {
+    let silent: Vec<(&str, Ms, Ms)> = tl
+        .segments
+        .iter()
+        .zip(&tl.spans)
+        .filter_map(|(&i, &(v0, stop, off))| Some((s.segments[i].files.mic_missing.as_deref()?, off, off + (stop - v0) / 1000)))
+        .collect();
+    let heard = silent.len() < tl.segments.len();
+    let Some(&(why, ..)) = silent.first() else { return (None, heard) };
+    if !heard {
+        return (Some(why.to_owned()), heard);
+    }
+    let when: Vec<String> = silent.iter().map(|&(_, from, to)| format!("from {} to {}", fmt_mss(from), fmt_mss(to))).collect();
+    (Some(format!("{why}, {}", when.join(" and "))), heard)
+}
+
+/// Make the bundle of a kept capture in `library`. Doing it again replaces that bundle. When transcription fails, the
+/// bundle has no words and says why, and doing it again fills them in.
 pub fn process(
     engine: &dyn Fn() -> Result<Engine>,
     s: &RecordingSession,
@@ -618,16 +641,26 @@ pub fn process(
         p.steps[0].detail += &format!(" · video ended {short} early, last frame held");
     }
 
-    let (tracks, model_id, fallback_language) = step!(1, (|| {
+    let (mic_missing, mic_heard) = mic_gaps(s, &tl);
+    let mut inputs = vec![];
+    if mic_heard {
+        inputs.push((TrackId::Mic, "you", dir.join("audio/mic.wav")));
+    }
+    if s.cfg.system.is_some() {
+        inputs.push((TrackId::System, "call", dir.join("audio/system.wav")));
+    }
+    p.steps[1].status = StepStatus::Running;
+    p.progress = 1.0 / STEPS.len() as f32;
+    report(&p);
+    let heard = (|| -> Result<_> {
+        if inputs.is_empty() {
+            return Ok((vec![], None, UNDETERMINED));
+        }
         let engine = engine()?;
         let mut tracks = vec![];
-        let mut inputs = vec![(TrackId::Mic, "you", dir.join("audio/mic.wav"))];
-        if s.cfg.system.is_some() {
-            inputs.push((TrackId::System, "call", dir.join("audio/system.wav")));
-        }
         let n = inputs.len() as f32;
-        for (i, (track, speaker, wav)) in inputs.into_iter().enumerate() {
-            let pcm = ffmpeg::read_wav16k(&wav)?;
+        for (i, (track, speaker, wav)) in inputs.iter().enumerate() {
+            let pcm = ffmpeg::read_wav16k(wav)?;
             let mut session = engine.session()?;
             let words = session.transcribe(&pcm, |f| {
                 p.steps[1].detail = format!("{}%", (((i as f32 + f) / n) * 100.0) as u32);
@@ -636,24 +669,41 @@ pub fn process(
                 p.eta_s = Some((el / p.progress.max(0.05) - el).max(0.0) as u32);
                 report(&p);
             })?;
-            tracks.push(TrackWords { track, speaker, words, pcm, language: session.language() });
+            tracks.push(TrackWords { track: *track, speaker, words, pcm, language: session.language() });
         }
-        Ok((tracks, engine.model_id().to_string(), engine.fallback_language()))
-    })());
-    p.steps[1].detail = format!("{} s audio", tl.duration_ms() / 1000);
+        Ok((tracks, Some(engine.model_id().to_string()), engine.fallback_language()))
+    })();
+    // Without words the drawings and frames still reach the agent, so a failure here does not stop the bundle.
+    let (tracks, model_id, fallback_language, transcript_error) = match heard {
+        Ok((tracks, model_id, language)) => {
+            p.steps[1].status = StepStatus::Done;
+            p.steps[1].detail = format!("{} s audio", tl.duration_ms() / 1000);
+            (tracks, model_id, language, None)
+        }
+        Err(e) => {
+            eprintln!("showtell: warning: the bundle has no transcript: {e:#}");
+            p.steps[1].status = StepStatus::Failed;
+            p.steps[1].detail = format!("{e:#}");
+            report(&p);
+            (vec![], None, UNDETERMINED, Some(format!("{e:#}")))
+        }
+    };
 
     let (mut transcript, dropped) = step!(2, Ok(merge_and_dedupe(tracks, fallback_language)));
     p.steps[2].detail = format!("{} words · {} echoes dropped", transcript.words.len(), dropped);
-    transcript.speakers.push(Speaker { id: "you".into(), label: "You".into(), source: SpeakerSource::Mic });
-    transcript.tracks.push(TranscriptTrack {
-        id: TrackId::Mic, origin: Origin::OnDevice, audio: Some("audio/mic.wav".into()),
-        engine: Some(ENGINE.into()), model: Some(model_id.clone()), file: None, used_for: None,
-    });
+    let engine_used = model_id.as_ref().map(|_| ENGINE.to_string());
+    if mic_heard {
+        transcript.speakers.push(Speaker { id: "you".into(), label: "You".into(), source: SpeakerSource::Mic });
+        transcript.tracks.push(TranscriptTrack {
+            id: TrackId::Mic, origin: Origin::OnDevice, audio: Some("audio/mic.wav".into()),
+            engine: engine_used.clone(), model: model_id.clone(), file: None, used_for: None,
+        });
+    }
     if s.cfg.system.is_some() {
         transcript.speakers.push(Speaker { id: "call".into(), label: "Call".into(), source: SpeakerSource::System });
         transcript.tracks.push(TranscriptTrack {
             id: TrackId::System, origin: Origin::OnDevice, audio: Some("audio/system.wav".into()),
-            engine: Some(ENGINE.into()), model: Some(model_id.clone()), file: None, used_for: None,
+            engine: engine_used.clone(), model: model_id.clone(), file: None, used_for: None,
         });
     }
 
@@ -672,10 +722,10 @@ pub fn process(
     p.steps[3].detail = format!("{} frames · {found}", frames.len());
 
     let mut audio_tracks = vec![AudioTrack {
-        id: TrackId::Mic, file: "audio/mic.wav".into(), device: s.cfg.mic_label.clone(), sample_rate: 16000, channels: 1,
+        id: TrackId::Mic, file: "audio/mic.wav".into(), device: s.cfg.mic_label.clone(), sample_rate: 16000, channels: 1, missing: mic_missing,
     }];
     if let Some(sys) = &s.cfg.system {
-        audio_tracks.push(AudioTrack { id: TrackId::System, file: "audio/system.wav".into(), device: sys.clone(), sample_rate: 16000, channels: 1 });
+        audio_tracks.push(AudioTrack { id: TrackId::System, file: "audio/system.wav".into(), device: sys.clone(), sample_rate: 16000, channels: 1, missing: None });
     }
     let mut m = Manifest {
         schema: BUNDLE_SCHEMA.into(),
@@ -688,7 +738,7 @@ pub fn process(
         video: Video { file: "video.mp4".into(), width: s.cfg.width, height: s.cfg.height, fps: s.cfg.fps, overlay: s.cfg.backend.overlay(), subtitles: None, extra: Default::default() },
         source: Some(s.cfg.manifest_source()),
         audio: Audio { tracks: audio_tracks },
-        transcript: TranscriptRef { file: "transcript.json".into(), language: transcript.language.clone(), granularity: Granularity::Word },
+        transcript: TranscriptRef { file: "transcript.json".into(), language: transcript.language.clone(), granularity: Granularity::Word, error: transcript_error },
         captions: None,
         imports: vec![],
         pauses: tl.pauses(),

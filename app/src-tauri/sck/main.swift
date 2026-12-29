@@ -1,15 +1,17 @@
 // showtell-sck: the macOS capture source for showtell.
 //
-//   showtell-sck info [--exclude-pid PID]     JSON with permissions, microphone, displays and windows
+//   showtell-sck info [--exclude-pid PID]     JSON with permissions, microphones, displays and windows
 //   showtell-sck request [--exclude-pid PID]  ask for Screen Recording and Microphone access, then print info
 //   showtell-sck capture (--display ID | --window ID) --width W --height H --fps N --start-us T0
-//                        --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID]
+//                        --video FIFO [--mic FIFO [--mic-device ID]] [--system FIFO] [--exclude-pid PID]
 //   showtell-sck still (--display ID | --window ID) --width W --height H [--exclude-pid PID]
 //
 // capture writes raw NV12 frames at a constant rate starting at wall time T0, and
 // 48 kHz mono s16le audio placed by sample position from T0. ffmpeg reads each FIFO
 // with -itsoffset T0, so every track lands on the same wall clock as the rest of
 // showtell. Closing stdin stops the capture; the tracks are padded to that moment.
+// It prints "ready" once it records. A microphone it cannot record is silence, and
+// then the line is "ready no-mic: " and why.
 //
 // still prints one image for the setup screen's live preview: the line "showtell-still W H"
 // and then W*H BGRA pixels, shrunk to W x H by ScreenCaptureKit. It exits with status 4 when
@@ -163,12 +165,25 @@ func shareableWindows(geoms: [DisplayGeom], excludePid: Int32?) -> [[String: Any
     return result
 }
 
+/// Every microphone, by its device's unique ID.
+func microphones() -> [[String: Any]] {
+    let types: [AVCaptureDevice.DeviceType]
+    if #available(macOS 14.0, *) {
+        types = [.microphone, .external]
+    } else {
+        types = [.builtInMicrophone, .externalUnknown]
+    }
+    let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .audio, position: .unspecified).devices
+    return found.map { ["id": $0.uniqueID, "name": $0.localizedName] }
+}
+
 func info(excludePid: Int32? = nil) -> [String: Any] {
     let (displayList, geoms) = displayGeoms()
     return [
         "screen": CGPreflightScreenCaptureAccess(),
         "mic": micStatus(),
         "mic_name": AVCaptureDevice.default(for: .audio)?.localizedName ?? "",
+        "mics": microphones(),
         "displays": displayList,
         "windows": shareableWindows(geoms: geoms, excludePid: excludePid),
     ]
@@ -442,6 +457,37 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAudioD
     }
 }
 
+/// A session that records the microphone `deviceID`, or the default one without it. Else why there is none.
+func micSession(deviceID: String?, delegate: Capture) -> (AVCaptureSession?, String?) {
+    if !requestMic() {
+        return (nil, "microphone permission is off for showtell; turn it on in System Settings > Privacy & Security > Microphone")
+    }
+    let device: AVCaptureDevice?
+    if let id = deviceID {
+        device = AVCaptureDevice(uniqueID: id)
+    } else {
+        device = AVCaptureDevice.default(for: .audio)
+    }
+    guard let dev = device else {
+        return (nil, deviceID == nil ? "no microphone was found" : "the chosen microphone is not connected")
+    }
+    let s = AVCaptureSession()
+    do {
+        s.addInput(try AVCaptureDeviceInput(device: dev))
+    } catch {
+        return (nil, "the microphone \(dev.localizedName) could not be opened (\(error.localizedDescription))")
+    }
+    let out = AVCaptureAudioDataOutput()
+    out.audioSettings = [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false,
+    ]
+    out.setSampleBufferDelegate(delegate, queue: DispatchQueue(label: "showtell.mic.in"))
+    s.addOutput(out)
+    return (s, nil)
+}
+
 func arg(_ name: String, _ args: [String]) -> String? {
     guard let i = args.firstIndex(of: "--" + name), i + 1 < args.count else { return nil }
     return args[i + 1]
@@ -471,27 +517,12 @@ func capture(_ args: [String]) {
 
     let cap = Capture()
     var session: AVCaptureSession?
+    var noMic: String?
     if let micPath = arg("mic", args) {
-        if !requestMic() {
-            fail("Microphone permission is off for showtell. Turn it on in System Settings > Privacy & Security > Microphone.")
-        }
-        guard let dev = AVCaptureDevice.default(for: .audio) else { fail("no microphone found") }
-        let s = AVCaptureSession()
-        do {
-            s.addInput(try AVCaptureDeviceInput(device: dev))
-        } catch {
-            fail("open microphone \(dev.localizedName): \(error.localizedDescription)")
-        }
-        let out = AVCaptureAudioDataOutput()
-        out.audioSettings = [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
-        out.setSampleBufferDelegate(cap, queue: DispatchQueue(label: "showtell.mic.in"))
-        s.addOutput(out)
+        // Without a session the sink pads the track with silence, and the screen records on.
+        (session, noMic) = micSession(deviceID: arg("mic-device", args), delegate: cap)
+        if let why = noMic { log("no mic audio: \(why)") }
         cap.mic = AudioSink(path: micPath, label: "mic", t0: t0)
-        session = s
     }
     cap.video = VideoSink(path: need("video"), width: width, height: height, fps: fps, t0: t0)
     let systemPath = arg("system", args)
@@ -554,7 +585,7 @@ func capture(_ args: [String]) {
     }
     started.wait()
     session?.startRunning()
-    print("ready")
+    print(noMic.map { "ready no-mic: \($0)" } ?? "ready")
 
     _ = FileHandle.standardInput.readDataToEndOfFile()
     let stop = wallNow()
@@ -732,5 +763,5 @@ case "capture":
 case "still":
     still(rest)
 default:
-    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID] [--no-cursor]")
+    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO [--mic-device ID]] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID] [--no-cursor]")
 }

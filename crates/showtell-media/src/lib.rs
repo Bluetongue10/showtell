@@ -4,6 +4,7 @@ pub mod ffmpeg;
 pub mod importer;
 pub mod live;
 pub mod making;
+pub mod mics;
 pub mod models;
 pub mod pipeline;
 pub mod preview;

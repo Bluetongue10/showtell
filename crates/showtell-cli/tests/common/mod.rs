@@ -53,6 +53,18 @@ impl Lib {
         write_bundle_files(&self.0.join(name), &m, &t).unwrap();
     }
 
+    /// Makes the fixture `name` a recording whose mic was not connected and whose transcription failed.
+    pub fn without_words(&self, name: &str) {
+        let dir = self.0.join(name);
+        let (mut m, _) = read_bundle(&dir).unwrap();
+        m.audio.tracks[0].missing = Some("the microphone \"USB Audio\" is not connected".into());
+        m.transcript.error = Some("the speech model could not be loaded".into());
+        for f in &mut m.frames {
+            f.words = None;
+        }
+        write_bundle_files(&dir, &m, &showtell_core::Transcript::empty("und")).unwrap();
+    }
+
     /// Adds a recording with a drawing of a kind that this version does not know, as a newer
     /// showtell might write.
     pub fn add_unreadable(&self, name: &str, edit: impl FnOnce(&mut Manifest)) {

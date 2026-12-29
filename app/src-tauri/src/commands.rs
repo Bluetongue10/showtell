@@ -6,7 +6,8 @@ use showtell_core::library::{QueryError, Recording};
 use showtell_core::{align, attach, bundle, import, Annotation, Import, SourceKind};
 use showtell_media::capture::{CaptureConfig, Probe, Resolution};
 use showtell_media::models::{Models, NewModel};
-use showtell_media::pipeline::library_dir;
+use showtell_media::pipeline::{self, library_dir};
+use showtell_media::session::RecordingSession;
 use showtell_media::recorder::{Input, Phase};
 use showtell_media::sources::{self, DiscoveredSources};
 
@@ -184,7 +185,10 @@ pub fn get_setup(app: AppHandle) -> Value {
     let probe = Probe::take();
     let env_display = std::env::var("SHOWTELL_DISPLAY").ok();
     let resolved = probe.as_ref().ok().and_then(|p| sources::resolve_source(&p.sources, &settings.source, env_display.as_deref()).ok());
-    let cfg = probe.as_ref().ok().and_then(|p| CaptureConfig::from_probe(p, &settings.source, true, settings.resolution, false).ok()).map(|(c, _)| c);
+    let mut cfg = probe.as_ref().ok().and_then(|p| CaptureConfig::from_probe(p, &settings.source, true, settings.resolution, false).ok()).map(|(c, _)| c);
+    let mics = probe.as_ref().map(|p| p.mics.clone()).unwrap_or_default();
+    let default_mic = cfg.as_ref().map(|c| c.mic_label.clone());
+    let mic_fallback = cfg.as_mut().and_then(|c| c.choose_mic(settings.mic.as_ref(), &mics));
     let (kind, id, name, w, h, (sw, sh), fallback) = match &resolved {
         Some(res) => {
             let (pw, ph) = res.target.pixel_size();
@@ -212,7 +216,7 @@ pub fn get_setup(app: AppHandle) -> Value {
         },
         "sources": sources_json(probe.as_ref().map(|p| &p.sources)),
         "source_fallback": fallback,
-        "mic": { "device": cfg.as_ref().map(|c| c.mic_label.clone()).unwrap_or_default() },
+        "mic": { "device": cfg.as_ref().map(|c| c.mic_label.clone()).unwrap_or_default(), "default": default_mic, "devices": mics, "fallback": mic_fallback },
         "system": { "device": cfg.as_ref().and_then(|c| c.system.clone()).unwrap_or_default() },
         "transcriber": { "engine": showtell_media::transcribe::ENGINE, "model": models_json()["transcribes_with"], "backend": if cfg!(target_os = "macos") { "metal" } else { "cpu" } },
         "models": models_json(),
@@ -355,10 +359,18 @@ pub fn open_bundle(app: AppHandle, path: String) -> R<()> {
     Ok(())
 }
 
+/// A recording, what it lacks and why, and whether the capture it was made from is still there to process again.
 #[tauri::command(async)]
 pub fn load_bundle(path: String) -> R<Value> {
     let (m, t) = bundle::read_bundle(Path::new(&path)).map_err(e)?;
-    Ok(json!({ "path": path, "manifest": m, "transcript": t }))
+    let kept = kept_capture(&m.id).is_some();
+    Ok(json!({ "path": path, "manifest": m, "transcript": t, "gaps": showtell_core::readme::gaps(&m), "kept": kept }))
+}
+
+/// The work folder of the recording `id`, while it still holds the capture.
+fn kept_capture(id: &str) -> Option<PathBuf> {
+    let dir = pipeline::work_dir(id);
+    RecordingSession::load(&dir).ok().filter(|s| s.id == id).map(|_| dir)
 }
 
 #[tauri::command]
@@ -393,9 +405,16 @@ pub fn mark(app: AppHandle, at: Option<[i32; 2]>) -> bool {
 pub fn go_idle(app: AppHandle) -> bool {
     dispatch(&app, Input::GoIdle)
 }
+/// Process the saved capture again: the one that failed, or the one of the recording at `path`, as when its
+/// transcription failed.
 #[tauri::command]
-pub fn retry(app: AppHandle) -> bool {
-    dispatch(&app, Input::Retry)
+pub fn retry(app: AppHandle, path: Option<String>) -> R<bool> {
+    if let Some(path) = path {
+        let (m, _) = bundle::read_bundle(Path::new(&path)).map_err(e)?;
+        let dir = kept_capture(&m.id).ok_or("The capture of this recording is gone, so it cannot be processed again.")?;
+        core(&app).lock().unwrap().last_session_dir = Some(dir);
+    }
+    Ok(dispatch(&app, Input::Retry))
 }
 #[tauri::command]
 pub fn draw_ready(window: tauri::WebviewWindow) {

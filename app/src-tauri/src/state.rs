@@ -2,6 +2,7 @@ use crate::shortcuts::Shortcuts;
 use showtell_core::{Cadence, Mode};
 use showtell_media::capture::{wall_us, FfmpegCapture, Resolution};
 use showtell_media::live::{LiveHandle, LiveSource};
+use showtell_media::mics::Mic;
 use showtell_media::pipeline::Progress;
 use showtell_media::recorder::Phase;
 use showtell_media::session::RecordingSession;
@@ -26,6 +27,9 @@ pub struct Settings {
     pub screenshot_cadence: Cadence,
     #[serde(default)]
     pub shortcuts: Shortcuts,
+    /// The microphone to record. `None` is the system default.
+    #[serde(default)]
+    pub mic: Option<Mic>,
 }
 
 impl Default for Settings {
@@ -39,6 +43,7 @@ impl Default for Settings {
             source: SourceSelection::default(),
             screenshot_cadence: Cadence::default(),
             shortcuts: Shortcuts::default(),
+            mic: None,
         }
     }
 }
@@ -101,6 +106,8 @@ pub struct AppState {
     pub elapsed_ms: u64,
     pub levels: Levels,
     pub no_call_audio: bool,
+    /// Why the mic is not heard while recording: it could not be recorded, or nothing came from it for 10 s.
+    pub no_mic_audio: Option<String>,
     pub overlay_visible: bool,
     pub source_name: Option<String>,
     pub source_fallback: Option<String>,
@@ -125,6 +132,7 @@ pub struct Recording {
     pub live: Option<LiveHandle>,
     pub live_src: Arc<Mutex<LiveSource>>,
     pub last_call_sound_us: u64,
+    pub last_mic_sound_us: u64,
     /// When the ticker last looked for showtell's own windows.
     pub last_look_us: u64,
     /// How many drawings are done.
@@ -148,6 +156,7 @@ pub struct Core {
     pub rec: Option<Recording>,
     pub levels: Levels,
     pub no_call_audio: bool,
+    pub no_mic_audio: Option<String>,
     pub overlay_visible: bool,
     pub active_source_name: Option<String>,
     pub source_fallback: Option<String>,
@@ -171,6 +180,7 @@ impl Core {
             rec: None,
             levels: Levels { mic: 0.0, system: 0.0 },
             no_call_audio: false,
+            no_mic_audio: None,
             overlay_visible: true,
             active_source_name: None,
             source_fallback: None,
@@ -200,6 +210,7 @@ impl Core {
             elapsed_ms: self.rec.as_ref().map(|r| r.elapsed_ms()).unwrap_or(0),
             levels: self.levels.clone(),
             no_call_audio: self.no_call_audio,
+            no_mic_audio: self.no_mic_audio.clone(),
             overlay_visible: self.overlay_visible,
             source_name: self.rec.as_ref().map(|r| r.session.cfg.source_name()).or_else(|| self.active_source_name.clone()),
             source_fallback: self.source_fallback.clone(),
@@ -267,6 +278,16 @@ mod tests {
             let back: Settings = serde_json::from_value(v).unwrap();
             assert_eq!(back.screenshot_cadence, s.screenshot_cadence);
         }
+    }
+
+    #[test]
+    fn the_chosen_mic_survives_a_restart_and_old_files_get_the_default() {
+        let chosen = Settings { mic: Some(Mic { id: "alsa_input.usb-Shure_MV7".into(), name: "Shure MV7".into() }), ..Default::default() };
+        assert_eq!(Settings::read(&serde_json::to_vec(&chosen).unwrap()).mic, chosen.mic);
+        let old = Settings::read(br#"{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"caption","resolution":"720p"}"#);
+        assert_eq!((old.mic, old.mode), (None, Mode::Meeting), "the system default");
+        let odd = Settings::read(br#"{"mode":"meeting","mic":"USB"}"#);
+        assert_eq!((odd.mic, odd.mode), (None, Mode::Meeting), "a mic this version cannot read costs only itself");
     }
 
     #[test]

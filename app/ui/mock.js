@@ -75,7 +75,25 @@ const settings = {
 	resolution: params.get("resolution") || "1080p",
 	source: { kind: "display" },
 	screenshot_cadence: params.get("cadence") || "balanced",
+	mic: null,
 };
+
+/** The microphones as the backend lists them. `?mic=shure` saves one that is connected, `?mic=gone` one that is not. */
+const MICS = [
+	{ id: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone" },
+	{ id: "AppleUSBAudioEngine:Shure:MV7:1", name: "Shure MV7" },
+	{ id: "AppleUSBAudioEngine:Elgato:Wave3:2", name: "Elgato Wave:3" },
+];
+const DEFAULT_MIC = MICS[0].name;
+if (params.get("mic") === "shure") settings.mic = { ...MICS[1] };
+if (params.get("mic") === "gone") settings.mic = { id: "AppleUSBAudioEngine:Blue:Yeti:3", name: "Yeti Stereo Microphone" };
+/** `mics::resolve`: the saved microphone while it is connected, else the default and the sentence that says so. */
+function micJson() {
+	const saved = settings.mic;
+	const hit = saved && MICS.find((m) => m.id === saved.id);
+	const fallback = saved && !hit ? `The microphone "${saved.name}" is not connected, so the system default records: ${DEFAULT_MIC}.` : null;
+	return { device: hit ? hit.name : DEFAULT_MIC, default: DEFAULT_MIC, devices: MICS, fallback };
+}
 
 /** The backend's rule for a cadence: a name, or 0.2 to 10 seconds, always as a string. Returns it as the backend saves it, or throws. */
 function parseCadence(value) {
@@ -89,11 +107,12 @@ function parseCadence(value) {
 }
 
 /** Settings as the backend reads them: the whole object, with a default for a missing size, source or cadence only. */
-function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced" }) {
+function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced", mic = null }) {
 	for (const [name, value] of Object.entries({ mode, system_audio, live, overlay_layout })) {
 		if (value === undefined) throw `invalid args \`settings\` for command \`set_settings\`: missing field \`${name}\``;
 	}
-	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence) };
+	if (mic !== null && (typeof mic?.id !== "string" || typeof mic?.name !== "string")) throw "invalid args `settings` for command `set_settings`: mic needs an id and a name";
+	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence), mic };
 }
 
 const sources = {
@@ -138,6 +157,18 @@ if (params.get("sel") === "gonedisp") settings.source = { kind: "display", id: "
 if (params.has("sel") && !params.get("sel").startsWith("gone")) {
 	const id = params.get("sel").slice(1), { app, title } = sources.windows.find((w) => w.id === id) ?? {};
 	settings.source = params.get("sel").startsWith("w") ? { kind: "window", id, app, title } : { kind: "display", id };
+}
+// ?nowords is a recording whose mic was not connected and whose transcription failed, and ?gone one whose capture is gone too.
+if (params.has("nowords")) {
+	manifest.audio.tracks[0].missing = "the microphone \"USB Audio\" is not connected, from 0:00 to 0:12";
+	manifest.transcript.error = "the speech model could not be loaded: download parakeet-tdt-0.6b-v2: connection refused";
+	transcript.segments = [];
+}
+/** `readme::gaps`: what the recording lacks and why. */
+function gaps() {
+	const out = manifest.audio.tracks.filter((t) => t.missing).map((t) => `No ${t.id} audio: ${t.missing}.`);
+	if (manifest.transcript.error) out.push(`No transcript: transcription failed (${manifest.transcript.error}). Processing the recording again fills it in.`);
+	return out;
 }
 if (params.has("longsrc")) manifest.source = { kind: "window", id: "7001", name: "Google Chrome — Pull request #4821: Refactor the capture pipeline so that drawings stay aligned with the recorded window across monitors — GitHub", width_px: 2880, height_px: 1800 };
 
@@ -195,7 +226,6 @@ const setup = {
 		resolutions: [{ id: "native", width: 2880, height: 1800 }, { id: "1080p", width: 1920, height: 1200 }, { id: "720p", width: 1280, height: 800 }],
 	},
 	sources,
-	mic: { device: "USB Audio · Shure MV7" },
 	system: { device: "Built-in Audio Analog Stereo (monitor)" },
 	transcriber: { engine: "transcribe.cpp 0.6.0", model: "parakeet-tdt-0.6b-v2", backend: "cpu" },
 	library_dir: "/home/kaito/Recordings/showtell",
@@ -271,6 +301,7 @@ const state = {
 	source_fallback: ["countdown", "recording", "drawing", "paused"].includes(phase) ? sourceFallback() : null,
 	notice: params.get("notice"),
 	no_call_audio: params.has("nocall"),
+	no_mic_audio: params.has("nomic") ? params.get("nomic") || "Nothing has come from the mic for 10 s. Check that it is on and not muted." : null,
 	system_audio: settings.system_audio,
 	overlay_visible: settings.live,
 	transcriber_ready: true,
@@ -355,7 +386,7 @@ const handlers = {
 	get_state: () => state,
 	get_setup: () => {
 		const models = modelsJson();
-		return { ...setup, models, transcriber: { ...setup.transcriber, model: models.transcribes_with }, source_fallback: sourceFallback() };
+		return { ...setup, mic: micJson(), models, transcriber: { ...setup.transcriber, model: models.transcribes_with }, source_fallback: sourceFallback() };
 	},
 	list_models: () => modelsJson(),
 	set_model: ({ id }) => {
@@ -400,7 +431,7 @@ const handlers = {
 	hold_shortcuts: () => {},
 	list_library: () => library,
 	open_bundle: ({ path }) => setPhase("review", { review_path: path }),
-	load_bundle: ({ path }) => ({ path, manifest, transcript }),
+	load_bundle: ({ path }) => ({ path, manifest, transcript, gaps: gaps(), kept: !params.has("gone") }),
 	start_recording: () => setPhase("countdown", { countdown: 3, elapsed_ms: 0, source_name: sourceName(), source_fallback: sourceFallback() }),
 	stop_recording: () => setPhase("processing"),
 	toggle_pause: () => setPhase(state.phase === "paused" ? "recording" : "paused"),
