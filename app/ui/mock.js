@@ -1,3 +1,5 @@
+import { findWindow, windowLabel } from "./sources.js";
+
 const params = new URLSearchParams(location.search);
 const BUNDLE = "/home/kaito/Recordings/showtell/2026-12-16_2231_checkout-sync.showtell";
 
@@ -77,6 +79,7 @@ const settings = {
 	screenshot_cadence: params.get("cadence") || "balanced",
 	mic: null,
 	steps: true,
+	countdown_s: params.has("countdown") ? Number(params.get("countdown")) : 3,
 };
 
 /** The microphones as the backend lists them. `?mic=shure` saves one that is connected, `?mic=gone` one that is not. */
@@ -107,13 +110,14 @@ function parseCadence(value) {
 	return String(ms / 1000);
 }
 
-/** Settings as the backend reads them: the whole object, with a default for a missing size, source, cadence, mic or steps only. */
-function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced", mic = null, steps = true }) {
+/** Settings as the backend reads them: the whole object, with a default for a missing size, source, cadence, mic, steps or countdown only. */
+function parseSettings({ mode, system_audio, live, overlay_layout, resolution = "1080p", source = { kind: "display" }, screenshot_cadence = "balanced", mic = null, steps = true, countdown_s = 3 }) {
 	for (const [name, value] of Object.entries({ mode, system_audio, live, overlay_layout })) {
 		if (value === undefined) throw `invalid args \`settings\` for command \`set_settings\`: missing field \`${name}\``;
 	}
 	if (mic !== null && (typeof mic?.id !== "string" || typeof mic?.name !== "string")) throw "invalid args `settings` for command `set_settings`: mic needs an id and a name";
-	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence), mic, steps };
+	if (!Number.isInteger(countdown_s) || countdown_s < 0 || countdown_s > 3) throw `invalid args \`settings\` for command \`set_settings\`: the countdown is 0 to 3 seconds, not ${JSON.stringify(countdown_s)}`;
+	return { mode, system_audio, live, overlay_layout, resolution, source, screenshot_cadence: parseCadence(screenshot_cadence), mic, steps, countdown_s };
 }
 
 const sources = {
@@ -192,22 +196,19 @@ export function setSources(next) {
 	rearranged++;
 }
 
-/** The open window the saved source means: the same id, still of the same app. */
-const savedWindow = ({ id, app }) => sources.windows.find((w) => Number(w.id) === Number(id) && (!app || app.toLowerCase() === w.app.toLowerCase()));
+const mainDisplay = () => sources.displays.find((d) => d.main) || sources.displays[0];
 
-/** The backend's fallback sentence for a saved source that cannot be found, or null. */
+/** The backend's sentence for a saved source that cannot be found or was found again, or null. */
 function sourceFallback() {
 	const sel = settings.source;
-	const main = sources.displays.find((d) => d.main) || sources.displays[0];
-	if (sel.kind === "window" && !savedWindow(sel)) return `Window "${sel.title || sel.app || sel.id}" is no longer open; recording ${main.name} instead.`;
-	if (sel.kind === "display" && sel.id && !sources.displays.some((d) => d.id === sel.id)) return `Display "${sel.name || sel.id}" is no longer connected; recording ${main.name} instead.`;
+	if (sel.kind === "window") return findWindow(sources.windows, sel).why?.(mainDisplay().name) ?? null;
+	if (sel.id && !sources.displays.some((d) => d.id === sel.id)) return `Display "${sel.name || sel.id}" is no longer connected; recording ${mainDisplay().name} instead.`;
 	return null;
 }
 function sourceName() {
 	const sel = settings.source;
-	if (sourceFallback()) return (sources.displays.find((d) => d.main) || sources.displays[0]).name;
-	if (sel.kind === "window") { const w = savedWindow(sel); return w.title ? `${w.app} — ${w.title}` : w.app; }
-	return (sources.displays.find((d) => d.id === sel.id) || sources.displays.find((d) => d.main)).name;
+	if (sel.kind === "window") { const w = findWindow(sources.windows, sel).window; return w ? windowLabel(w) : mainDisplay().name; }
+	return (sources.displays.find((d) => d.id === sel.id) || mainDisplay()).name;
 }
 
 const mac = /Macintosh/.test(navigator.userAgent);
@@ -297,7 +298,8 @@ const state = {
 	phase,
 	closing: params.has("closing"),
 	mode: settings.mode,
-	countdown: 3,
+	countdown: settings.countdown_s,
+	countdown_s: settings.countdown_s,
 	elapsed_ms: phase === "paused" ? 42000 : settings.mode === "meeting" ? 727000 : 42000,
 	levels: { mic: 0.6, system: 0.75 },
 	source_name: sourceName(),
@@ -420,6 +422,7 @@ const handlers = {
 		Object.assign(settings, parseSettings(s));
 		if (params.has("keep")) sessionStorage.setItem("settings", JSON.stringify(settings));
 		state.mode = settings.mode;
+		state.countdown_s = settings.countdown_s;
 		emit("state", state);
 	},
 	get_shortcuts: () => setup.shortcuts,
@@ -435,7 +438,7 @@ const handlers = {
 	list_library: () => library,
 	open_bundle: ({ path }) => setPhase("review", { review_path: path }),
 	load_bundle: ({ path }) => ({ path, manifest, transcript, gaps: gaps(), kept: !params.has("gone") }),
-	start_recording: () => setPhase("countdown", { countdown: 3, elapsed_ms: 0, source_name: sourceName(), source_fallback: sourceFallback() }),
+	start_recording: () => setPhase(settings.countdown_s ? "countdown" : "recording", { countdown: settings.countdown_s, elapsed_ms: 0, source_name: sourceName(), source_fallback: sourceFallback() }),
 	stop_recording: () => setPhase("processing"),
 	toggle_pause: () => setPhase(state.phase === "paused" ? "recording" : "paused"),
 	toggle_draw: () => setPhase(state.phase === "drawing" ? "recording" : "drawing"),

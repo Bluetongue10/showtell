@@ -3,7 +3,6 @@ import { updateLogo, invoke, listen, fmtTime, esc, meter } from "./api.js";
 const cap = document.getElementById("cap");
 const controls = document.getElementById("controls");
 let state = null;
-let setup = null;
 let clock = { base: 0, at: 0, running: false };
 
 const btn = (act, icon, cls = "", title = "") => `<button class="cbtn ${cls}" data-act="${act}" title="${title}"><span class="i i-${icon}"></span></button>`;
@@ -13,7 +12,7 @@ function elapsed() {
 }
 
 function sources() {
-	const name = state.source_name || setup?.display?.name || "Screen";
+	const name = state.source_name || "Screen";
 	const parts = [name, "mic"];
 	if (state.system_audio) parts.push("call audio");
 	return esc(parts.join(" + "));
@@ -39,8 +38,8 @@ function render() {
 	cap.className = "capsule dark";
 	switch (state.phase) {
 		case "countdown": {
-			const n = Math.max(1, state.countdown || 3);
-			const ticks = [3, 2, 1].map((t) => `<i class="${t >= n ? "on" : ""}"></i>`).join("");
+			const n = Math.max(1, state.countdown);
+			const ticks = Array.from({ length: state.countdown_s }, (_, i) => state.countdown_s - i).map((t) => `<i class="${t >= n ? "on" : ""}"></i>`).join("");
 			controls.innerHTML = `<span class="count">${n}</span><span class="ticks">${ticks}</span><span class="vr"></span>`
 				+ `<span class="msg">${sources()} in ${n} s <em>·</em> <span class="kbd dark">Esc</span> cancels</span><span class="grow"></span>`
 				+ `<span class="btns">${btn("cancel_countdown", "close", "", "Cancel (Esc)")}</span>`;
@@ -104,5 +103,4 @@ setInterval(() => {
 }, 250);
 
 listen("state", apply);
-setup = await invoke("get_setup").catch(() => null);
 apply(await invoke("get_state"));

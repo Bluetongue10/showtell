@@ -3,7 +3,7 @@
 //! and `xwininfo`), plus selection resolution and fallback.
 
 use crate::capture::sck;
-use showtell_core::SourceKind;
+use showtell_core::{Source, SourceKind};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -85,6 +85,35 @@ impl DiscoveredSources {
         }
         let target_num = normalize_window_id(id)?;
         self.windows.iter().find(|w| normalize_window_id(&w.id) == Some(target_num))
+    }
+
+    /// The window saved or recorded as `id` of `app` with `title`, among the open ones. Window ids are reused
+    /// after an app or the machine restarts, so the id is that window only while the app is the same. When the
+    /// id is gone, the one window of the app (any case) with the same title is it. A title that changed, or
+    /// two windows of the app with the title, are not guessed between. Without an app only the id matches.
+    pub fn find_window_again(&self, id: &str, app: Option<&str>, title: Option<&str>) -> WindowNow<'_> {
+        let app = app.map(str::trim).filter(|a| !a.is_empty());
+        let same_app = |w: &&WindowSource| app.is_none_or(|a| a.eq_ignore_ascii_case(w.app.trim()));
+        if let Some(w) = self.find_window(id).filter(same_app) {
+            return WindowNow::AsSaved(w);
+        }
+        let (Some(app), Some(title)) = (app, title.map(str::trim).filter(|t| !t.is_empty())) else { return WindowNow::Gone };
+        let titled: Vec<&WindowSource> = self.windows.iter().filter(|w| w.app.trim().eq_ignore_ascii_case(app) && w.title.trim() == title).collect();
+        match titled[..] {
+            [] => WindowNow::Gone,
+            [w] => WindowNow::Reopened(w),
+            [w, ..] => WindowNow::Several(titled.len(), w.app.trim()),
+        }
+    }
+
+    /// The display or window a recording captured, as it is listed now, by the rule of `find_window_again`.
+    pub fn find_again(&self, source: &Source) -> Option<ResolvedTarget> {
+        let id = source.id.as_deref()?;
+        match source.kind {
+            SourceKind::Display => self.find_display(id).cloned().map(ResolvedTarget::Display),
+            SourceKind::Window => self.find_window_again(id, source.app.as_deref(), source.title.as_deref()).window().cloned().map(ResolvedTarget::Window),
+            SourceKind::Region | SourceKind::File => None,
+        }
     }
 }
 
@@ -226,18 +255,38 @@ pub fn resolve_source(sources: &DiscoveredSources, selection: &SourceSelection, 
             })
         }
         SourceSelection::Window { id, app, title } => {
-            // Window ids are reused after an app or the machine restarts, so a
-            // saved window under the same id but from another app is gone.
-            let saved_app = app.as_deref().map(str::trim).filter(|a| !a.is_empty());
-            let same_app = |w: &&WindowSource| saved_app.is_none_or(|a| a.eq_ignore_ascii_case(w.app.trim()));
-            if let Some(w) = sources.find_window(id).filter(same_app) {
-                return Ok(SourceResolution { target: ResolvedTarget::Window(w.clone()), fallback_reason: None });
-            }
             let label = format_saved_window(id, app.as_deref(), title.as_deref());
-            Ok(SourceResolution {
-                target: ResolvedTarget::Display(main.clone()),
-                fallback_reason: Some(format!("Window \"{label}\" is no longer open; recording {} instead.", main.name)),
-            })
+            let instead = |why: String| Ok(SourceResolution { target: ResolvedTarget::Display(main.clone()), fallback_reason: Some(why) });
+            match sources.find_window_again(id, app.as_deref(), title.as_deref()) {
+                WindowNow::AsSaved(w) => Ok(SourceResolution { target: ResolvedTarget::Window(w.clone()), fallback_reason: None }),
+                WindowNow::Reopened(w) => Ok(SourceResolution {
+                    target: ResolvedTarget::Window(w.clone()),
+                    fallback_reason: Some(format!("Window \"{label}\" was closed and opened again; recording it.")),
+                }),
+                WindowNow::Several(n, app) => instead(format!("Window \"{label}\" is no longer open, and {n} {app} windows have its title; recording {} instead.", main.name)),
+                WindowNow::Gone => instead(format!("Window \"{label}\" is no longer open; recording {} instead.", main.name)),
+            }
+        }
+    }
+}
+
+/// Where a saved or recorded window is among the windows open now.
+#[derive(Debug, PartialEq)]
+pub enum WindowNow<'a> {
+    /// Under its id, and of the same app.
+    AsSaved(&'a WindowSource),
+    /// Its id is gone, as after its app restarted, and one window of the app has its title.
+    Reopened(&'a WindowSource),
+    /// Its id is gone, and this many windows of the app have its title, so none is taken for it.
+    Several(usize, &'a str),
+    Gone,
+}
+
+impl<'a> WindowNow<'a> {
+    pub fn window(&self) -> Option<&'a WindowSource> {
+        match self {
+            WindowNow::AsSaved(w) | WindowNow::Reopened(w) => Some(w),
+            WindowNow::Several(..) | WindowNow::Gone => None,
         }
     }
 }
@@ -1136,5 +1185,44 @@ _NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL
         assert_eq!(resolve_source(&sources, &same, None).unwrap().target.id(), "0x500000a");
         // The CLI passes only an id and matches by id alone.
         assert_eq!(resolve_strict(&sources, &SourceSelection::window("0x500000a", None, None)).unwrap().id(), "0x500000a");
+    }
+
+    #[test]
+    fn a_saved_window_whose_app_restarted_is_found_again_by_app_and_title_and_only_then() {
+        let window = |id: &str, app: &str, title: &str| WindowSource {
+            id: id.into(), app: app.into(), title: title.into(), x: 0, y: 0, width: 800, height: 600, pixel_width: 800, pixel_height: 600, pid: None,
+        };
+        let on_screen = |windows: Vec<WindowSource>| DiscoveredSources {
+            displays: vec![DisplaySource { id: "HDMI-1".into(), name: "HDMI-1".into(), main: true, x: 0, y: 0, width: 1920, height: 1080, pixel_width: 1920, pixel_height: 1080 }],
+            windows,
+            notes: vec![],
+        };
+        // Saved before Firefox restarted, as 0x1a00004.
+        let saved = SourceSelection::window("0x1a00004", Some("firefox".into()), Some("Checkout".into()));
+        let resolve = |windows| {
+            let r = resolve_source(&on_screen(windows), &saved, None).unwrap();
+            (r.target.id().to_string(), r.fallback_reason.unwrap_or_default())
+        };
+
+        // The same app and title under a new id, among other windows.
+        let (id, why) = resolve(vec![window("0x2200004", "Firefox", "Home"), window("0x3c00007", "Code", "Checkout"), window("0x2200009", "Firefox", "Checkout")]);
+        assert_eq!((id.as_str(), why.as_str()), ("0x2200009", "Window \"firefox — Checkout\" was closed and opened again; recording it."));
+
+        // A changed title is not guessed at, even for the app's only window: it may be another window.
+        let (id, why) = resolve(vec![window("0x2200004", "Firefox", "Orders"), window("0x3c00007", "Code", "Checkout")]);
+        assert_eq!((id.as_str(), why.as_str()), ("HDMI-1", "Window \"firefox — Checkout\" is no longer open; recording HDMI-1 instead."));
+
+        // Two with the title could each be it: the main display records, and the reason says why.
+        let (id, why) = resolve(vec![window("0x2200004", "Firefox", "Checkout"), window("0x2200009", "Firefox", "Checkout"), window("0x2200011", "Firefox", "Cart")]);
+        assert_eq!((id.as_str(), why.as_str()), ("HDMI-1", "Window \"firefox — Checkout\" is no longer open, and 2 Firefox windows have its title; recording HDMI-1 instead."));
+
+        // Another app with the saved title is not the saved window.
+        let (id, why) = resolve(vec![window("0x3c00007", "Code", "Checkout")]);
+        assert_eq!((id.as_str(), why.as_str()), ("HDMI-1", "Window \"firefox — Checkout\" is no longer open; recording HDMI-1 instead."));
+
+        // A saved window without an app is matched by id only.
+        let untitled_app = SourceSelection::window("0x1a00004", None, Some("Checkout".into()));
+        let r = resolve_source(&on_screen(vec![window("0x2200009", "Firefox", "Checkout")]), &untitled_app, None).unwrap();
+        assert_eq!(r.target.id(), "HDMI-1");
     }
 }

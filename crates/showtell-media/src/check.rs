@@ -26,7 +26,7 @@ pub fn still_of(source: Option<&Source>, size: (u32, u32), area: BBox) -> Result
     };
     x11::reach(&display)?;
     let found = crate::sources::discover_x11(&display, Some(std::process::id()));
-    let target = find_again(&found, source).ok_or_else(|| gone(source, &found, x11::hidden(source)))?;
+    let target = found.find_again(source).ok_or_else(|| gone(source, &found, x11::hidden(source)))?;
     same_size(source, &target)?;
     if let ResolvedTarget::Window(w) = &target {
         if let Some(over) = window_over(&found, w, on_screen(w, area, size)) {
@@ -52,7 +52,7 @@ pub fn still_of(source: Option<&Source>, size: (u32, u32), _area: BBox) -> Resul
     }
     let found = crate::sources::sources_from_sck_info(&info, Some(std::process::id()));
     // ScreenCaptureKit lists only windows that are on screen, so a minimised one looks closed.
-    let target = find_again(&found, source).ok_or_else(|| gone(source, &found, false))?;
+    let target = found.find_again(source).ok_or_else(|| gone(source, &found, false))?;
     same_size(source, &target)?;
     let failed = |e: anyhow::Error| match e.downcast_ref::<HelperFailed>().and_then(|f| f.code) {
         Some(EXIT_PERMISSION) => no_screen_permission(),
@@ -83,27 +83,6 @@ fn recorded(source: Option<&Source>) -> Result<&Source, CannotCheck> {
         Some(s) if s.kind == SourceKind::File => Err(CannotCheck::new(Reason::NoSource, format!("the recording is an imported video ({}), not a capture of this computer's screen", s.name))),
         Some(s @ Source { kind: SourceKind::Display | SourceKind::Window, id: Some(_), .. }) => Ok(s),
         _ => Err(CannotCheck::new(Reason::NoSource, "the recording does not say which display or window it captured")),
-    }
-}
-
-/// The recorded display or window as discovery lists it now. A window keeps its id while it is
-/// open, and an id that another app has taken over is not it. A window whose app was restarted is
-/// back under a new id: then it is the only window of that app with the same title.
-pub fn find_again(found: &DiscoveredSources, source: &Source) -> Option<ResolvedTarget> {
-    let id = source.id.as_deref()?;
-    match source.kind {
-        SourceKind::Display => found.find_display(id).cloned().map(ResolvedTarget::Display),
-        SourceKind::Window => {
-            let app = source.app.as_deref().map(str::trim).filter(|a| !a.is_empty());
-            let same_app = |w: &&WindowSource| app.is_none_or(|a| a.eq_ignore_ascii_case(w.app.trim()));
-            let by_title = || {
-                let (app, title) = (app?, source.title.as_deref().map(str::trim).filter(|t| !t.is_empty())?);
-                let mut same = found.windows.iter().filter(|w| w.app.trim().eq_ignore_ascii_case(app) && w.title.trim() == title);
-                same.next().filter(|_| same.next().is_none())
-            };
-            found.find_window(id).filter(same_app).or_else(by_title).cloned().map(ResolvedTarget::Window)
-        }
-        SourceKind::Region | SourceKind::File => None,
     }
 }
 
@@ -239,15 +218,15 @@ mod tests {
     fn a_window_is_found_by_its_id_or_after_a_restart_by_its_app_and_title() {
         let checkout = recorded_window("0x2a00003", "Firefox", "Checkout", (1280, 800));
         let moved = found(vec![window("0x2a00003", "Firefox", "Checkout", [300, 200, 1280, 800])]);
-        assert_eq!(find_again(&moved, &checkout).map(|t| t.logical_bounds()), Some([300, 200, 1280, 800]));
+        assert_eq!(moved.find_again(&checkout).map(|t| t.logical_bounds()), Some([300, 200, 1280, 800]));
 
         let restarted = found(vec![window("0x4c00007", "firefox", "Checkout", [0, 0, 1280, 800]), window("0x4c0000a", "Firefox", "Docs", [0, 0, 1280, 800])]);
-        assert_eq!(find_again(&restarted, &checkout).map(|t| t.id().to_owned()), Some("0x4c00007".into()));
+        assert_eq!(restarted.find_again(&checkout).map(|t| t.id().to_owned()), Some("0x4c00007".into()));
 
         let reused = found(vec![window("0x2a00003", "Terminal", "zsh", [0, 0, 1280, 800])]);
-        assert!(find_again(&reused, &checkout).is_none(), "the id now belongs to another app");
+        assert!(reused.find_again(&checkout).is_none(), "the id now belongs to another app");
         let two = found(vec![window("0x1", "Firefox", "Checkout", [0, 0, 1280, 800]), window("0x2", "Firefox", "Checkout", [0, 0, 1280, 800])]);
-        assert!(find_again(&two, &checkout).is_none(), "two windows of the same title could be either");
+        assert!(two.find_again(&checkout).is_none(), "two windows of the same title could be either");
     }
 
     #[test]

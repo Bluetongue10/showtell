@@ -23,6 +23,8 @@ const PATHS = {
 	keyboard: `<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M8 14h8"/>`,
 	pointer: `<path d="M5.5 3.5v15l4-3.7 2.8 5.8 2.3-1.1-2.8-5.8 5.7-.4z"/>`,
 	warn: `<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.5"/><path d="M12 17v.5"/>`,
+	chevron: `<path d="m7 9.5 5 5 5-5"/>`,
+	timer: `<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V10"/><path d="M9.5 3.5h5"/><path d="M12 3.5v3"/><path d="m18 7.5 1.5-1.5"/>`,
 };
 
 /** An inline SVG icon. `name` is a key of PATHS. */

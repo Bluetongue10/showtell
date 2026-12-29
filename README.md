@@ -6,7 +6,7 @@ Record a monitor or an open application window, narrate a walkthrough, or captur
 
 showtell automatically discovers connected monitors and open application windows (excluding its own windows, hidden or tiny windows, and desktop/panel windows). Minimised windows and windows on another workspace are not listed.
 
-- **In the app.** The setup screen shows what will record: the chosen monitor or window by name and size, above a live preview of it. Under the preview is a card for each monitor with its number, name, resolution and a live thumbnail; click one to record that monitor. Click **Window** to open a list of open application windows (app name, title, and size), and click **Refresh** in that list after plugging in a display or opening a window. Your selection is saved in settings. If the chosen monitor or window is gone when recording starts, showtell records the main display for that one recording and tells you during the countdown, so you can cancel. Your saved choice stays, so an external monitor you unplugged is picked again next time. **Region** is disabled in this build. Past recordings and **Import video and transcript…** are behind the **Library** button in the header.
+- **In the app.** The setup screen shows what will record: the chosen monitor or window by name and size, above a live preview of it. Under the preview is a card for each monitor with its number, name, resolution and a live thumbnail; click one to record that monitor. Click **Window** to open a list of open application windows (app name, title, and size), and click **Refresh** in that list after plugging in a display or opening a window. Your selection is saved in settings. A window whose app restarted gets a new id, so showtell looks for it again: the one window of the same app with the same title. It records that window, says so on the capsule, and saves its new id. If the chosen monitor or window is gone, its title changed, or several windows of the app have its title, showtell records the main display for that one recording and says why on the capsule, so you can cancel. Your saved choice stays, so an external monitor you unplugged is picked again next time. **Region** is disabled in this build. Past recordings and **Import video and transcript…** are behind the **Library** button in the header.
 - **In the CLI.** List available sources and record one directly:
 
 ```
@@ -214,6 +214,10 @@ A shortcut needs Ctrl, Alt or Super (⌃ or ⌘ on a Mac) so that it does not ge
 
 The choices are saved under `shortcuts` in `settings.json`, in `~/.config/showtell` on Linux and `~/Library/Application Support/showtell` on macOS.
 
+## Countdown
+
+A recording starts after a 3 s countdown, so you can switch to the app you want to show. The stopwatch beside **Start recording** sets it to 3, 2 or 1 s, or **Off**, which starts recording at once. Esc cancels a countdown. The choice is saved as `countdown_s` (0 to 3) in `settings.json`, and a value this version cannot read counts down 3 s.
+
 ## Run on macOS
 
 showtell runs on macOS 13 or later. CI builds it for Apple Silicon. You need Homebrew's ffmpeg: `brew install ffmpeg`.
@@ -247,7 +251,7 @@ These steps use the default [shortcuts](#shortcuts).
 
 Walkthrough:
 1. Open showtell, grant access, and keep Walkthrough selected. Put a full-screen app such as Safari on the display.
-2. Press ⌃⌥⇧Space. After the countdown the capsule floats at the top, above the full-screen app.
+2. Press ⌃⌥⇧Space. After the countdown (3 s unless you changed it beside **Start recording**) the capsule floats at the top, above the full-screen app.
 3. Press ⌃⌥⇧D. The screen dims slightly and the pointer becomes a crosshair. Draw a box (B), an arrow (A), a pen stroke (P), a highlight (H) and a spotlight (S). Press M over a spot to mark it, then Esc. Clicks now reach the app below again.
 4. Talk for a few seconds, press ⌃⌥⇧P twice to pause and resume, then ⌃⌥⇧Space to stop.
 5. Review opens. Check that `video.mp4` shows your drawings and marks without the capsule, panel or live transcript, that frame f02 shows your drawings in the right places, and that the transcript has your words as YOU.

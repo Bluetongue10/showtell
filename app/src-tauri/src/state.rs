@@ -1,6 +1,6 @@
 use crate::shortcuts::Shortcuts;
 use showtell_core::{Cadence, Mode};
-use showtell_media::capture::{wall_us, FfmpegCapture, Resolution};
+use showtell_media::capture::{wall_us, CaptureConfig, FfmpegCapture, Resolution};
 use showtell_media::live::{LiveHandle, LiveSource};
 use showtell_media::mics::Mic;
 use showtell_media::pipeline::Progress;
@@ -34,10 +34,41 @@ pub struct Settings {
     /// Note the app in front and each click as repro steps. Keys are never recorded.
     #[serde(default = "on")]
     pub steps: bool,
+    #[serde(default)]
+    pub countdown_s: Countdown,
 }
 
 fn on() -> bool {
     true
+}
+
+/// Seconds counted down before a recording starts, 0 to 3. With 0 it starts at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Countdown(u32);
+
+impl Countdown {
+    pub const MAX: u32 = 3;
+
+    pub fn secs(self) -> u32 {
+        self.0
+    }
+}
+
+impl Default for Countdown {
+    fn default() -> Self {
+        Countdown(Self::MAX)
+    }
+}
+
+impl<'de> Deserialize<'de> for Countdown {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let secs = u32::deserialize(d)?;
+        if secs > Self::MAX {
+            return Err(serde::de::Error::custom(format!("the countdown is 0 to {} seconds, not {secs}", Self::MAX)));
+        }
+        Ok(Countdown(secs))
+    }
 }
 
 impl Default for Settings {
@@ -53,6 +84,7 @@ impl Default for Settings {
             shortcuts: Shortcuts::default(),
             mic: None,
             steps: true,
+            countdown_s: Countdown::default(),
         }
     }
 }
@@ -111,7 +143,10 @@ pub struct AppState {
     pub transcriber_ready: bool,
     pub phase: Phase,
     pub mode: Mode,
+    /// The seconds left in the countdown.
     pub countdown: u32,
+    /// The countdown the user chose. 0 means a recording starts at once.
+    pub countdown_s: u32,
     pub elapsed_ms: u64,
     pub levels: Levels,
     pub no_call_audio: bool,
@@ -159,11 +194,22 @@ impl Recording {
     }
 }
 
+/// What a start found when it looked at the screen, kept for when the countdown ends.
+pub struct Prepared {
+    pub cfg: CaptureConfig,
+    /// Logical `[x, y, width, height]` of the monitor holding the source.
+    pub monitor: [i32; 4],
+    /// Says so when the saved mic is gone and the default records.
+    pub mic_fallback: Option<String>,
+}
+
 pub struct Core {
     pub phase: Phase,
     pub settings: Settings,
     pub countdown: u32,
     pub countdown_gen: u64,
+    /// Set from a start until the recording begins or the countdown is cancelled.
+    pub prepared: Option<Prepared>,
     pub rec: Option<Recording>,
     pub levels: Levels,
     pub no_call_audio: bool,
@@ -188,6 +234,7 @@ impl Core {
             settings: Settings::load(),
             countdown: 0,
             countdown_gen: 0,
+            prepared: None,
             rec: None,
             levels: Levels { mic: 0.0, system: 0.0 },
             no_call_audio: false,
@@ -218,6 +265,7 @@ impl Core {
             phase: self.phase,
             mode: self.rec.as_ref().map(|r| r.session.mode).unwrap_or(self.settings.mode),
             countdown: self.countdown,
+            countdown_s: self.settings.countdown_s.secs(),
             elapsed_ms: self.rec.as_ref().map(|r| r.elapsed_ms()).unwrap_or(0),
             levels: self.levels.clone(),
             no_call_audio: self.no_call_audio,
@@ -324,5 +372,24 @@ mod tests {
         assert_eq!((old.mode, old.overlay_layout.as_str()), (Mode::Meeting, "caption"));
         assert_eq!(old.shortcuts, Shortcuts::default());
         assert_eq!(Settings::read(br#"{"live":true,"shortcuts":7}"#).shortcuts, Shortcuts::default());
+    }
+
+    #[test]
+    fn the_countdown_survives_a_restart_and_old_files_count_down_3_s() {
+        for secs in 0..=3 {
+            let chosen: Settings = serde_json::from_value(serde_json::json!({ "mode": "meeting", "system_audio": true, "live": true, "overlay_layout": "side", "countdown_s": secs })).unwrap();
+            let back = Settings::read(&serde_json::to_vec(&chosen).unwrap());
+            assert_eq!((back.countdown_s.secs(), back.mode), (secs, Mode::Meeting));
+            assert_eq!(serde_json::to_value(&back).unwrap()["countdown_s"], secs);
+        }
+        // As written before the countdown could be changed.
+        let old = Settings::read(br#"{"mode":"meeting","system_audio":true,"live":true,"overlay_layout":"caption","resolution":"720p"}"#);
+        assert_eq!((old.countdown_s.secs(), old.overlay_layout.as_str()), (3, "caption"));
+        // Out of range or not a number: only the countdown keeps its default.
+        for bad in ["4", "-1", "1.5", r#""2""#, "null"] {
+            let s = Settings::read(format!(r#"{{"live":true,"countdown_s":{bad}}}"#).as_bytes());
+            assert_eq!((s.countdown_s.secs(), s.live), (3, true), "{bad}");
+        }
+        assert!(serde_json::from_str::<Settings>(r#"{"mode":"walkthrough","system_audio":false,"live":false,"overlay_layout":"side","countdown_s":9}"#).is_err());
     }
 }

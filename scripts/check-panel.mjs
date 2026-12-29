@@ -15,7 +15,7 @@ const MAIN = "Built-in Retina Display";
 // Mock screen areas, as the preview asks for them.
 const AREA = { d1: "0,0,1440,900", d2: "1440,0,2560,1440" };
 // Every block of the setup screen that must not overlap another or leave the window.
-const BLOCKS = ".stage-hd, .src-warn, .preview, .disp-cards > *, .sources > .win-slot, .sources > .region, .rail h2, #modes, #mode-about, #rows > *, .rail .opt, .rail .start, #summary";
+const BLOCKS = ".stage-hd, .src-warn, .preview, .disp-cards > *, .sources > .win-slot, .sources > .region, .rail h2, #modes, #mode-about, #rows > *, .rail .opt, .rail .start, .rail .countdown, #summary";
 // Labels that must show whole. Device names (.rs) are the system's data and may end in an ellipsis with a tooltip.
 const LABELS = ".setup .nm, .setup .sc-dims, .setup .rn, .setup .rv, .setup .seg > button, .start-main, .setup .keys, #summary span, .setup .opt > .label, #mode-about, #detail-about, .live-badge, .src-dims, .appbar .libbtn, #engine";
 
@@ -139,7 +139,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 
 	await open("index.html?phase=idle&sel=gonewin", SETUP);
 	v = await seen();
-	check(v.warn === `Window "Zoom Meeting" is no longer open; recording ${MAIN} instead.` && v.dims === "Closed", `gone window: the stage says it is gone and what records instead (${v.warn}, ${v.dims})`);
+	check(v.warn === `Window "Zoom — Zoom Meeting" is no longer open; recording ${MAIN} instead.` && v.dims === "Closed", `gone window: the stage says it is gone and what records instead (${v.warn}, ${v.dims})`);
 	check(v.title === "Zoom — Zoom Meeting" && v.pressed.join() === "window" && v.winCard.includes("Closed"), `gone window: the Window card stays chosen and the saved name stays (${v.pressed}, ${v.title}, ${v.winCard})`);
 	await shot("fix1-gone-window.png");
 	await click('[data-pick-display="2"]');
@@ -147,26 +147,36 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(v.warn === null && v.pressed.join() === "2", `gone window: picking a display clears the warning (${v.pressed})`);
 
 	// Window ids are reused, so the saved window is the one with the same id and the same app, as the backend decides it.
-	const meant = [];
-	for (const [source, win] of [
+	// When its id is gone, the app's one window with its title is it. A changed title, or two with the title, are not.
+	const meant = [], warned = [];
+	for (const [source, ...wins] of [
 		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4201", app: "Firefox", title: "Bank" }],
 		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4201", app: "terminal ", title: "vim" }],
 		[{ id: "4201" }, { id: "4201", app: "Firefox", title: "Bank" }],
 		[{ id: "0x1069", app: "Terminal" }, { id: "4201", app: "Terminal", title: "vim" }],
 		[{ id: "4201", app: "Terminal" }, { id: "4202", app: "Terminal", title: "vim" }],
+		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4209", app: "Firefox", title: "zsh" }, { id: "4202", app: "Terminal", title: "zsh" }, { id: "4203", app: "Terminal", title: "vim" }],
+		[{ id: "4201", app: "Terminal", title: "zsh" }, { id: "4202", app: "Terminal", title: "zsh" }, { id: "4203", app: "Terminal", title: "zsh" }],
 	]) {
 		await open("index.html?phase=idle&keep", SETUP);
 		await evaluate(`import("./api.js").then(async (api) => { const { settings } = await api.invoke("get_setup"); await api.invoke("set_settings", { settings: { ...settings, source: ${JSON.stringify({ kind: "window", ...source })} } }); return true; })`);
 		await open("index.html?phase=idle&keep&again", SETUP);
-		await mock(`m.setSources({ windows: [{ x: 0, y: 0, width: 900, height: 700, pixel_width: 900, pixel_height: 700, ...${JSON.stringify(win)} }] })`);
+		await mock(`m.setSources({ windows: ${JSON.stringify(wins)}.map((w) => ({ x: 0, y: 0, width: 900, height: 700, pixel_width: 900, pixel_height: 700, ...w })) })`);
 		await evaluate(`window.dispatchEvent(new Event("focus")), true`);
 		await settle();
 		v = await seen();
 		await click("#win-card");
-		const on = await evaluate(`!!document.querySelector('.source-opt[aria-selected="true"]')`);
-		meant.push(v.warn && !on && v.dims === "Closed" && v.summary.startsWith(MAIN) ? "gone" : !v.warn && on && v.summary.startsWith(win.app.trim()) ? "found" : `${v.title} / ${v.warn} / ${on}`);
+		const on = await evaluate(`document.querySelector('.source-opt[aria-selected="true"]')?.dataset.pickWindow ?? null`);
+		const app = (source.app ?? wins[0].app).trim();
+		meant.push(v.warn && !on && v.dims === "Closed" && v.summary.startsWith(MAIN) ? "gone"
+			: !v.warn && on && v.summary.toLowerCase().startsWith(app.toLowerCase()) ? "found"
+			: v.warn && on && v.dims !== "Closed" && v.summary.startsWith(app) ? `again ${on}` : `${v.title} / ${v.warn} / ${on}`);
+		warned.push(v.warn);
+		if (wins.length === 3) await shot("window-found-again.png");
 	}
-	check(meant.join() === "gone,found,found,found,gone", `saved window: another app under the same id is not it; the same app in any case, a choice saved without an app and an id in hex are (${meant})`);
+	check(meant.join() === "gone,found,found,found,gone,again 4202,gone", `saved window: another app under the same id is not it; the same app in any case, a choice saved without an app and an id in hex are; after a restart the app's one window with the title is found again; a changed title or two with the title are not (${meant})`);
+	check(warned[4] === `Window "Terminal" is no longer open; recording ${MAIN} instead.` && warned[5] === `Window "Terminal — zsh" was closed and opened again; recording it.`
+		&& warned[6] === `Window "Terminal — zsh" is no longer open, and 2 Terminal windows have its title; recording ${MAIN} instead.`, `saved window: the stage says how it was found again, or why none was (${warned.slice(4).join(" | ")})`);
 	await evaluate("sessionStorage.clear(), true");
 
 	// 2. The saved source changes only when the user picks a card or a row.
@@ -289,11 +299,11 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	await press("Escape");
 	await evaluate(`document.activeElement.blur(), true`);
 	const reached = [];
-	for (let i = 0; i < 26; i++) {
+	for (let i = 0; i < 30; i++) {
 		await press("Tab");
-		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.className.split(" ")[0] || a.tagName); })()`));
+		reached.push(await evaluate(`(() => { const a = document.activeElement; return a.dataset.pickDisplay ? "display " + a.dataset.pickDisplay : a.dataset.act ?? a.dataset.mode ?? (a.dataset.setting ? a.dataset.setting + (a.dataset.value ? ":" + a.dataset.value : "") : a.id || a.className.split(" ")[0] || a.tagName); })()`));
 	}
-	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "mics", "system_audio", "live", "steps", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start"];
+	const need = ["toggle-library", "expand-preview", "display 1", "display 2", "toggle-windows", "walkthrough", "meeting", "mics", "system_audio", "live", "steps", "screenshot_cadence:balanced", "screenshot_cadence:lite", "resolution:native", "resolution:1080p", "resolution:720p", "start", "countdown"];
 	check(need.every((n) => reached.includes(n)), `Tab reaches every setup control (missing: ${need.filter((n) => !reached.includes(n)).join(", ") || "none"})`);
 	await shot("fix5-keyboard-focus.png");
 
@@ -601,6 +611,29 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(keys === want, `Start recording shows the real start shortcut (${keys})`);
 	const words = await evaluate(`({ mac: /\\bMac\\b/.test(document.body.innerText), here: document.querySelector('[data-setting="live"]').closest(".rrow").innerText.includes("On this device") })`);
 	check(!words.mac && words.here, "on Linux the setup screen never says Mac and the transcript says it stays on this device");
+
+	// The countdown sits beside Start, shows the saved seconds, saves a choice as a number, and a start follows it.
+	const countdown = () => evaluate(`(() => {
+		const sel = document.getElementById("countdown"), box = sel.closest(".countdown").getBoundingClientRect(), start = document.querySelector('[data-act="start"]').getBoundingClientRect();
+		return { value: sel.value, shown: sel.selectedOptions[0].textContent, options: [...sel.options].map((o) => o.textContent).join(), name: sel.getAttribute("aria-label"),
+			beside: Math.round(box.top) === Math.round(start.top) && Math.round(box.bottom) === Math.round(start.bottom) && box.left >= start.right };
+	})()`);
+	const choose = (secs) => evaluate(`(() => { const sel = document.getElementById("countdown"); sel.value = "${secs}"; sel.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+	const started = () => evaluate(`({ heading: document.querySelector("main h1")?.textContent, time: document.getElementById("bigtime")?.textContent })`);
+	let cd = await countdown();
+	check(cd.value === "3" && cd.shown === "3 s" && cd.options === "3 s,2 s,1 s,Off" && cd.name === "Countdown before recording" && cd.beside, `countdown: beside Start, 3 s by default, from 3 s to Off (${JSON.stringify(cd)})`);
+	await choose(0);
+	check((await saved()).at(-1)?.countdown_s === 0 && (await countdown()).shown === "Off", `countdown: choosing Off saves countdown_s 0, a number (${JSON.stringify((await saved()).at(-1)?.countdown_s)})`);
+	await click('[data-act="start"]');
+	await settle();
+	const now = await started();
+	check(now.heading === "Recording" && now.time === "0:00", `countdown Off: Start goes straight to recording, with no countdown screen (${JSON.stringify(now)})`);
+	await open("index.html?phase=idle&countdown=1", SETUP);
+	cd = await countdown();
+	await click('[data-act="start"]');
+	await settle();
+	const one = await started();
+	check(cd.shown === "1 s" && one.heading === "Starting" && one.time === "1", `countdown 1 s: the saved choice shows, and the panel counts from it (${cd.shown}, ${JSON.stringify(one)})`);
 
 	await viewport(960, 640);
 	for (const mode of ["walkthrough", "meeting"]) {
@@ -934,14 +967,16 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	check(dropped === "balanced", `the mock saves settings without a cadence as Balanced, as the backend does (${dropped})`);
 	const partial = await mock(`(async () => {
 		const { settings } = await m.invoke("get_setup"), out = [];
-		for (const name of ["mode", "system_audio", "live", "overlay_layout", "resolution", "source", "steps"]) {
-			await m.invoke("set_settings", { settings: { ...settings, resolution: "720p", source: { kind: "display", id: "2" }, steps: false } });
+		for (const name of ["mode", "system_audio", "live", "overlay_layout", "resolution", "source", "steps", "countdown_s"]) {
+			await m.invoke("set_settings", { settings: { ...settings, resolution: "720p", source: { kind: "display", id: "2" }, steps: false, countdown_s: 1 } });
 			const { [name]: _, ...rest } = (await m.invoke("get_setup")).settings;
 			out.push(await m.invoke("set_settings", { settings: rest }).then(() => m.invoke("get_setup")).then((s) => JSON.stringify(s.settings[name]), (e) => e.split(": ").pop()));
 		}
 		return out.join(" | ");
 	})()`);
-	check(partial === 'missing field `mode` | missing field `system_audio` | missing field `live` | missing field `overlay_layout` | "1080p" | {"kind":"display"} | true', `the mock replaces all settings at once, as the backend does: it refuses a write without a mode or a switch and resets a size, source or steps left out (${partial})`);
+	check(partial === 'missing field `mode` | missing field `system_audio` | missing field `live` | missing field `overlay_layout` | "1080p" | {"kind":"display"} | true | 3', `the mock replaces all settings at once, as the backend does: it refuses a write without a mode or a switch and resets a size, source, steps or countdown left out (${partial})`);
+	const counts = await mock(`Promise.all([0, 3, 4, -1, 1.5, "2", null].map((v) => m.invoke("get_setup").then((s) => m.invoke("set_settings", { settings: { ...s.settings, countdown_s: v } })).then(() => "saved", (e) => /0 to 3 seconds/.test(e) ? "refused" : String(e))))`);
+	check(counts.join() === "saved,saved,refused,refused,refused,refused,refused", `the mock takes a countdown of 0 to 3 whole seconds only, as the backend does (${counts})`);
 
 	await open("index.html?phase=idle", SETUP);
 	await click('#detail-seg [data-value="lite"]');
@@ -949,11 +984,12 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 		await click(sel);
 		await settle();
 	}
+	await evaluate(`(() => { const sel = document.getElementById("countdown"); sel.value = "2"; sel.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
 	const writes = await saved();
 	// A null mic is the system default. Left out, the backend would reset a chosen one to it.
-	const FIELDS = "live,mic,mode,overlay_layout,resolution,screenshot_cadence,source,steps,system_audio";
+	const FIELDS = "countdown_s,live,mic,mode,overlay_layout,resolution,screenshot_cadence,source,steps,system_audio";
 	const short = writes.filter((w) => Object.keys(w).sort().join() !== FIELDS || Object.entries(w).some(([k, x]) => x == null && k !== "mic"));
-	check(short.length === 0 && writes.length === 10, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
+	check(short.length === 0 && writes.length === 11, `settings: every write, from each control that saves, carries every field the backend replaces (${short.map((w) => JSON.stringify(w)).join() || "none short"})`);
 	check(writes.every((w) => w.screenshot_cadence === "lite"), `detail Light: it goes along with all ${writes.length} settings writes, from the mode to the picked window (${writes.map((w) => w.screenshot_cadence)})`);
 
 	// Start and the summary stay whole in view in every state, with the hint on one line.
@@ -1061,7 +1097,7 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	for (const [q, want, name] of [
 		["phase=countdown&sel=gonedisp", `Display "Dell U2720Q" is no longer connected; recording ${MAIN} instead.`, "countdown"],
 		["phase=recording&sel=gonedisp", `Display "Dell U2720Q" is no longer connected; recording ${MAIN} instead.`, "recording"],
-		["phase=recording&mode=meeting&nocall&sel=gonewin", `Window "Zoom Meeting" is no longer open; recording ${MAIN} instead.`, "meeting"],
+		["phase=recording&mode=meeting&nocall&sel=gonewin", `Window "Zoom — Zoom Meeting" is no longer open; recording ${MAIN} instead.`, "meeting"],
 		[`phase=recording&notice=${encodeURIComponent("<img src=x onerror=window.pwned=1>Could not open draw: no overlay window")}`, "<img src=x onerror=window.pwned=1>Could not open draw: no overlay window", "notice"],
 	]) {
 		await open(`capsule.html?${q}`, CAP);
@@ -1086,6 +1122,16 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	const noticed = await capsule();
 	check(ch.chips.join() === 'No mic | the microphone "USB Audio" is not connected,No call audio' && !ch.out.length && noticed?.whole && noticed.inside, `capsule: no mic, no call audio and a notice all fit in 760×64 (${JSON.stringify(ch)}, ${JSON.stringify(noticed)})`);
 	await shot("mic-capsule-meeting.png");
+	const ticking = () => evaluate(`({ count: document.querySelector("#cap .count")?.textContent, ticks: document.querySelectorAll("#cap .ticks i").length, lit: document.querySelectorAll("#cap .ticks i.on").length, msg: document.querySelector("#cap .msg")?.innerText })`);
+	const counted = [];
+	for (const secs of [3, 2, 1]) {
+		await open(`capsule.html?phase=countdown&countdown=${secs}`, CAP);
+		const t = await ticking();
+		counted.push(`${t.count}/${t.ticks}/${t.lit}`);
+		if (!t.msg.includes(`in ${secs} s`)) counted.push(`msg: ${t.msg}`);
+		if (secs === 2) await shot("capsule-countdown-2s.png");
+	}
+	check(counted.join() === "3/3/1,2/2/1,1/1/1", `capsule: the countdown starts at the chosen seconds with a tick for each (${counted})`);
 
 	// A recording that ended by itself is processed, and the panel says so until that has been read.
 	await viewport(1280, 800);

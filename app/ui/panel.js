@@ -1,6 +1,7 @@
 import { updateLogo, invoke, listen, fileUrl, fmtTime, esc } from "./api.js";
 import { renderReview } from "./review.js";
 import { icon } from "./icons.js";
+import { findWindow, windowLabel } from "./sources.js";
 
 const main = document.getElementById("main");
 const modal = document.getElementById("modal");
@@ -37,6 +38,9 @@ function detailOf(cadence) {
 	const secs = cadence === "heavy" ? "0.25" : cadence;
 	return { about: `Checks every ${secs} s, up to ${Number(secs) < 0.5 ? 40 : 20} screenshots.`, summary: `Custom detail, every ${secs} s` };
 }
+/** The countdown before a recording starts, as settings save it in seconds. */
+const COUNTDOWN = [[3, "3 s"], [2, "2 s"], [1, "1 s"], [0, "Off"]];
+const COUNTDOWN_TITLE = "Countdown before recording starts, so you can switch to the app first. Off starts at once.";
 const MODE_ICON = { meeting: "users", walkthrough: "pen", import: "import" };
 const MODE_WORD = { meeting: "meeting", walkthrough: "walkthrough", import: "imported" };
 
@@ -56,14 +60,6 @@ function aspect(w, h) {
 	return hit ? `${hit[0]}:${hit[1]}` : `${(w / h).toFixed(2)}:1`;
 }
 
-function windowLabel(w) {
-	const app = (w.app || "").trim();
-	const title = (w.title || "").trim();
-	if (!app) return title || w.id;
-	if (!title || title.toLowerCase() === app.toLowerCase()) return app;
-	return `${app} — ${title}`;
-}
-
 /** A display or window as the thing that records: its name, its screen area and its size in pixels. */
 const asTarget = (kind, s) => ({
 	kind, id: s.id, name: kind === "window" ? windowLabel(s) : s.name,
@@ -74,18 +70,9 @@ const stillKey = (t) => `${t.kind}:${t.id}`;
 const stillSource = (t) => ({ kind: t.kind, id: String(t.id) });
 
 /**
- * The open window a saved choice means, by the backend's rule (`resolve_source`): the same id, in decimal or hex, and
- * the same app. Ids are reused after an app or the machine restarts, so another app under the id is another window.
- */
-function savedWindow(windows, { id, app }) {
-	const name = (x) => (x ?? "").trim().toLowerCase();
-	const hit = id ? windows.find((w) => w.id === id) ?? windows.find((w) => Number(w.id) === Number(id)) : null;
-	return hit && (!name(app) || name(app) === name(hit.app)) ? hit : null;
-}
-
-/**
  * The saved choice and what records right now. `name` is the saved choice, even when it is gone, so the user
- * knows what comes back. `target` is what would record: the saved source, or the main display in its place.
+ * knows what comes back. `target` is what would record: the saved source, the window found again after its app
+ * restarted, or the main display in its place. `note` says how a saved window was found when its id is gone.
  */
 function resolveUiSource() {
 	const sel = setup?.settings?.source || { kind: "display" };
@@ -95,23 +82,21 @@ function resolveUiSource() {
 	const mainDisp = displays.find((d) => d.main) || displays[0]
 		|| { id: base?.id || "", name: base?.name || "No display", main: true, pixel_width: base?.source?.width || 0, pixel_height: base?.source?.height || 0 };
 	if (sel.kind === "window") {
-		const hit = savedWindow(windows, sel);
-		if (hit) return { kind: "window", id: hit.id, name: windowLabel(hit), missing: false, target: asTarget("window", hit) };
+		const { window: hit, why } = findWindow(windows, sel);
+		const note = why?.(mainDisp.name) ?? "";
+		if (hit) return { kind: "window", id: hit.id, name: windowLabel(hit), missing: false, note, target: asTarget("window", hit) };
 		const name = sel.app || sel.title ? windowLabel(sel) : "Closed window";
-		return { kind: "window", id: sel.id || "", name, missing: true, target: asTarget("display", mainDisp) };
+		return { kind: "window", id: sel.id || "", name, missing: true, note, target: asTarget("display", mainDisp) };
 	}
 	const hit = sel.id ? displays.find((d) => d.id === sel.id) : mainDisp;
 	if (hit) return { kind: "display", id: hit.id, name: hit.name, missing: false, target: asTarget("display", hit) };
 	return { kind: "display", id: sel.id, name: sel.name || `Display ${sel.id}`, missing: true, target: asTarget("display", mainDisp) };
 }
 
-/** The sentence that says the saved source is gone and what records instead. The backend's wording wins while it is current. */
+/** The sentence that says the saved source is gone, or was found again, and what records. The backend's wording wins while it is current. */
 function fallbackText(active) {
-	if (!active.missing) return "";
-	if (setup.source_fallback) return setup.source_fallback;
-	return active.kind === "window"
-		? `Window "${active.name}" is no longer open; recording ${active.target.name} instead.`
-		: `Display "${active.name}" is no longer connected; recording ${active.target.name} instead.`;
+	if (!active.missing && !active.note) return "";
+	return setup.source_fallback || active.note || `Display "${active.name}" is no longer connected; recording ${active.target.name} instead.`;
 }
 
 /** A card thumbnail keeps the source's shape inside a 46 by 34 box, so wide and tall screens both read at a glance. */
@@ -364,8 +349,9 @@ function syncSetup() {
 		? `<span class="tag amber">${active.kind === "window" ? "Closed" : "Not connected"}</span>`
 		: `${size(pw, ph)}${aspect(pw, ph) ? ` · ${aspect(pw, ph)}` : ""}`);
 	const warn = root.querySelector("#src-warn");
-	setHTML(warn, active.missing ? `${icon("warn")}<span>${esc(fallbackText(active))}</span>` : "");
-	warn.hidden = !active.missing;
+	const said = fallbackText(active);
+	setHTML(warn, said ? `${icon("warn")}<span>${esc(said)}</span>` : "");
+	warn.hidden = !said;
 	const expand = root.querySelector('[data-act="expand-preview"]');
 	expand.setAttribute("aria-pressed", String(open === "preview"));
 	expand.setAttribute("aria-label", open === "preview" ? "Shrink the preview" : "Enlarge the preview");
@@ -403,6 +389,7 @@ function syncSetup() {
 	const detail = detailOf(s.screenshot_cadence);
 	for (const b of root.querySelectorAll("#detail-seg button")) b.setAttribute("aria-pressed", String(b.dataset.value === s.screenshot_cadence));
 	setHTML(root.querySelector("#detail-about"), esc(detail.about));
+	root.querySelector("#countdown").value = String(s.countdown_s ?? 3);
 	setHTML(root.querySelector("#res-seg"), resolutions.map((r) =>
 		`<button data-setting="resolution" data-value="${r.id}" aria-pressed="${r.id === s.resolution}" title="${size(r.width, r.height)}">${RESOLUTION[r.id]}</button>`).join(""));
 	const parts = (...xs) => xs.map((x) => `<span>${esc(x)}</span>`).join(" · ");
@@ -870,7 +857,10 @@ function renderSetup() {
 				<p class="detail-about" id="detail-about"></p>
 			</div>
 			<div class="opt" id="res-opt"><div class="label">Resolution</div><div class="seg dark" id="res-seg" role="group" aria-label="Resolution"></div></div>
-			<button class="btn rec start" data-act="start"><span class="start-main"><span class="dot"></span>Start recording</span><span class="keys" title="Starts and stops recording from any app">${kbds(shortcut("toggle"))}</span></button>
+			<div class="start-row">
+				<button class="btn rec start" data-act="start"><span class="start-main"><span class="dot"></span>Start recording</span><span class="keys" title="Starts and stops recording from any app">${kbds(shortcut("toggle"))}</span></button>
+				<label class="countdown" title="${COUNTDOWN_TITLE}">${icon("timer")}<select id="countdown" aria-label="Countdown before recording">${COUNTDOWN.map(([secs, label]) => `<option value="${secs}">${label}</option>`).join("")}</select>${icon("chevron", "chev")}</label>
+			</div>
 			<div class="summary" id="summary"></div>
 		</section>
 	</div>`;
@@ -1011,6 +1001,13 @@ document.addEventListener("focusout", (e) => {
 	if (open === "library" && e.target.closest?.("#library-drawer") && !to.closest("#library-drawer") && !to.closest(OPENER.library)) closeOpen();
 });
 
+document.addEventListener("change", (e) => {
+	if (e.target.id !== "countdown" || !setup) return;
+	setup.settings = { ...setup.settings, countdown_s: Number(e.target.value) };
+	syncSetup();
+	call("set_settings", { settings: setup.settings });
+});
+
 document.addEventListener("click", async (e) => {
 	const t = e.target;
 	if (open === "windows" && !t.closest(".win-slot")) closeOpen();
@@ -1094,6 +1091,13 @@ for (const [sel, name] of [[".lib-ic", "library"], [".keys-ic", "keyboard"], [".
 listen("state", apply);
 listen("toast", toast);
 listen("library", refreshLibrary);
+// The backend saves a window it found again under its new id.
+listen("settings", (settings) => {
+	if (!setup) return;
+	setup.settings = settings;
+	setup.source_fallback = null;
+	syncSetup();
+});
 listen("shortcuts", (list) => {
 	if (!setup) return;
 	setup.shortcuts = list;

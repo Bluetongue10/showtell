@@ -9,7 +9,7 @@ use showtell_media::pipeline::{self, library_dir};
 use showtell_media::process::{end_now, say};
 use showtell_media::recorder::{is_capturing, next, Input, Phase};
 use showtell_media::session::{RecordingSession, WallAnnotation};
-use showtell_media::sources::{self, DiscoveredSources};
+use showtell_media::sources::{self, DiscoveredSources, SourceSelection};
 use showtell_media::steps::Watch;
 use showtell_media::models::Models;
 use showtell_media::transcribe::Engine;
@@ -246,7 +246,11 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let mut c = shared.lock().unwrap();
     // A capture that has ended cannot be paused. Stopping keeps what it has.
     let ended = input == Input::TogglePause && c.rec.as_mut().is_some_and(|r| r.capture.ended().is_some());
-    let Some(to) = next(c.phase, if ended { Input::Stop } else { input }) else { return false };
+    let Some(mut to) = next(c.phase, if ended { Input::Stop } else { input }) else { return false };
+    // Without a countdown, a start goes straight to recording.
+    if to == Phase::Countdown && c.settings.countdown_s.secs() == 0 {
+        to = Phase::Recording;
+    }
     let from = c.phase;
     c.notice = None;
     #[cfg(target_os = "linux")]
@@ -256,8 +260,10 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
     let res = match (from, to) {
         (_, Phase::Countdown) => start_countdown(app, &mut c),
         (Phase::Countdown, Phase::Recording) => begin_recording(app, &mut c),
+        (Phase::Idle | Phase::Review | Phase::Error, Phase::Recording) => prepare(app, &mut c).and_then(|()| begin_recording(app, &mut c)),
         (Phase::Countdown, Phase::Idle) => {
             c.countdown_gen += 1;
+            c.prepared = None;
             c.active_source_name = None;
             c.source_fallback = None;
             close(app, "capsule");
@@ -316,8 +322,10 @@ pub fn dispatch(app: &AppHandle, input: Input) -> bool {
             toast(app, notice, &format!("{e:#}"));
         }
         Err(e) => {
-            c.error = Some(ErrorInfo { step: if from == Phase::Countdown || is_capturing(from) { "screen capture".into() } else { format!("{from:?} to {to:?}") }, message: format!("{e:#}") });
+            let starting_or_capturing = [from, to].iter().any(|&p| p == Phase::Countdown || is_capturing(p));
+            c.error = Some(ErrorInfo { step: if starting_or_capturing { "screen capture".into() } else { format!("{from:?} to {to:?}") }, message: format!("{e:#}") });
             c.phase = Phase::Error;
+            c.prepared = None;
             c.active_source_name = None;
             c.source_fallback = None;
             if let Some(mut r) = c.rec.take() {
@@ -349,38 +357,46 @@ fn release_escape(app: AppHandle) {
     });
 }
 
-fn start_countdown(app: &AppHandle, c: &mut Core) -> Result<()> {
-    c.countdown_gen += 1;
-    let gen = c.countdown_gen;
-    c.countdown = 3;
+/// Look at the screen once for this start, before any countdown: what records, and where the capsule goes.
+fn prepare(app: &AppHandle, c: &mut Core) -> Result<()> {
     c.closing = false;
     c.last_session_dir = None;
     c.review_path = None;
     c.error = None;
     c.processing = None;
-    // The fallback is for this recording only, so settings keep the saved choice.
-    let env_display = std::env::var("SHOWTELL_DISPLAY").ok();
-    let found = sources::discover();
-    let resolved = found.as_ref().ok().and_then(|f| sources::resolve_source(f, &c.settings.source, env_display.as_deref()).ok());
-    let mon = match (&found, &resolved) {
-        (Ok(f), Some(r)) => host_monitor(f, r.target.logical_bounds()),
-        _ => {
-            let (sw, sh) = capture::screen_points();
-            [0, 0, sw as i32, sh as i32]
+    let probe = Probe::take()?;
+    let (mut cfg, fallback) = CaptureConfig::from_probe(&probe, &c.settings.source, c.settings.system_audio, c.settings.resolution, false)?;
+    let mic_fallback = cfg.choose_mic(c.settings.mic.as_ref(), &probe.mics);
+    let monitor = host_monitor(&probe.sources, cfg.logical_bounds());
+    if let Some(reason) = &fallback {
+        toast(app, &format!("Recording {}", cfg.source_name()), reason);
+        // A window found again is the one the user chose, so later starts find it under its new id. The
+        // main display in place of a source that is gone is for this recording only.
+        if cfg.source_kind == SourceKind::Window {
+            c.settings.source = SourceSelection::window(cfg.source_id.clone().unwrap_or_default(), cfg.source_app.clone(), cfg.source_title.clone());
+            c.settings.save();
+            let _ = app.emit("settings", &c.settings);
         }
-    };
-    c.active_source_name = resolved.as_ref().map(|r| r.target.name());
-    c.source_fallback = resolved.and_then(|r| r.fallback_reason);
-    if let Some(reason) = &c.source_fallback {
-        toast(app, "Recording the main display", reason);
     }
-    ensure_capsule(app, mon);
+    c.active_source_name = Some(cfg.source_name());
+    c.source_fallback = fallback;
+    ensure_capsule(app, monitor);
     if let Some(w) = win(app, "panel") {
         let _ = w.hide();
     }
+    c.prepared = Some(Prepared { cfg, monitor, mic_fallback });
+    Ok(())
+}
+
+fn start_countdown(app: &AppHandle, c: &mut Core) -> Result<()> {
+    prepare(app, c)?;
+    c.countdown_gen += 1;
+    let gen = c.countdown_gen;
+    let from = c.settings.countdown_s.secs();
+    c.countdown = from;
     let app = app.clone();
     std::thread::spawn(move || {
-        for n in [2, 1, 0] {
+        for n in (0..from).rev() {
             std::thread::sleep(Duration::from_secs(1));
             let shared = core(&app);
             let mut c = shared.lock().unwrap();
@@ -406,16 +422,7 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
         cap.show()?;
     }
     let meeting = c.settings.mode == Mode::Meeting;
-    let probe = Probe::take()?;
-    let (mut cfg, fallback) = CaptureConfig::from_probe(&probe, &c.settings.source, c.settings.system_audio, c.settings.resolution, false)?;
-    let mic_fallback = cfg.choose_mic(c.settings.mic.as_ref(), &probe.mics);
-    // The source can go away during the countdown.
-    if let Some(reason) = fallback.as_ref().filter(|r| c.source_fallback.as_ref() != Some(*r)) {
-        toast(app, "Recording the main display", reason);
-    }
-    c.source_fallback = fallback;
-    c.active_source_name = Some(cfg.source_name());
-    let mon = host_monitor(&probe.sources, cfg.logical_bounds());
+    let Prepared { cfg, monitor: mon, mic_fallback } = c.prepared.take().context("the recording was not prepared")?;
     let id = new_id();
     let (created_at, stamp) = now_stamps();
     let work_dir = pipeline::work_dir(&id);
