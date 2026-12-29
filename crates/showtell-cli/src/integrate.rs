@@ -3,18 +3,20 @@
 
 mod plugin;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use clap::builder::PossibleValuesParser;
 use clap::Args;
-use showtell_core::integrations::{install, remove, App, Change, APPS};
+use serde_json::Value;
+use showtell_core::integrations::{install, remove, App, Change, ServerChange, APPS};
 
 #[derive(Args)]
 pub struct IntegrateArgs {
-    #[arg(value_parser = ["claude-code", "codex"])]
+    #[arg(value_parser = PossibleValuesParser::new(APPS.iter().map(|app| app.id)))]
     app: String,
-    /// Print the commands that would run, and the file that would change with what it would hold.
+    /// Print the commands that would run, and the files that would change with what they would hold.
     #[arg(long)]
     dry_run: bool,
     /// Take the MCP server and showtell's text out again.
@@ -22,7 +24,7 @@ pub struct IntegrateArgs {
     remove: bool,
     /// Install showtell as the app's plugin, which brings its MCP server and skill, instead of the MCP
     /// server and skill file alone. With --remove, take the plugin out. Takes out the server and skill
-    /// file that `showtell integrate` wrote, so that the app does not have two.
+    /// file that `showtell integrate` wrote, so that the app does not have two. Only for claude-code and codex.
     #[arg(long)]
     plugin: bool,
 }
@@ -51,16 +53,26 @@ pub fn run(a: IntegrateArgs) -> Result<ExitCode> {
 }
 
 /// Registers the server or takes it out, and returns whether the app has it.
-fn change_server(app: &App, exe: &std::path::Path, a: &IntegrateArgs) -> Result<bool> {
-    let todo = if a.remove { app.unregister(var)? } else { app.register(var, exe)? };
-    let Some(todo) = todo else {
-        let effect = if a.remove { "its MCP servers were not checked" } else { "the MCP server was not registered" };
-        println!("{} is not on PATH, so {effect}", app.program());
-        return Ok(false);
+fn change_server(app: &App, exe: &Path, a: &IntegrateArgs) -> Result<bool> {
+    let todo = match a.remove {
+        true => app.unregister(var)?,
+        false => app.register(var, exe)?,
+    };
+    let todo = match todo {
+        ServerChange::NoProgram(program) => {
+            let effect = if a.remove { "its MCP servers were not checked" } else { "the MCP server was not registered" };
+            println!("{program} is not on PATH, so {effect}");
+            return Ok(false);
+        }
+        ServerChange::File(change, entry) => {
+            change_server_file(&change, entry.as_ref(), a)?;
+            return Ok(!a.remove);
+        }
+        ServerChange::Commands(todo) => todo,
     };
     let lines = todo.lines();
     if lines.is_empty() {
-        println!("the MCP server is {} registered with {}", if a.remove { "not" } else { "already" }, app.program());
+        println!("the MCP server is {} registered with {}", if a.remove { "not" } else { "already" }, todo.program());
     }
     if !a.dry_run {
         todo.apply()?;
@@ -69,6 +81,33 @@ fn change_server(app: &App, exe: &std::path::Path, a: &IntegrateArgs) -> Result<
         println!("{} {line}", if a.dry_run { "would run" } else { "ran" });
     }
     Ok(!a.remove)
+}
+
+/// The app's own file of MCP servers, with showtell's `entry` in it or taken out.
+fn change_server_file(change: &Change, entry: Option<&Value>, a: &IntegrateArgs) -> Result<()> {
+    let shown = change.path.display();
+    if !change.is_needed() {
+        println!("the MCP server is {} {shown}", if a.remove { "not in" } else { "already in" });
+        return Ok(());
+    }
+    let (would, did) = match (a.remove, &change.after) {
+        (false, _) => (format!("add the MCP server to {shown}"), format!("added the MCP server to {shown}")),
+        (true, Some(_)) => (format!("take the MCP server out of {shown}"), format!("took the MCP server out of {shown}")),
+        (true, None) => (format!("take the MCP server out of {shown} and delete the file, which holds nothing else"), format!("took the MCP server out of {shown} and deleted the file, which held nothing else")),
+    };
+    if a.dry_run {
+        println!("would {would}");
+        if let Some(entry) = entry {
+            println!("\"showtell\": {}", serde_json::to_string_pretty(entry)?);
+        }
+        return Ok(());
+    }
+    let backup = change.apply()?;
+    println!("{did}");
+    if let Some(b) = backup {
+        println!("kept the file as it was in {}", b.display());
+    }
+    Ok(())
 }
 
 fn change_skill(change: &Change, a: &IntegrateArgs) -> Result<()> {

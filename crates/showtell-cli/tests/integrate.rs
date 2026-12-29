@@ -112,7 +112,10 @@ impl Home {
     /// Runs `showtell integrate`, with only the stand-ins on PATH.
     fn integrate(&self, args: &[&str], library: Option<&str>) -> Ran {
         let mut c = self.lib.command(&[&["integrate"], args].concat());
-        c.env("PATH", self.lib.0.join("bin")).env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env_remove("SHOWTELL_LIBRARY");
+        c.env("PATH", self.lib.0.join("bin"));
+        for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "SHOWTELL_LIBRARY"] {
+            c.env_remove(name);
+        }
         if let Some(dir) = library {
             c.env("SHOWTELL_LIBRARY", dir);
         }
@@ -252,6 +255,139 @@ fn nothing_is_registered_when_the_skill_file_is_someone_elses() {
     let ran = h.integrate(&["claude-code"], None);
     assert!(ran.code == 1 && ran.err.contains("does not have one showtell block"), "{}", ran.err);
     assert!(!h.home.join(".claude.json").exists());
+}
+
+// The apps whose file of servers showtell writes.
+
+/// Each app, its file of servers and the folder of its skill in the home folder, and what its entry has besides
+/// the command and its argument. They are where each app's documentation puts them.
+const FILES: [(&str, &str, &str, &str); 4] = [
+    ("cursor", ".cursor/mcp.json", ".cursor", r#"{"type":"stdio"}"#),
+    ("gemini", ".gemini/settings.json", ".gemini", "{}"),
+    ("windsurf", ".codeium/windsurf/mcp_config.json", ".codeium/windsurf", "{}"),
+    ("vscode", ".copilot/mcp-config.json", ".copilot", r#"{"type":"stdio","tools":["*"]}"#),
+];
+
+/// A file of servers as a user has it: another server, and a setting that is not about servers.
+const THEIRS: &str = "{\n    \"theme\": \"dark\",\n    \"mcpServers\": {\n        \"github\": { \"command\": \"github-mcp\", \"env\": { \"TOKEN\": \"secret\" } }\n    }\n}\n";
+
+fn json(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&read(path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+#[test]
+fn the_server_goes_into_the_apps_file_beside_its_other_servers_and_remove_takes_only_it_out() {
+    for (app, file, dir, fields) in FILES {
+        let h = Home::new();
+        let (list, skill) = (h.home.join(file), h.home.join(dir).join("skills/showtell/SKILL.md"));
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, THEIRS).unwrap();
+        let mut want: serde_json::Value = serde_json::from_str(fields).unwrap();
+        want["command"] = EXE.into();
+        want["args"] = serde_json::json!(["mcp"]);
+
+        let dry = h.integrate(&[app, "--dry-run"], None);
+        let shown: String = dry.out.lines().skip(1).take_while(|l| !l.starts_with("would create")).collect();
+        assert!(dry.out.starts_with(&format!("would add the MCP server to {}\n\"showtell\": {{", list.display())), "{}", dry.out);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(shown.trim_start_matches("\"showtell\": ")).unwrap(), want, "{app}");
+        assert!(dry.out.contains(&format!("would create {}\n\n---\nname: showtell", skill.display())) && !dry.out.contains("secret"), "{}", dry.out);
+        assert!(read(&list) == THEIRS && !skill.exists(), "--dry-run writes nothing");
+
+        let first = h.integrate(&[app], None);
+        let backup = format!("{}.showtell-backup", list.display());
+        assert_eq!((first.code, first.out), (0, format!("added the MCP server to {}\nkept the file as it was in {backup}\ncreated {}\n", list.display(), skill.display())), "{}", first.err);
+        let (text, now) = (read(&list), json(&list));
+        assert_eq!(now["mcpServers"]["showtell"], want, "{app}");
+        assert_eq!((&now["theme"], &now["mcpServers"]["github"]), (&"dark".into(), &serde_json::json!({ "command": "github-mcp", "env": { "TOKEN": "secret" } })));
+        assert!(text.starts_with("{\n    \"theme\": \"dark\",\n    \"mcpServers\": {\n        \"github\": {"), "the order and the indent stay: {text}");
+        assert_eq!(read(&backup), THEIRS);
+        assert!(read(&skill).contains("`get_brief`"), "the skill names the tools");
+
+        let again = h.integrate(&[app], None);
+        assert_eq!(again.out, format!("the MCP server is already in {}\nalready up to date: {}\n", list.display(), skill.display()));
+        assert_eq!(read(&list), text);
+
+        let dry = h.integrate(&[app, "--remove", "--dry-run"], None);
+        assert_eq!(dry.out, format!("would take the MCP server out of {}\nwould delete {}\n", list.display(), skill.display()));
+        assert!(read(&list) == text && skill.exists());
+        let gone = h.integrate(&[app, "--remove"], None);
+        assert_eq!((gone.code, gone.out), (0, format!("took the MCP server out of {}\ndeleted {}\n", list.display(), skill.display())), "{}", gone.err);
+        assert_eq!(json(&list), serde_json::from_str::<serde_json::Value>(THEIRS).unwrap(), "only showtell's entry went");
+        assert!(!skill.parent().unwrap().exists());
+        let again = h.integrate(&[app, "--remove"], None);
+        assert_eq!(again.out, format!("the MCP server is not in {}\nnothing to remove: {}\n", list.display(), skill.display()));
+        assert_eq!(read(&backup), THEIRS, "the backup is the file as it was before showtell first changed it");
+    }
+}
+
+#[test]
+fn a_file_of_servers_that_showtell_made_goes_when_its_server_does() {
+    for (app, file, _, _) in FILES {
+        let h = Home::new();
+        let list = h.home.join(file);
+        let first = h.integrate(&[app], Some("/my recordings"));
+        assert!(first.code == 0 && first.out.starts_with(&format!("added the MCP server to {}\ncreated ", list.display())), "{}", first.err);
+        assert_eq!(json(&list)["mcpServers"]["showtell"]["env"], serde_json::json!({ "SHOWTELL_LIBRARY": "/my recordings" }), "{app}");
+
+        // A run without the variable, as from another shell, keeps it. A moved binary is replaced.
+        std::fs::write(&list, read(&list).replace(EXE, "/old/showtell")).unwrap();
+        let moved = h.integrate(&[app], None);
+        assert!(moved.out.starts_with(&format!("added the MCP server to {}\nkept the file as it was in ", list.display())), "{}", moved.out);
+        let entry = &json(&list)["mcpServers"]["showtell"];
+        assert_eq!((&entry["command"], &entry["env"]["SHOWTELL_LIBRARY"]), (&EXE.into(), &"/my recordings".into()));
+
+        let gone = h.integrate(&[app, "--remove"], None);
+        assert!(gone.out.starts_with(&format!("took the MCP server out of {} and deleted the file, which held nothing else\n", list.display())), "{}", gone.out);
+        assert!(!list.exists());
+    }
+}
+
+#[test]
+fn a_file_of_servers_that_is_not_plain_json_is_left_alone_and_the_skill_names_only_the_commands() {
+    for (app, file, dir, _) in FILES {
+        let h = Home::new();
+        let list = h.home.join(file);
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        let mine = "{\n  // my servers\n  \"mcpServers\": {},\n}\n";
+        std::fs::write(&list, mine).unwrap();
+        let ran = h.integrate(&[app], None);
+        assert!(ran.code == 1 && ran.err.contains(&format!("{} is not plain JSON, so showtell left it alone", list.display())), "{}", ran.err);
+        assert_eq!(read(&list), mine);
+        let text = read(h.home.join(dir).join("skills/showtell/SKILL.md"));
+        assert!(text.contains("showtell latest") && !text.contains("get_brief"), "{text}");
+        let ran = h.integrate(&[app, "--remove"], None);
+        assert!(ran.code == 1 && ran.err.contains("is not plain JSON"), "{}", ran.err);
+        assert_eq!(read(&list), mine);
+        assert!(!list.with_extension("json.showtell-backup").exists());
+    }
+}
+
+#[test]
+fn nothing_goes_into_the_file_of_servers_when_the_skill_file_is_someone_elses() {
+    for (app, file, dir, _) in FILES {
+        let h = Home::new();
+        let skill = h.home.join(dir).join("skills/showtell/SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(&skill, "another tool's skill").unwrap();
+        let ran = h.integrate(&[app], None);
+        assert!(ran.code == 1 && ran.err.contains("does not have one showtell block"), "{}", ran.err);
+        assert!(!h.home.join(file).exists() && read(&skill) == "another tool's skill");
+        assert_eq!(h.integrate(&[app, "--plugin"], None).code, 1, "only Claude Code and Codex have a plugin");
+    }
+}
+
+#[test]
+fn the_apps_variable_moves_its_folder() {
+    let h = Home::new();
+    let moved = h.home.join("elsewhere");
+    for (app, var, file) in [("gemini", "GEMINI_CLI_HOME", ".gemini/settings.json"), ("vscode", "COPILOT_HOME", "mcp-config.json")] {
+        let mut c = h.lib.command(&["integrate", app]);
+        c.env("PATH", h.lib.0.join("bin")).env(var, &moved);
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(json(&moved.join(file))["mcpServers"]["showtell"]["command"], EXE);
+    }
+    assert!(!h.home.join(".gemini").exists() && !h.home.join(".copilot").exists());
 }
 
 // `showtell integrate <app> --plugin`

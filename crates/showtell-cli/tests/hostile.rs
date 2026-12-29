@@ -46,7 +46,7 @@ fn attach_writes_only_inside_the_bundle() {
 }
 
 /// Every read command, and every MCP tool and resource, on the walkthrough.
-const READS: [&[&str]; 12] = [
+const READS: [&[&str]; 14] = [
     &["latest", "--path"],
     &["show", "walkthrough"],
     &["show", "walkthrough", "--json"],
@@ -58,6 +58,8 @@ const READS: [&[&str]; 12] = [
     &["frames", "walkthrough", "--near", "0:12.5"],
     &["frames", "walkthrough@a1", "--crop"],
     &["validate", "walkthrough.showtell"],
+    &["export", "walkthrough", "--markdown", "--out", "exported"],
+    &["export", "walkthrough", "--gh-issue", "--out", "-"],
     &["attach", "walkthrough.showtell", concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/transcripts/demo.srt")],
 ];
 

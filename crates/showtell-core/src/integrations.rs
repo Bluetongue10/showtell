@@ -4,6 +4,7 @@
 //! Writing the skill file touches only the text between the showtell markers, so a user's own edits around it
 //! survive an update and a removal.
 
+mod config;
 mod plugin;
 mod server;
 
@@ -11,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-use server::Servers;
-pub use server::Registration;
+use server::Commands;
+pub use server::{quoted, Registration, ServerChange};
 
 const BEGIN: &str = "<!-- showtell:begin -->";
 const END: &str = "<!-- showtell:end -->";
@@ -25,26 +26,32 @@ pub const MCP_SKILL: &str = include_str!("integrations/mcp.md");
 
 pub struct App {
     pub id: &'static str,
-    /// The variable that moves the app's folder, and the folder's usual name in the home folder.
-    home_var: &'static str,
-    home_dir: &'static str,
+    /// The app's folder: the first of these variables that is set, with the folder under it that the app uses.
+    home: &'static [(&'static str, &'static str)],
     servers: Servers,
-    plugin: plugin::Plugin,
+    plugin: Option<plugin::Plugin>,
 }
 
-pub const APPS: [App; 2] = [
+/// How the app takes showtell's MCP server.
+enum Servers {
+    /// The app's own program adds and removes it, and writes the app's settings.
+    Program(Commands),
+    /// showtell writes its entry in the app's JSON file of servers.
+    File(config::ServerFile),
+}
+
+pub const APPS: [App; 6] = [
     App {
         id: "claude-code",
-        home_var: "CLAUDE_CONFIG_DIR",
-        home_dir: ".claude",
-        servers: Servers {
+        home: &[("CLAUDE_CONFIG_DIR", ""), ("HOME", ".claude")],
+        servers: Servers::Program(Commands {
             program: "claude",
             entry: server::claude_entry,
             add: &["mcp", "add", "-s", "user", "showtell"],
             restore: Some(&["mcp", "add-json", "-s", "user", "showtell"]),
             remove: &["mcp", "remove", "-s", "user", "showtell"],
-        },
-        plugin: plugin::Plugin {
+        }),
+        plugin: Some(plugin::Plugin {
             files: &[
                 (".claude-plugin/marketplace.json", include_str!("../../../.claude-plugin/marketplace.json")),
                 ("plugins/claude-code/.claude-plugin/plugin.json", include_str!("../../../plugins/claude-code/.claude-plugin/plugin.json")),
@@ -62,20 +69,19 @@ pub const APPS: [App; 2] = [
             market_remove: &["plugin", "marketplace", "remove", "showtell"],
             install: &["plugin", "install", "showtell@showtell"],
             uninstall: &["plugin", "uninstall", "showtell@showtell"],
-        },
+        }),
     },
     App {
         id: "codex",
-        home_var: "CODEX_HOME",
-        home_dir: ".codex",
-        servers: Servers {
+        home: &[("CODEX_HOME", ""), ("HOME", ".codex")],
+        servers: Servers::Program(Commands {
             program: "codex",
             entry: server::codex_entry,
             add: &["mcp", "add", "showtell"],
             restore: None,
             remove: &["mcp", "remove", "showtell"],
-        },
-        plugin: plugin::Plugin {
+        }),
+        plugin: Some(plugin::Plugin {
             files: &[
                 (".agents/plugins/marketplace.json", include_str!("../../../.agents/plugins/marketplace.json")),
                 ("plugins/codex/.codex-plugin/plugin.json", include_str!("../../../plugins/codex/.codex-plugin/plugin.json")),
@@ -89,8 +95,15 @@ pub const APPS: [App; 2] = [
             market_remove: &["plugin", "marketplace", "remove", "showtell"],
             install: &["plugin", "add", "showtell@showtell"],
             uninstall: &["plugin", "remove", "showtell@showtell"],
-        },
+        }),
     },
+    // Renamed Grok Build, which still reads `~/.cursor`.
+    App { id: "cursor", home: &[("HOME", ".cursor")], servers: Servers::File(config::ServerFile { path: "mcp.json", fields: r#"{"type": "stdio"}"# }), plugin: None },
+    App { id: "gemini", home: &[("GEMINI_CLI_HOME", ".gemini"), ("HOME", ".gemini")], servers: Servers::File(config::ServerFile { path: "settings.json", fields: "{}" }), plugin: None },
+    // Now Devin Desktop, which reads the servers and skills of Windsurf's folder as well as its own.
+    App { id: "windsurf", home: &[("HOME", ".codeium/windsurf")], servers: Servers::File(config::ServerFile { path: "mcp_config.json", fields: "{}" }), plugin: None },
+    // The Copilot agent in VS Code, which shares this folder with Copilot CLI.
+    App { id: "vscode", home: &[("COPILOT_HOME", ""), ("HOME", ".copilot")], servers: Servers::File(config::ServerFile { path: "mcp-config.json", fields: r#"{"type": "stdio", "tools": ["*"]}"# }), plugin: None },
 ];
 
 /// One file to change. Nothing is written until `apply`.
@@ -103,18 +116,11 @@ pub struct Change {
 }
 
 impl App {
-    /// The app's own command.
-    pub fn program(&self) -> &'static str {
-        self.servers.program
-    }
-
     /// The app's own folder, given how to look up an environment variable.
     fn home(&self, var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
         let set = |name: &str| var(name).filter(|p| !p.as_os_str().is_empty());
-        Ok(match set(self.home_var) {
-            Some(dir) => dir,
-            None => set("HOME").context("HOME is not set")?.join(self.home_dir),
-        })
+        let (dir, under) = self.home.iter().find_map(|(name, under)| Some((set(name)?, under))).context("HOME is not set")?;
+        Ok(if under.is_empty() { dir } else { dir.join(under) })
     }
 
     /// The skill file.
@@ -251,11 +257,15 @@ mod tests {
             "HOME" => Some("/home/me".into()),
             "CODEX_HOME" => Some("/elsewhere".into()),
             "CLAUDE_CONFIG_DIR" => Some("".into()),
+            // Gemini CLI's variable stands for the home folder, which holds `.gemini`.
+            "GEMINI_CLI_HOME" => Some("/isolated".into()),
             _ => None,
         };
-        let paths: Vec<PathBuf> = APPS.iter().map(|a| a.skill_path(vars).unwrap()).collect();
-        assert_eq!(paths, [Path::new("/home/me/.claude/skills/showtell/SKILL.md"), Path::new("/elsewhere/skills/showtell/SKILL.md")]);
-        assert!(APPS[0].skill_path(|_| None).is_err());
+        let paths: Vec<String> = APPS.iter().map(|a| a.skill_path(vars).unwrap().display().to_string()).collect();
+        let folders = ["/home/me/.claude", "/elsewhere", "/home/me/.cursor", "/isolated/.gemini", "/home/me/.codeium/windsurf", "/home/me/.copilot"];
+        assert_eq!(paths, folders.map(|f| format!("{f}/skills/showtell/SKILL.md")));
+        assert!(APPS.iter().all(|a| a.skill_path(|_| None).is_err()));
+        assert_eq!(APPS[5].skill_path(|v| (v == "COPILOT_HOME").then(|| "/c".into())).unwrap(), Path::new("/c/skills/showtell/SKILL.md"));
     }
 
     #[test]

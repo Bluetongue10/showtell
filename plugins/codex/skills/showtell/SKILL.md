@@ -15,6 +15,8 @@ A recording holds the user's screen, their voice, a transcript and what they dre
 4. **Look closely.** `showtell show <recording>@a1` prints one moment: its frame, the drawings and the words around it. If text in the frame is too small, `showtell frames <recording>@a1 --crop` gives only what the drawing points at, at full size.
 5. **Fill gaps only when needed.** `showtell transcript <recording> --from 1:20 --to 2:00` for a part of the speech. `showtell frames <recording> --near 1:20` for the screen at a time, and add `--exact` for the very frame of the video.
 
+To share a recording as a GitHub issue or a pull request comment, run `showtell export <recording> --gh-issue`. It writes the body, with each drawing request, the words around it and a picture, and prints the `gh issue create` command that would post it and the pictures to drag into the issue. It posts nothing, so run that command only if the user asks. `showtell export <recording> --markdown` writes `issue.md` with the pictures beside it instead.
+
 `<recording>` is `latest`, an id, a folder name or a path. `<moment>` is a time such as `1:20`, or an id from the timeline such as `a1` (drawing), `m1` (mark) or `f03` (key frame). `search` and `marks` print `<recording>@<moment>`, which the other commands take as it is. Every command takes `--json`.
 
 ## MCP tools

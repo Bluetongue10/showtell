@@ -81,16 +81,45 @@ showtell latest --wait                   # block until the next recording is rea
 - The exit code is 0 for an answer, 1 when nothing was found, 2 for a mistake in the command and 3 for a broken recording.
 - Set `SHOWTELL_LIBRARY` to read recordings from another folder than `~/Recordings/showtell`.
 
+### Turn a recording into an issue
+
+`showtell export` writes the requests of a recording as Markdown for a GitHub issue or a pull request comment, for a teammate or an agent that works from issues. Each request has what was drawn, the words said from 2 s before it to 2 s after it, and one picture: the close-up, or the whole frame when the recording has no close-up. It never posts anything.
+
+```
+showtell export latest --markdown                  # <recording>-issue/issue.md, with request-1.png and so on beside it
+showtell export latest --markdown --out ~/issue    # into another folder
+showtell export latest --gh-issue                  # <recording>-issue.md, and how to post it
+showtell export latest --gh-issue --out - | gh issue create --title "Login button" --body-file -
+```
+
+`--markdown` writes `issue.md` and copies each picture beside it, with links that work where the folder goes, such as a repository or a Markdown viewer. Without `--out`, the folder is named after the recording's and is made in the current folder. To use it in a comment on GitHub, paste the text and drag the pictures in.
+
+`--gh-issue` writes only the body, to `<recording>-issue.md` or the file `--out` names, or to stdout with `--out -`. It prints the `gh issue create --title ... --body-file ...` command that would post it, and runs nothing. GitHub's command cannot upload pictures, so it also lists the picture of each request. The body has a hidden line where each one goes, such as `<!-- Request 1: drag a1.crop.png here -->`, so open the new issue, choose Edit, and drag each file onto its line. The body names no path on your computer.
+
+Both take a recording as the other commands do, and `--json` prints the file, the pictures, the `gh` command and the body. A recording that cannot be found gives exit code 1, a moment after `@` gives 2, and a broken recording 3.
+
 Tell your agent about showtell once:
 
 ```
-showtell integrate claude-code           # or codex; add --dry-run to see the changes first, --remove to undo
+showtell integrate claude-code           # or codex, cursor, gemini, windsurf, vscode
+                                         # add --dry-run to see the changes first, --remove to undo
 ```
 
 This does two things, and running it again changes nothing:
 
-- It registers the [MCP server](#mcp-server) with the app's own command, `claude mcp add` or `codex mcp add`. If `showtell` has moved since, the old entry is replaced and keeps its variables. If `claude` or `codex` is not on `PATH`, it says so and skips this part.
-- It writes a skill file, `skills/showtell/SKILL.md`, in `~/.claude` or `~/.codex`. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
+- It adds the [MCP server](#mcp-server) to the app. Claude Code and Codex get it from their own command, `claude mcp add` or `codex mcp add`, and if `claude` or `codex` is not on `PATH`, showtell says so and skips this part. For the other apps, showtell writes the `showtell` entry in the app's file of servers, under `mcpServers`, and leaves the other servers and settings in that file as they are. If `showtell` has moved since, the entry is updated and keeps its variables. If `SHOWTELL_LIBRARY` is set, the entry carries it.
+- It writes a skill file, `skills/showtell/SKILL.md`, in the app's folder. The agent reads it when you mention a recording, and it says to call `get_brief` first. If you edit the file, your text outside the `showtell:begin` and `showtell:end` lines is kept.
+
+| App | `showtell integrate` | MCP server | Skill file |
+|---|---|---|---|
+| Claude Code | `claude-code` | `claude mcp add -s user` | `~/.claude/skills/showtell/SKILL.md` (`CLAUDE_CONFIG_DIR` moves it) |
+| Codex | `codex` | `codex mcp add` | `~/.codex/skills/showtell/SKILL.md` (`CODEX_HOME` moves it) |
+| Cursor (now Grok Build) | `cursor` | `~/.cursor/mcp.json` | `~/.cursor/skills/showtell/SKILL.md` |
+| Gemini CLI | `gemini` | `~/.gemini/settings.json` | `~/.gemini/skills/showtell/SKILL.md` (`GEMINI_CLI_HOME` moves `~`) |
+| Windsurf (now Devin Desktop) | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `~/.codeium/windsurf/skills/showtell/SKILL.md` |
+| VS Code with Copilot | `vscode` | `~/.copilot/mcp-config.json` | `~/.copilot/skills/showtell/SKILL.md` (`COPILOT_HOME` moves them) |
+
+The paths are the same on macOS, Linux and Windows, under your home folder. VS Code's Copilot agent and Copilot CLI share the `~/.copilot` files. VS Code's older per-profile `mcp.json` belongs to its Local agent, which VS Code is retiring, so showtell does not write it. Devin Desktop and Devin CLI read Windsurf's servers and skills as well as their own. Before showtell changes a file that is there, it keeps a copy as `<file>.showtell-backup`. A file of servers that is not plain JSON, such as one with comments, is left alone: showtell says so, writes the skill file without the tools, and exits with 1. `--remove` takes out only the `showtell` entry, and deletes the file if nothing else is left in it.
 
 ### Plugins for Claude Code and Codex
 
@@ -113,7 +142,7 @@ Both give an agent the `showtell` skill and the 10 MCP tools. The skill says to 
 
 ### MCP server
 
-`showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, and opens no network port. `showtell integrate` registers it with Claude Code and Codex. For another app, give it the full path of the binary and the argument `mcp`:
+`showtell mcp` is an MCP server on stdin and stdout with the same answers, for agents that cannot run commands. Your agent's app starts it, and it ends with the app. It only reads, and opens no network port. `showtell integrate` adds it to the apps in the table above. For another app, give it the full path of the binary and the argument `mcp`:
 
 ```json
 { "mcpServers": { "showtell": { "command": "/full/path/to/showtell", "args": ["mcp"] } } }

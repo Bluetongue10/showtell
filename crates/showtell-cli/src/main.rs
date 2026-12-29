@@ -1,4 +1,5 @@
 mod exact_frame;
+mod export;
 mod integrate;
 mod mcp;
 mod models;
@@ -27,6 +28,8 @@ enum Command {
     Query(query::Query),
     /// Tell a coding agent about showtell: register the MCP server with it and write a skill file, or install the plugin.
     Integrate(integrate::IntegrateArgs),
+    /// Write a recording's drawing requests, with the words and a picture of each, as Markdown for a GitHub issue or a pull request comment. Posts nothing.
+    Export(export::ExportArgs),
     /// Serve the recordings to a coding agent as MCP tools, on stdin and stdout.
     Mcp,
     /// Choose the speech model that transcribes, or add one of your own.
@@ -121,6 +124,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Query(q) => query::run(q),
         Command::Integrate(a) => integrate::run(a),
+        Command::Export(a) => export::run(a),
         Command::Mcp => mcp::run(),
         Command::Models { command } => models::run(command),
         Command::Validate { bundle } => cmd_validate(&bundle),

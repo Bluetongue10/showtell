@@ -9,11 +9,12 @@ use showtell_core::integrations::{remove, App, Change, Registration};
 use super::{var, verbs, IntegrateArgs};
 
 pub fn run(app: &App, a: &IntegrateArgs) -> Result<ExitCode> {
+    let program = app.plugin_program()?;
     let root = app.plugin_root(var)?;
-    if a.remove { take_out(app, &root, a) } else { put_in(app, &root, a) }
+    if a.remove { take_out(app, program, &root, a) } else { put_in(app, program, &root, a) }
 }
 
-fn put_in(app: &App, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
+fn put_in(app: &App, program: &str, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
     let files = app.plugin_files(var, root, &std::env::current_exe()?)?;
     let changed = files.iter().any(Change::is_needed);
     // Both fail before anything is written, when the folder or the app's marketplace is someone else's.
@@ -28,8 +29,8 @@ fn put_in(app: &App, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
         println!("already up to date: {}", root.display());
     }
     match todo {
-        None => println!("{} is not on PATH, so the plugin was not installed. Run this again once it is", app.program()),
-        Some(todo) if todo.lines().is_empty() => println!("the plugin is already installed in {}", app.program()),
+        None => println!("{program} is not on PATH, so the plugin was not installed. Run this again once it is"),
+        Some(todo) if todo.lines().is_empty() => println!("the plugin is already installed in {program}"),
         Some(todo) => commands(&todo, a)?,
     }
     // The plugin brings the server and the skill, so the ones from `showtell integrate` would be a second copy.
@@ -42,11 +43,11 @@ fn put_in(app: &App, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn take_out(app: &App, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
+fn take_out(app: &App, program: &str, root: &Path, a: &IntegrateArgs) -> Result<ExitCode> {
     let (gone, kept) = app.plugin_removals(root)?;
     match app.plugin_unregister(var, root)? {
-        None => println!("{} is not on PATH, so its plugins were not checked", app.program()),
-        Some(todo) if todo.lines().is_empty() => println!("the plugin is not installed in {}", app.program()),
+        None => println!("{program} is not on PATH, so its plugins were not checked"),
+        Some(todo) if todo.lines().is_empty() => println!("the plugin is not installed in {program}"),
         Some(todo) => commands(&todo, a)?,
     }
     if gone.is_empty() {

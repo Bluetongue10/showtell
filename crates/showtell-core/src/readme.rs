@@ -67,6 +67,12 @@ pub fn requests<'a>(m: &'a Manifest, t: &Transcript) -> Vec<Request<'a>> {
     if !m.frames.iter().any(|f| f.crop_file.is_some() || f.before_file.is_some()) {
         return vec![];
     }
+    every_request(m, t)
+}
+
+/// Every drawing group as a request, also in a recording made before request pictures were kept, whose
+/// requests have only their frame.
+pub fn every_request<'a>(m: &'a Manifest, t: &Transcript) -> Vec<Request<'a>> {
     let mut out = vec![];
     for frame in m.frames.iter().filter(|f| !f.annotations.is_empty()) {
         let drawn: Vec<&Annotation> = frame.annotations.iter().filter_map(|id| m.annotations.iter().find(|a| a.id() == id)).collect();

@@ -208,10 +208,9 @@ pub struct MomentView {
     said: Vec<Line>,
 }
 
-/// 0 for an answer, 1 when nothing was found, 2 for bad usage, 3 for an invalid bundle.
 pub fn run(q: Query) -> Result<ExitCode> {
     let lib = Library::open(&library_dir());
-    let answer = match q {
+    answer(match q {
         Query::List(a) => list(&lib, a),
         Query::Latest(a) => latest(&lib, a),
         Query::Show { of, json } => show(&lib, &of, json),
@@ -219,7 +218,11 @@ pub fn run(q: Query) -> Result<ExitCode> {
         Query::Marks(a) => marks(&lib, a),
         Query::Frames(a) => frames(&lib, a),
         Query::Search(a) => search(&lib, a),
-    };
+    })
+}
+
+/// Prints a command's answer. 0 for an answer, 1 when nothing was found, 2 for bad usage, 3 for an invalid bundle.
+pub fn answer(answer: Result<String>) -> Result<ExitCode> {
     match answer {
         // A reader such as `head` may close the pipe early, which is not an error.
         Ok(text) => match std::io::stdout().write_all(text.as_bytes()) {
@@ -337,7 +340,7 @@ pub fn next(lib: &Library, after: Option<&str>, wait: bool, timeout_ms: u64, mod
 }
 
 /// Takes what a reference named, once it has said which newer recordings were skipped.
-fn read(named: Named) -> (Recording, Option<Moment>) {
+pub fn read(named: Named) -> (Recording, Option<Moment>) {
     warn_skipped(&named.skipped);
     (named.rec, named.at)
 }
