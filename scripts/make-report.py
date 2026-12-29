@@ -120,18 +120,18 @@ dialog{max-width:98vw;border:1px solid #111;padding:0;background:#111}dialog::ba
 @media(max-width:740px){.grid{grid-template-columns:1fr}header span{display:none}main{padding:16px}.hero{padding:20px}.card{padding:10px}table,tbody,tr,th,td{display:block;width:100%}th,td{border:0;padding:4px}tr{margin:12px 0}}
 """
 page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>showtell · Astra review · 17 Dec 2026</title>
+<title>showtell · X11 review · 17 Dec 2026</title>
 <style>{fonts}:root{{--clouds:url({data(UI / "assets/clouds-band.png")})}}{style}</style>
 <body><header><img src="{data(ROOT / 'assets/logo/logo-32.png')}" alt="">showtell / build report<span>Linux X11 · DISPLAY=:12</span></header>
 <main><div class="hero"><div class="tag">17 December 2026 · build/overnight-linux</div><h1>Recording and review</h1>
 Record the whole display, draw over it, and hand the video, transcript and marks to an agent.</div>
-<h2>Astra review, 17 Dec</h2><div class="card"><ul>{bullets("Astra review, 17 Dec")}</ul></div>
+<h2>X11 review, 17 Dec</h2><div class="card"><ul>{bullets("X11 review, 17 Dec")}</ul></div>
 <h2>Before and after</h2><p>These are X11 captures of the running app. Select any image to enlarge it. Press Escape to close.</p>
 {comparison}
 <h2>Playback and controls</h2><div class="grid">{gallery}</div>
 <h2>Test logs</h2><div class="card">{logs}</div>
 <h2>Known gaps</h2><div class="card"><ul>{bullets("What does not work, or was not checked")}</ul></div>
-<h2>Run on the test desktop</h2><pre>cd /workspace/repos/agent-screen-recorder-wt/build
+<h2>Run on the test desktop</h2><pre># From the root of a checkout
 SHOWTELL_FAKE_MIC=fixtures/audio/narration.wav ./scripts/run-linux.sh
 # In a second terminal during Meeting mode
 ./scripts/play-fixture-call.sh</pre>

@@ -1,6 +1,6 @@
 # showtell product spec and control panel
 
-16 Dec 2026, updated 17 Dec 2026 with Kaito's notification and integration requirements. Branch `spec/control-panel-meetings`, based on `plan/initial` at f5434d1. This is a spec plus mockups, with no app code. `PLAN.md` holds the research and architecture. This spec decides what the product does, what it looks like, and what the first build contains. Where the two disagree, this spec wins. [Where this spec changes PLAN.md](#where-this-spec-changes-planmd) lists the differences.
+16 Dec 2026, updated 17 Dec 2026 with the notification and integration requirements. Branch `spec/control-panel-meetings`, based on `plan/initial` at f5434d1. This is a spec plus mockups, with no app code. `PLAN.md` holds the research and architecture. This spec decides what the product does, what it looks like, and what the first build contains. Where the two disagree, this spec wins. [Where this spec changes PLAN.md](#where-this-spec-changes-planmd) lists the differences.
 
 ## Summary
 
@@ -11,7 +11,7 @@
 - When processing finishes, a native OS notification says the transcript is ready. It offers Open review, Copy for agent and Send to the user's chosen app. If processing fails, the notification says so and offers Retry. An in-app toast covers systems where notifications are off or unavailable.
 - The user picks which LLM apps showtell integrates with: Claude Code, Codex, Cursor, Claude Desktop, ChatGPT desktop, Gemini CLI, Antigravity, any MCP client, or clipboard only. The choice sets where the notification's Send to goes, and decides which MCP and skill installers run. Copy for agent does not depend on it: it copies one prompt that works in any agent.
 - `showtell mcp` is a local stdio MCP server with read-only tools over the library: list, fetch, transcript ranges, annotations, frames near a time, search. The CLI gets matching scriptable commands with `--json`, a `watch` stream, and `showtell integrate <app>`. Nothing listens on a network port and nothing is uploaded.
-- The first reviewable build targets Linux X11, because that is the machine the owner tests on. It records with ffmpeg, draws with freeze-and-mark (this desktop has no compositor), and transcribes on CPU. It also imports transcripts and has the full review and "copy for agent" flow.
+- The first reviewable build targets Linux X11, because that is the first desktop it is tested on. It records with ffmpeg, draws with freeze-and-mark (this desktop has no compositor), and transcribes on CPU. It also imports transcripts and has the full review and "copy for agent" flow.
 - The look is a light Treg base (off-white dot grid, mint glow, black terminal panel) with Jev chrome (black title bars, bevelled retro dialogs, dithered magenta and cyan clouds). All text but the prompt for the agent is set in one typeface, Geist. The app mark is `assets/logo/logo.svg`.
 
 ## Goals
@@ -27,7 +27,7 @@ v1 leaves out cloud sharing, bots that join calls, calendar integration, video e
 
 ## Meeting transcripts
 
-The owner asked on 16 Dec 2026 at 10:33 PM: "it should be used to overlay and record meeting transcripts etc as well."
+showtell also records meetings: it shows a live transcript over the screen while the call runs and keeps the transcript with the recording.
 
 ### What the request means
 
@@ -305,7 +305,7 @@ Every ready or failed event also goes to `showtell watch`, so scripts get the sa
 
 ![Settings, integrations and the transcript-ready notification](design/mockups/png/f-integrations.png)
 
-Kaito asked on 17 Dec 2026 at 7:40 AM that the user can "choose which llm app to integrate with", and for "an MCP and cli tools for integration".
+The user chooses which LLM apps showtell integrates with. showtell gives those apps an MCP server and CLI tools.
 
 ### Where the user chooses
 
@@ -343,7 +343,7 @@ One registry in `showtell-core` describes every app: its id, how to detect it, i
 | Any MCP client | Prints the stdio command and a `{"mcpServers": {...}}` snippet to copy | None |
 | Clipboard only | None | None |
 
-The Claude Code and Codex commands were checked against `claude mcp add --help` (Claude Code 2.1.325) and `codex mcp add --help` (codex-cli 0.177.4) on this machine. The other paths come from memory, because web search was not available for this update. B12 confirms each one on a real install. Until an app's path is confirmed, its installer prints the snippet and does not write the file.
+The Claude Code and Codex commands were checked against `claude mcp add --help` (Claude Code 2.1.325) and `codex mcp add --help` (codex-cli 0.177.4) on a Linux test machine. The other paths are unconfirmed until B12 checks each one on a real install. Until an app's path is confirmed, its installer prints the snippet and does not write the file.
 
 The skill file and the marked rules blocks all carry the same short text. It tells the agent that showtell recordings exist, to call `get_brief` or `search_transcripts` when the user mentions a recording or meeting, and to read `README.md` first when it gets a path. As built for Claude Code and Codex, the text names the commands, which print short text, and names the MCP tools too when the server is registered.
 
@@ -616,11 +616,11 @@ A global shortcut only works while showtell runs. To make the A chord launch the
 
 There are no fabric, textile, woven or stitched textures. The only motion in v1 is the record dot blinking at 1 Hz and draft words fading in. Body text and labels reach at least 4.5:1, which is why accent text on paper uses `rec-ink` and mint text uses `mint-ink`. `muted` reaches about 3.2:1 on paper and is kept for disabled controls and small secondary marks such as timestamps.
 
-## First reviewable build (overnight, 16 to 17 Dec)
+## First reviewable build (16 to 17 Dec)
 
-The target is Linux X11 on this machine, so the owner can review it in the morning. macOS stays first for the signed MVP in PLAN.md. Every milestone ends with a check, and the build runs them in order. If a milestone runs past its time box, the build records what blocked it in `BUILD-NOTES.md` and moves on.
+The target is Linux X11. macOS stays first for the signed MVP in PLAN.md. Every milestone ends with a check. `BUILD-NOTES.md` records the result of each check and anything that blocked one.
 
-**This machine.** Debian 13, 8 cores, 15 GB RAM. The desktop is Xvfb `:12` at 1920x1200 under xfwm4 with the compositor off, viewed through noVNC. Audio is PulseAudio with a null sink `speakers`, its monitor `speakers.monitor`, and a null source `mic`. Installed: ffmpeg 7.1 (with `x11grab` and `pulse`), Rust 1.85.1, Node 24 and gcc, with passwordless sudo. Missing: g++, make, cmake, clang, pkg-config and the WebKitGTK and GTK development packages.
+**Test desktop.** Debian 13, 8 cores, 15 GB RAM. The desktop is Xvfb `:12` at 1920x1200 under xfwm4 with the compositor off. Audio is PulseAudio with a null sink `speakers`, its monitor `speakers.monitor`, and a null source `mic`. It has ffmpeg 7.1 (with `x11grab` and `pulse`), Rust 1.85.1 and Node 24. The build packages are listed under [Run and test it on Linux X11](#run-and-test-it-on-linux-x11).
 
 **Layout.**
 
@@ -647,7 +647,7 @@ The target is Linux X11 on this machine, so the owner can review it in the morni
 | B6 | Draw mode: freeze-and-mark here, a transparent overlay when a compositor runs, all tools, colours, undo, clear and marks | An `xdotool` script draws a box at known coordinates, and the manifest's `bbox` is within 2 px |
 | B7 | Meeting mode: live pass, transcript overlay, capsule meters, the "No call audio" warning | With the fixture call playing, overlay lines appear. The measured latency from speech to committed word is logged |
 | B8 | Global shortcuts with `XGrabKey`, and the CLI control commands over a local socket | `xdotool key ctrl+alt+shift+space` starts and then stops a recording |
-| B9 | `BUILD-NOTES.md`: path, branch, commands, what works, what does not, and the evidence for each check | The owner can follow it without reading code |
+| B9 | `BUILD-NOTES.md`: path, branch, commands, what works, what does not, and the evidence for each check | A reviewer can follow it without reading code |
 
 **Test data and hooks.**
 
@@ -655,23 +655,23 @@ The target is Linux X11 on this machine, so the owner can review it in the morni
 - `fixtures/transcripts/` holds the matching Zoom VTT, Teams VTT, SRT and timestamped text, with a known offset.
 - `fixtures/audio/narration.wav` is the narration sample.
 - `scripts/play-fixture-call.sh` plays the call into `speakers`.
-- `SHOWTELL_FAKE_MIC=<wav>` makes the recorder read a file instead of the mic, because this machine's mic is a null source.
+- `SHOWTELL_FAKE_MIC=<wav>` makes the recorder read a file instead of the mic, for a test machine whose mic is a null source.
 
-**Out of the overnight build.** macOS and Windows capture, overlays and hotkeys (the core and CLI compile there). Native PipeWire capture, layer-shell and Wayland portals. Signing and installers. Diarization, burned-in captions, trim and redaction. Meeting auto-detection. Settings beyond the shortcut and overlay-layout choices.
+**Out of the first build.** macOS and Windows capture, overlays and hotkeys (the core and CLI compile there). Native PipeWire capture, layer-shell and Wayland portals. Signing and installers. Diarization, burned-in captions, trim and redaction. Meeting auto-detection. Settings beyond the shortcut and overlay-layout choices.
 
 ### Next build increment (B10 to B14)
 
-This increment adds Kaito's 17 Dec requirements on top of B1 to B9. The CLI commands come first, because the MCP server and the installers reuse them.
+This increment adds the 17 Dec notification and integration requirements on top of B1 to B9. The CLI commands come first, because the MCP server and the installers reuse them.
 
 | # | Milestone | Check |
 |---|---|---|
 | B10 | The `Library` query module, and the CLI read commands `list`, `latest`, `show`, `transcript`, `marks`, `frames`, `search` and `export`, each with `--json` | Golden `--json` output on the two fixture bundles. A JSON Schema for each output, generated from the Rust types |
-| B11 | `showtell mcp`, with all eight tools and the resources | An MCP client test lists tools, calls each one on the fixtures, and gets a frame back as image content. Claude Code on this machine answers "what did I mark at 23:12?" through the server |
+| B11 | `showtell mcp`, with all eight tools and the resources | An MCP client test lists tools, calls each one on the fixtures, and gets a frame back as image content. Claude Code answers "what did I mark at 23:12?" through the server |
 | B12 | The integrations registry, `showtell integrate` for every app, the first-run step and Settings › Integrations (mockup f) | Run twice, each installer leaves byte-identical files. `--remove` restores the backup. The Claude Code and Codex installers run here against a scratch `HOME`. Each other app's path is marked confirmed or unconfirmed in `BUILD-NOTES.md` |
 | B13 | Notifications on all three OSes, the toast and tray fallback, Settings › Notifications, and `showtell watch` | Here, with `xfce4-notifyd` running, a finished fixture recording shows "Transcript ready" with three actions. Without it, the toast and tray dot appear. A forced transcription failure shows "Processing failed at Transcribe", and Retry produces the bundle |
 | B14 | Send to, driven by the registry | `xclip -o` matches the prompt in Review, and the chosen app comes to the front |
 
-### Run and test it on this Linux machine
+### Run and test it on Linux X11
 
 Install the build dependencies once:
 
@@ -686,7 +686,7 @@ Rust 1.85.1 from Debian meets Tauri 2's minimum of 1.77.2. If a dependency asks 
 
 Test the build:
 
-1. Open this machine's desktop in noVNC, then open a terminal from the XFCE panel.
+1. Open a terminal on the X11 desktop.
 2. Open `BUILD-NOTES.md` in the build's checkout. It names the path and the branch.
 3. Run `./scripts/run-linux.sh`. It builds on first run, then opens the control panel on `:12`.
 4. **Walkthrough.** Start with the Space chord or the button. Within the first seconds, press the D chord, draw a box and an arrow, and press Esc. Speak if you have a mic, or set `SHOWTELL_FAKE_MIC=fixtures/audio/narration.wav` before step 3. Stop with the Space chord.
@@ -709,13 +709,11 @@ What will look different here than on a normal desktop:
 
 - Draw mode freezes the screen, because xfwm4 runs without a compositor.
 - The capsule and overlay appear in the video, because X11 capture records the whole screen.
-- noVNC may swallow some chords. If a chord does nothing, use the capsule buttons or `showtell toggle`.
+- A remote desktop viewer such as noVNC may swallow some chords. If a chord does nothing, use the capsule buttons or `showtell toggle`.
 
 ### macOS and Windows
 
-The overnight build only records on Linux. On a Mac or a Windows PC, the CLI (`validate`, `import`, `attach`) and the panel's Review and Import work. Recording waits for PLAN.md's M3 and M6.
-
-To get the code there, push this branch from this machine with `git push origin spec/control-panel-meetings` and push the build's branch the same way. This run did not push, and committed nothing to `main`.
+The first build only records on Linux. On a Mac or a Windows PC, the CLI (`validate`, `import`, `attach`) and the panel's Review and Import work. Recording waits for PLAN.md's M3 and M6.
 
 | | macOS | Windows |
 |---|---|---|
@@ -724,7 +722,7 @@ To get the code there, push this branch from this machine with `git push origin 
 
 ## Where this spec changes PLAN.md
 
-- **The first build is Linux X11, not the macOS MVP.** The owner reviews on Linux. The signed macOS MVP keeps its place in PLAN.md's milestones.
+- **The first build is Linux X11, not the macOS MVP.** It is reviewed on Linux first. The signed macOS MVP keeps its place in PLAN.md's milestones.
 - **System audio and live transcription move into v1.** They were "later". The meeting requirement needs both. Final word times still come from the batch pass after stop, as PLAN.md decided.
 - **`audio.wav` becomes `audio/mic.wav` and `audio/system.wav`, and `video.ink` becomes `video.overlay`.** The bundle also gains `mode`, `captions`, `imports`, `pauses`, the `mark` kind and the transcript's `speakers` and `tracks`. All of this lands in v1.
 - **The first build captures through an ffmpeg subprocess.** It sits behind the same `Capture` trait, and native backends replace it.
@@ -734,7 +732,7 @@ To get the code there, push this branch from this machine with `git push origin 
 
 ## Open questions and defaults
 
-The build proceeds on each default. The owner can overrule any of them.
+Each question has a default, which applies until the question is decided.
 
 1. **Consent reminder.** Default: a one-time reminder on the first Meeting recording, then a setting. Alternative: a reminder on every Meeting recording.
 2. **Named speakers without an import.** Default: YOU and CALL only in v1. On-device diarization (for example sherpa-onnx) is a later option.

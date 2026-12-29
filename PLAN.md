@@ -2,11 +2,11 @@
 
 Date: 16 Dec 2026. Branch `plan/initial`. Research and planning only, no app code.
 
-The goal is a desktop tool that records the screen while the user narrates and draws on it. It writes a bundle that Claude Code, Codex, and Cursor can read without a human in the loop. Those agents read images and text but not video. The bundle therefore turns one recording into a transcript, a list of drawings, and key frames, all on one timeline. The polished version of these notes is `reports/plan.html`.
+The goal is a desktop tool that records the screen while the user narrates and draws on it. It writes a bundle that Claude Code, Codex, and Cursor can read without a human in the loop. Those agents read images and text but not video. The bundle therefore turns one recording into a transcript, a list of drawings, and key frames, all on one timeline.
 
 ## Headline findings
 
-1. **The Hex the brief names is retired.** `kitlangton/Hex` (Swift, MIT) says "This Swift app is no longer maintained" and points to `anomalyco/hex`. It has no library product, CLI, URL scheme, or XPC. It throws away all timing and keeps only pasted text. Evidence: `Hex/README.md:3`, `TranscriptionClient.swift:272-277`, and `ParakeetClient.swift:128-130` in a clone at 3e30072.
+1. **The Swift Hex app is retired.** `kitlangton/Hex` (Swift, MIT) says "This Swift app is no longer maintained" and points to `anomalyco/hex`. It has no library product, CLI, URL scheme, or XPC. It throws away all timing and keeps only pasted text. Evidence: `Hex/README.md:3`, `TranscriptionClient.swift:272-277`, and `ParakeetClient.swift:128-130` in a clone at 3e30072.
 2. **Its Rust successor already does most of this product.** `anomalyco/hex` is MIT, version 3.8.1, with its head commit on 2026-12-16. Its "Annotate" feature records the screen while you draw and talk on macOS, Windows, and Linux. It writes a `.hexannotation` folder holding `annotation.json`, `summary.md`, `frames/`, a contact sheet, `recording.mp4`, and `audio.wav`, with word-timed transcripts (`docs/hex-annotation.md`). It also ships an agent skill (`skills/hex-annotate/SKILL.md`). Upstream does not take pull requests (`README.md:167`).
 3. **Hex Annotate still misses parts of the spec.**
    - It has no box or spotlight tool. Its shapes are recognized from freehand red ink (`crates/router/src/model.rs:489-499`).
@@ -25,8 +25,6 @@ The goal is a desktop tool that records the screen while the user narrates and d
    - Claude's high-resolution tier (Claude 4.7 and later) caps an image at a 2576 px long edge and 4784 visual tokens. A 1920x1080 frame is not resized there and costs 2691 tokens. Above 20 images per request, a stricter per-image limit applies.
 
 ## Decisions
-
-The trail, with evidence pointers, is in `.audit/plan.tsv` (local, not committed).
 
 | Decision | Why |
 |---|---|
@@ -306,7 +304,7 @@ Linux comes before Windows because Linux is a firm requirement and has the most 
 - **Privacy.** Recordings capture secrets. Mitigation: bundles stay local, "copy prompt" shares only paths, and redaction is planned.
 - **Model licences.** CC-BY-4.0 needs attribution in the app and in transcript.json. The NVIDIA Open Model License needs review.
 
-## Open questions for the user
+## Open questions
 
 Each question has a default the plan already assumes.
 
@@ -323,4 +321,4 @@ Each question has a default the plan already assumes.
 
 ## Research sources
 
-The links are in `reports/plan.html`. Local clones read during research are under `/tmp/research-*`: `anomalyco/hex` at 2bf034f, `kitlangton/Hex` at 3e30072, FluidAudio, WhisperKit, Handy, transcribe.cpp, Cap, Gromit-MPX, Rune, KeyCastr, and the portal backends.
+The research read the source of `anomalyco/hex` at 2bf034f, `kitlangton/Hex` at 3e30072, FluidAudio, WhisperKit, Handy, transcribe.cpp, Cap, Gromit-MPX, Rune, KeyCastr, and the portal backends.
