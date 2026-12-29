@@ -690,7 +690,7 @@ func still(_ args: [String]) {
             cfg.height = height
             cfg.scalesToFit = true
             cfg.pixelFormat = kCVPixelFormatType_32BGRA
-            cfg.showsCursor = true
+            cfg.showsCursor = !args.contains("--no-cursor")
             if windowID != nil {
                 if #available(macOS 14.0, *) {
                     cfg.ignoreShadowsSingleWindow = true
@@ -732,5 +732,5 @@ case "capture":
 case "still":
     still(rest)
 default:
-    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID]")
+    fail("usage: showtell-sck info [--exclude-pid PID] | request [--exclude-pid PID] | capture (--display ID | --window ID) --width W --height H --fps N --start-us T0 --video FIFO [--mic FIFO] [--system FIFO] [--exclude-pid PID] | still (--display ID | --window ID) --width W --height H [--exclude-pid PID] [--no-cursor]")
 }

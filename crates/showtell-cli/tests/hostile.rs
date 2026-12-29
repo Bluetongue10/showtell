@@ -46,8 +46,9 @@ fn attach_writes_only_inside_the_bundle() {
 }
 
 /// Every read command, and every MCP tool and resource, on the walkthrough.
-const READS: [&[&str]; 14] = [
+const READS: [&[&str]; 15] = [
     &["latest", "--path"],
+    &["check", "walkthrough@a1"],
     &["show", "walkthrough"],
     &["show", "walkthrough", "--json"],
     &["show", "walkthrough@a1"],

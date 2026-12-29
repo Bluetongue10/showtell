@@ -16,10 +16,21 @@ use x11rb::rust_connection::RustConnection;
 /// mouse pointer drawn in as recordings have it. The error is `Unsupported` if
 /// trying again is no use.
 pub fn grab_x11(area: [i32; 4], max_edge: u32) -> Result<Still> {
-    let [x, y, w, h] = area;
+    let [_, _, w, h] = area;
     ensure!(w > 0 && h > 0, "the area {w}x{h} is empty");
+    grab(area, crate::capture::video_size(w as u32, h as u32, max_edge.max(2)), true)
+}
+
+/// Grabs one still of `area` shrunk to exactly `size`, without the mouse
+/// pointer, which is not part of what is on screen.
+pub fn grab_x11_sized(area: [i32; 4], size: (u32, u32)) -> Result<Still> {
+    let [_, _, w, h] = area;
+    ensure!(w > 0 && h > 0 && size.0 > 0 && size.1 > 0, "the area {w}x{h} or the size {}x{} is empty", size.0, size.1);
+    grab(area, size, false)
+}
+
+fn grab([x, y, w, h]: [i32; 4], size: (u32, u32), with_pointer: bool) -> Result<Still> {
     let area = [x.max(0), y.max(0), w, h];
-    let size = crate::capture::video_size(w as u32, h as u32, max_edge.max(2));
     let taken_ms = crate::capture::wall_us() / 1000;
 
     // The server frees everything made below when this connection closes.
@@ -32,8 +43,10 @@ pub fn grab_x11(area: [i32; 4], max_edge: u32) -> Result<Still> {
     );
     let mut rgb = read_shrunk(&conn, screen, area, size)?;
     // Servers without XFixes cannot say what the pointer looks like.
-    if let Ok(pointer) = read_pointer(&conn) {
-        draw_pointer(&mut rgb, size, area, &pointer);
+    if with_pointer {
+        if let Ok(pointer) = read_pointer(&conn) {
+            draw_pointer(&mut rgb, size, area, &pointer);
+        }
     }
 
     let tag = tag_of(size.0, &rgb);
@@ -206,5 +219,7 @@ mod tests {
     fn an_empty_area_is_refused() {
         assert!(grab_x11([0, 0, 0, 1080], 960).is_err());
         assert!(grab_x11([0, 0, 1920, -1], 960).is_err());
+        assert!(grab_x11_sized([0, 0, 1920, 1080], (0, 540)).is_err());
+        assert!(grab_x11_sized([0, 0, -1, 1080], (960, 540)).is_err());
     }
 }

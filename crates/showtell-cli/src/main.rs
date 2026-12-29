@@ -1,3 +1,4 @@
+mod check;
 mod exact_frame;
 mod export;
 mod integrate;
@@ -26,6 +27,13 @@ struct Cli {
 enum Command {
     #[command(flatten)]
     Query(query::Query),
+    /// Check a fix: does what a drawing or mark points at look different now?
+    ///
+    /// Takes a fresh still of the display or window the recording captured, compares the area of the
+    /// drawing's close-up with the screen from just before it was drawn, and writes the two side by
+    /// side with the changed pixels. Exits 0 when the area changed, 4 when it did not and 5 when it
+    /// cannot be checked.
+    Check(check::CheckArgs),
     /// Tell a coding agent about showtell: register the MCP server with it and write a skill file, or install the plugin.
     Integrate(integrate::IntegrateArgs),
     /// Write a recording's drawing requests, with the words and a picture of each, as Markdown for a GitHub issue or a pull request comment. Posts nothing.
@@ -123,6 +131,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Query(q) => query::run(q),
+        Command::Check(a) => check::run(a),
         Command::Integrate(a) => integrate::run(a),
         Command::Export(a) => export::run(a),
         Command::Mcp => mcp::run(),

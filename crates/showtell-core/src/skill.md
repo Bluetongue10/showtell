@@ -8,6 +8,7 @@ showtell records the user's screen, their voice and what they draw on it. These 
 - `showtell transcript <recording> --from 1:20 --to 2:00`, `showtell marks <recording>` and `showtell frames <recording> --near 1:20` print one part.
 - `showtell frames <recording>@<moment> --crop` prints a picture of only what one drawing or mark points at, at full size. Use it when text in the frame is too small to read.
 - `showtell export <recording> --gh-issue` writes the drawing requests as the body of a GitHub issue, with the words and a picture of each, and prints the `gh issue create` command that would post it. It posts nothing, so run that command only if the user asks. `--markdown` writes `issue.md` with the pictures beside it.
+- `showtell check <recording>@a1` checks your fix: it takes a fresh still of the same display or window and compares the area that a1 points at with the recording. It prints `changed`, `unchanged` or `cannot check` with the reason, and a picture of before, now and the changed pixels side by side. Open the picture to see whether the change is the one asked for. It exits 0 when the area changed, 4 when it did not and 5 when it cannot be checked. The app must be on screen at the size it was recorded at.
 
 `<recording>` is `latest`, an id, a folder name or a path. `<moment>` is a time such as `0:09.6`, or an id from the timeline such as `a1`, `m1` or `f03`. `search` and `marks` print `<recording>@<moment>`, which the other commands take as it is.
 

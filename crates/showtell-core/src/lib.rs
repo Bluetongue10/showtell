@@ -3,6 +3,7 @@ pub mod attach;
 pub mod bundle;
 pub mod cadence;
 pub mod captions;
+pub mod check;
 pub mod crop;
 pub mod import;
 pub mod ink;

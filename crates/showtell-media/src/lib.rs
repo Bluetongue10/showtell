@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod check;
 pub mod ffmpeg;
 pub mod importer;
 pub mod live;

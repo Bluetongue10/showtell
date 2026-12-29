@@ -317,7 +317,7 @@ mod tests {
         let skills: Vec<&str> = plugged().map(|(_, p)| p.files.iter().find(|(p, _)| p.ends_with("SKILL.md")).unwrap().1).collect();
         assert_eq!(skills[0], skills[1], "one skill text for both apps");
         assert!(skills[0].starts_with("---\nname: showtell\ndescription: "));
-        for word in ["showtell latest", "showtell marks", "showtell show", "--crop", "--near", "showtell search", "showtell latest --wait", "latest_recording", "search_transcripts", "get_annotations", "get_frame", "get_frames_near", "get_transcript", "get_recording", "list_recordings"] {
+        for word in ["showtell latest", "showtell marks", "showtell show", "showtell check", "--crop", "--near", "showtell search", "showtell latest --wait", "latest_recording", "search_transcripts", "get_annotations", "get_frame", "get_frames_near", "get_transcript", "get_recording", "list_recordings"] {
             assert!(skills[0].contains(word), "the skill does not mention {word}");
         }
         // Progressive disclosure: marked frames before the transcript, and no dump of everything.

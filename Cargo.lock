@@ -2915,6 +2915,7 @@ dependencies = [
  "showtell-core",
  "showtell-media",
  "tiny-skia",
+ "x11rb",
 ]
 
 [[package]]

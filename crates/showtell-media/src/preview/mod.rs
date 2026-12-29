@@ -11,7 +11,7 @@ pub mod sck;
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(target_os = "linux")]
-pub use x11::grab_x11;
+pub use x11::{grab_x11, grab_x11_sized};
 
 /// One still of a screen area, as packed 8-bit RGB rows.
 pub struct Still {

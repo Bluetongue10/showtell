@@ -17,6 +17,8 @@ use std::process::{Command, Stdio};
 
 /// The helper's exit status when Screen Recording is off.
 pub const EXIT_PERMISSION: i32 = 4;
+/// The helper's exit status when the display or window is not there.
+pub const EXIT_GONE: i32 = 5;
 /// The most pixels along an edge that a helper answer may claim, far above any preview.
 const MAX_EDGE: u32 = 8192;
 const MAGIC: &str = "showtell-still";
@@ -61,20 +63,46 @@ pub fn grab(target: Target, area: [i32; 4], max_edge: u32) -> Result<Still> {
 pub fn grab_with(helper: &Path, target: Target, area: [i32; 4], max_edge: u32, exclude_pid: u32) -> Result<Still> {
     let [_, _, w, h] = area;
     ensure!(w > 0 && h > 0, "the area {w}x{h} is empty");
-    let size = video_size(w as u32, h as u32, max_edge.max(2));
+    take(helper, &args(target, video_size(w as u32, h as u32, max_edge.max(2)), exclude_pid))
+}
+
+/// One still of `target` shrunk to exactly `size`, without the mouse pointer,
+/// which is not part of what is on screen.
+pub fn grab_sized(target: Target, size: (u32, u32)) -> Result<Still> {
+    grab_sized_with(&sck::helper(), target, size, std::process::id())
+}
+
+pub fn grab_sized_with(helper: &Path, target: Target, size: (u32, u32), exclude_pid: u32) -> Result<Still> {
+    ensure!(size.0 > 0 && size.1 > 0, "the size {}x{} is empty", size.0, size.1);
+    take(helper, &[args(target, size, exclude_pid), vec!["--no-cursor".into()]].concat())
+}
+
+fn take(helper: &Path, args: &[String]) -> Result<Still> {
     let taken_ms = wall_us() / 1000;
-    let out = Command::new(helper)
-        .args(args(target, size, exclude_pid))
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("cannot run {}", helper.display()))?;
+    let out = Command::new(helper).args(args).stdin(Stdio::null()).output().with_context(|| format!("cannot run {}", helper.display()))?;
     if !out.status.success() {
-        bail!("{}", failure(out.status.code(), &String::from_utf8_lossy(&out.stderr)));
+        let code = out.status.code();
+        return Err(HelperFailed { code, message: failure(code, &String::from_utf8_lossy(&out.stderr)) }.into());
     }
     let (width, height, bgra) = parse_frame(&out.stdout)?;
     let rgb = bgra_to_rgb(bgra);
     Ok(Still { tag: tag_of(width, &rgb), rgb, width, height, taken_ms })
 }
+
+/// A helper run that failed: its exit status (`None` when a signal ended it) and what it said.
+#[derive(Debug)]
+pub struct HelperFailed {
+    pub code: Option<i32>,
+    pub message: String,
+}
+
+impl std::fmt::Display for HelperFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HelperFailed {}
 
 /// What went wrong, for a helper that ended with `code` (`None` when a signal ended it) and said `stderr`.
 pub fn failure(code: Option<i32>, stderr: &str) -> String {
@@ -197,12 +225,22 @@ mod tests {
             Helper(script)
         }
 
-        /// `grab_with` this helper. Another test's fork can still hold the script open for writing, which makes
-        /// running it fail with "Text file busy" for a moment.
+        /// `grab_with` this helper.
         fn grab(&self, target: Target, area: [i32; 4], max_edge: u32, exclude_pid: u32) -> Result<Still> {
+            self.run(|helper| grab_with(helper, target, area, max_edge, exclude_pid))
+        }
+
+        /// `grab_sized_with` this helper.
+        fn grab_sized(&self, target: Target, size: (u32, u32), exclude_pid: u32) -> Result<Still> {
+            self.run(|helper| grab_sized_with(helper, target, size, exclude_pid))
+        }
+
+        /// Another test's fork can still hold the script open for writing, which makes running it fail with
+        /// "Text file busy" for a moment.
+        fn run(&self, take: impl Fn(&Path) -> Result<Still>) -> Result<Still> {
             let mut tries = 0;
             loop {
-                match grab_with(&self.0, target, area, max_edge, exclude_pid) {
+                match take(&self.0) {
                     Err(err) if tries < 100 && format!("{err:#}").contains("Text file busy") => {
                         tries += 1;
                         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -236,6 +274,20 @@ mod tests {
         // The same screen gives the same tag, so the panel is not sent it again.
         let again = helper.grab(Target::Window(4127), [100, 50, 1440, 900], 960, 77).unwrap();
         assert_eq!(again.tag, still.tag);
+    }
+
+    #[test]
+    fn a_still_to_compare_is_asked_for_at_its_exact_size_without_the_pointer() {
+        let helper = Helper::new("sized", "printf 'showtell-still 2 1\\n\\001\\002\\003\\377\\004\\005\\006\\377'");
+        let still = helper.grab_sized(Target::Window(4127), (1281, 799), 77).unwrap();
+        assert_eq!(still.rgb, [3, 2, 1, 6, 5, 4]);
+        assert_eq!(helper.asked(), "still --window 4127 --width 1281 --height 799 --exclude-pid 77 --no-cursor");
+
+        let gone = Helper::new("sized-gone", "echo 'showtell-sck: window 9 is not available' >&2; exit 5");
+        let err = gone.grab_sized(Target::Window(9), (800, 600), 1).err().unwrap();
+        let failed = err.downcast_ref::<HelperFailed>().unwrap();
+        assert_eq!((failed.code, failed.message.as_str()), (Some(EXIT_GONE), "window 9 is not available"));
+        assert!(gone.grab_sized(Target::Window(9), (0, 600), 1).is_err());
     }
 
     #[test]

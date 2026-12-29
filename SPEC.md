@@ -417,7 +417,7 @@ When a bundle is added, changed or deleted, the server sends `notifications/reso
 
 ### CLI
 
-The CLI and the MCP server call the same `Library` query module, so `--json` output and tool results have the same shape. Times accept `m:ss`, `h:mm:ss` or milliseconds, with up to three decimals on the seconds, or a number with a unit such as `5s`. Exit codes are 0 for success, 1 for not found, 2 for bad usage and 3 for an invalid bundle. An empty list is a success. A search with no match is not found.
+The CLI and the MCP server call the same `Library` query module, so `--json` output and tool results have the same shape. Times accept `m:ss`, `h:mm:ss` or milliseconds, with up to three decimals on the seconds, or a number with a unit such as `5s`. Exit codes are 0 for success, 1 for not found, 2 for bad usage and 3 for an invalid bundle. An empty list is a success. A search with no match is not found. `check` adds 4 for an area that did not change and 5 for one that cannot be checked.
 
 Every path a command prints is absolute. For a whole recording, `show` and `latest` print the frames folder once as an absolute path, and then only the file name of each frame. Text output is for an agent's context, so it is short, and `--json` has the rest.
 
@@ -434,6 +434,7 @@ A newer recording than the one `latest` gives may exist that cannot be read, suc
 | `showtell marks <id>[@<moment>] [--kind K] [--json]` | Lists annotations and marks, each with the words around it, the key frame that shows it, and its close-up and before picture when the recording has them |
 | `showtell frames <id>[@<moment>] [--near T] [--window 5s] [--exact] [--crop] [--path \| --json]` | Prints frame paths with their times and annotations, or only paths with `--path`. `--near` gives the nearest key frame, or the exact frame when none is within 2 s. `--exact` always extracts. `--window` adds the key frames around the time. `--crop` needs the id of a drawing or mark, and cuts the area around it from `video.mp4` at full resolution into `.cache/` |
 | `showtell search <query> [--speaker S] [--limit N] [--json]` | Searches every transcript for a word or phrase, ignoring case and punctuation |
+| `showtell check <id>@<mark> [--out DIR] [--json]` | Takes a fresh still of the display or window that the recording captured, and compares the area of the mark's request with the recording. Exits 0 when it changed, 4 when it did not and 5 when it cannot be checked. See [Checking a fix](#checking-a-fix) |
 | `showtell export <id> --markdown [--out DIR] [--json]` | Writes `issue.md` for a GitHub issue or pull request comment: a numbered block for each [drawing request](#drawing-requests), with what was drawn, the words said around it and one picture, the close-up or else the whole frame. The pictures are copied beside it as `request-1.png` and so on, with relative links. `DIR` is `<recording folder>-issue` in the current folder unless given. A recording made before request pictures were kept has a request for each drawing group, with its frame. Nothing is uploaded |
 | `showtell export <id> --gh-issue [--out FILE \| -] [--json]` | Writes the same body to `FILE` (`<recording folder>-issue.md` unless given), or to stdout with `-`, with a hidden line where each picture goes (`<!-- Request 1: drag a1.crop.png here, ... -->`) in place of a link. Prints the `gh issue create --title ... --body-file ...` command that would post it, and the pictures to drag into the issue, because `gh` cannot upload them. It never runs `gh`. With `-`, the body alone goes to stdout and the rest to stderr. `--json` prints `{id, title, path, requests, pictures, command, body}` |
 | `showtell watch [--json]` | Streams one line per event (`bundle_ready`, `processing_failed`, `bundle_removed`) until interrupted |
@@ -450,6 +451,58 @@ These commands sit beside the existing `record`, `import`, `attach`, `validate`,
 ```
 
 `watch` gets bundle events from a filesystem watch on the library root. It gets failures from the running app over its local socket.
+
+### Checking a fix
+
+`showtell check <id>@<mark>` tells an agent whether its change reached the part of the screen the user drew on, before it reports back. `<mark>` is the id of a drawing or a mark. A time or a key frame is a usage error.
+
+**What it compares.** All three pictures are in the video's pixels.
+
+- The area is the one the request's close-up shows: the frame's `crop` (`frames/a1.crop.png`), or for a recording without request pictures the union of [the areas a crop covers](#cli) of the request's drawings and marks. Every drawing and mark of one request checks the same area.
+- Before is the screen 250 ms before the request's first stroke began, or before the mark was set, without the request's drawings. It is `frames/a1.before.png`, or the same moment taken from the video with ffmpeg into the output folder when the bundle has no such file, as for a mark.
+- Now is a still of the same display or window, taken by the live preview's capture code at exactly the video's size and without the mouse pointer. On X11 the X server shrinks the display's or window's area of the screen. On macOS `showtell-sck still --no-cursor` asks ScreenCaptureKit for the display or window. A window is found by its id while the same app has it, or else as the only window of that app with the same title, as after the app restarted. A window that moved is checked where it is now, because a window's still is relative to the window.
+
+**How.** The pictures are compared in blocks of 2x2 pixels, by brightness and by the two colour differences, as video stores them. A block changed when one of the three differs by more than 32 of 255. Compression and scaling changed a block by at most 24, measured on the six design mockups recorded as showtell records X11 (H.264 at CRF 23) at 1280x800 and 1920x1080 without scaling, and from 2560x1600 down to 1920x1200 and to 1280x800, against stills from the X server. Single pixels at the edges of text differed by up to 63, which is why blocks are compared. The area changed when 16 or more of its pixels changed, which is less than one letter. A change in shade of 32 or less is not seen, and a line one pixel thin is seen only when it differs by more than 64 from what is behind it.
+
+The recording shows the mouse pointer, and before a drawing it is usually near what is drawn. A spot of change no larger than 48x48 pixels is left out when the recording's second look, 1 s earlier, shows that spot as it is now: something was passing there. A one-letter fix stays a change, because the earlier look has the old letter too. Without ffmpeg there is no second look, and a pointer counts as a change. Pixels that a drawing covers in the video at that moment are not compared. X11 records the drawings, so earlier requests of the same draw session can be on the before picture. When drawings leave less than half of the area, it cannot be checked.
+
+**What it writes.** Three PNGs go to `--out`, or to a new folder in the system's temporary folder, and never into the bundle, which stays as it was recorded: `a1-before.png`, `a1-now.png` and `a1-check.png`, which has before, now and the changes side by side. The changes are drawn on a faded copy of now: changed pixels red, a passing pointer amber, and pixels drawings covered grey. The text answer starts with `changed`, `unchanged` or `cannot check`, then names the area and the paths:
+
+```
+changed: 4800 of the 29232 pixels around a1 (16.4%) differ from the recording, within 120x40 at (1120, 16)
+Compared 232x126 at (1048, 0) with display "screen" now, and the recording at 0:04.95
+Before | now | changes in red: $TMPDIR/showtell-check-…/a1-check.png
+Now: $TMPDIR/showtell-check-…/a1-now.png
+```
+
+`--json` prints one object:
+
+```json
+{"result": "changed", "recording": "01JFB…", "mark": "a1", "area": [1048, 0, 232, 126], "pixels": 29232, "changed_pixels": 4800,
+ "changed_share": 0.1642, "min_changed": 16, "changes": [1120, 16, 120, 40], "passing_pixels": 0, "covered_pixels": 0, "before_ms": 4950,
+ "source": {"kind": "display", "name": "screen", "id": "screen"}, "before": "$TMPDIR/showtell-check-…/a1-before.png",
+ "now": "$TMPDIR/showtell-check-…/a1-now.png", "picture": "$TMPDIR/showtell-check-…/a1-check.png"}
+```
+
+`unchanged` has the same fields. `cannot_check` has `recording`, `mark`, `reason` and `message`, which says what to do:
+
+| `reason` | When |
+|---|---|
+| `no_place` | The mark was set from the keyboard, so it has no place on the screen |
+| `no_source` | The recording is an imported video, or does not say which display or window it captured |
+| `window_closed` | No window has the id with the same app, or the app and title |
+| `window_minimised` | The window is there but not shown. ScreenCaptureKit lists only windows on screen, so on macOS a minimised window is `window_closed`, and the message says it may be minimised |
+| `window_covered` | On X11, another window lies over the area of the recorded window. ScreenCaptureKit captures a window under others |
+| `display_gone` | The monitor is not connected. The message names those that are |
+| `size_changed` | The display or window is not the size in pixels it was recorded at, so the area cannot be found on it |
+| `no_display` | There is no X display to read (`DISPLAY` unset or not reachable), or the system has no capture yet (Windows) |
+| `no_permission` | The X server refused this process, or macOS Screen Recording is off for the app that runs `showtell`, such as the terminal or the agent |
+| `no_picture` | Drawings cover more than half of the area in the recording's picture of it |
+| `capture_failed` | The still could not be taken for another reason, which the message gives |
+
+A recording or mark that is not there, a bundle whose before picture is not the video's size, and a video larger than the source it recorded give the usual exit codes 1, 2 and 3.
+
+A display's still shows whatever is on top, as the recording did. If the agent's terminal now lies over the area, that is a change, and the picture shows it. The MCP server has no tool for this. It only reads recordings, and a tool that takes stills of the screen would give that power to every client that loads it, so agents run the command.
 
 ## Bundle additions for meetings
 

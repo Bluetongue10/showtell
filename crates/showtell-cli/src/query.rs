@@ -229,15 +229,18 @@ pub fn answer(answer: Result<String>) -> Result<ExitCode> {
             Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e.into()),
             _ => Ok(ExitCode::SUCCESS),
         },
-        Err(e) => {
-            eprintln!("error: {e:#}");
-            Ok(ExitCode::from(match e.downcast_ref::<QueryError>() {
-                Some(QueryError::Usage(_)) => 2,
-                Some(QueryError::Invalid(_)) => 3,
-                _ => 1,
-            }))
-        }
+        Err(e) => Ok(failed(e)),
     }
+}
+
+/// Says what went wrong, and exits 2 for bad usage, 3 for an invalid bundle and 1 for the rest.
+pub fn failed(e: anyhow::Error) -> ExitCode {
+    eprintln!("error: {e:#}");
+    ExitCode::from(match e.downcast_ref::<QueryError>() {
+        Some(QueryError::Usage(_)) => 2,
+        Some(QueryError::Invalid(_)) => 3,
+        _ => 1,
+    })
 }
 
 pub fn usage(message: &str) -> anyhow::Error {
