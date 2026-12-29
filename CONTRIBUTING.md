@@ -20,7 +20,7 @@ cargo fetch --locked && python3 scripts/make-notices.py --check
 cargo test --workspace --no-fail-fast
 ```
 
-Some tests need `ffmpeg`. If `showtell-media --test short_video` fails on your machine with a newer ffmpeg (it does on Linux with ffmpeg 7.1.6), say so in the pull request and show that it also fails on `main`.
+Some tests need `ffmpeg`.
 
 If you add or update a Rust dependency, run `python3 scripts/make-notices.py` and commit the new `THIRD-PARTY-LICENSES.md`. If you change a type in `showtell-core`, regenerate the schemas (`showtell schema manifest > schema/manifest.schema.json`, and the same for `transcript`). A test fails when they are out of date.
 

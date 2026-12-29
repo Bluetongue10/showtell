@@ -119,9 +119,11 @@ fn finalise_video(s: &RecordingSession, tl: &Timeline, out: &Path) -> Result<()>
         args.extend(["-i".into(), seg.files.video.to_string_lossy().into_owned()]);
         let d = (stop - v0) as f64 / 1e6;
         // Holding the last frame for the whole segment keeps the video as long
-        // as the narration when the video ended early.
+        // as the narration when the video ended early. `tpad` spaces its copies by
+        // the frame rate it is given, and from ffmpeg 7.1 `setpts` passes on none,
+        // so `fps` comes first.
         graph += &format!(
-            "[{i}:v:0]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={hold:.3},fps={fps},trim=end={d:.3},setpts=PTS-STARTPTS[v{i}];",
+            "[{i}:v:0]setpts=PTS-STARTPTS,fps={fps},tpad=stop_mode=clone:stop_duration={hold:.3},trim=end={d:.3},setpts=PTS-STARTPTS[v{i}];",
             hold = d + 1.0,
             fps = s.cfg.fps
         );
