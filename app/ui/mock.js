@@ -309,7 +309,7 @@ const state = {
 	no_mic_audio: params.has("nomic") ? params.get("nomic") || "Nothing has come from the mic for 10 s. Check that it is on and not muted." : null,
 	system_audio: settings.system_audio,
 	overlay_visible: settings.live,
-	transcriber_ready: true,
+	transcriber: params.get("transcriber") || "unloaded",
 	processing: phase === "processing" ? {
 		title: "Login button overlaps on narrow widths",
 		duration_ms: 94000,
@@ -398,12 +398,12 @@ const handlers = {
 		if (!modelsJson().models.some((m) => m.id === id)) throw `no model with the id ${id}. \`showtell models list\` shows them`;
 		modelStore.selected = id;
 		saveModels();
-		// The backend loads, and downloads when it must, in the background, and the panel waits for "ready".
-		state.transcriber_ready = false;
+		// The backend loads, and downloads when it must, in the background, and the panel waits for "loaded".
+		state.transcriber = "loading";
 		emit("state", state);
 		setTimeout(() => {
 			if (!modelStore.downloaded.includes(id)) modelStore.downloaded.push(id);
-			state.transcriber_ready = true;
+			state.transcriber = "loaded";
 			emit("state", state);
 		}, 400);
 		return modelsJson();

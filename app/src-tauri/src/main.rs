@@ -72,13 +72,8 @@ fn main() {
             hotkeys::register(&handle);
             hotkeys::serve(handle.clone());
             actions::spawn_ticker(handle.clone());
-            leave_on_signals(handle.clone())?;
-            std::thread::spawn(move || {
-                if let Err(e) = actions::engine() {
-                    eprintln!("showtell: transcriber not ready: {e:#}");
-                }
-                actions::emit_state(&handle);
-            });
+            actions::spawn_model_sweeper(handle.clone());
+            leave_on_signals(handle)?;
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -242,15 +242,16 @@ pub fn list_models() -> Value {
     models_json()
 }
 
-/// Choose the model. It loads, and downloads when it must, in the background, and the panel shows "loading
-/// transcriber" until `state` says it is ready.
+/// Choose the model. It loads once in the background, downloading first when it must, so a model that cannot
+/// transcribe is refused now and not at the next recording. The panel shows "loading transcriber" meanwhile. Unused,
+/// it leaves memory again after the idle time.
 #[tauri::command(async)]
 pub fn set_model(app: AppHandle, id: String) -> R<Value> {
     Models::system().select(&id).map_err(e)?;
     emit_state(&app);
     let handle = app.clone();
     std::thread::spawn(move || {
-        if let Err(err) = actions::engine() {
+        if let Err(err) = actions::engine(&handle) {
             actions::toast(&handle, "Model not ready", &format!("{err:#}"));
         }
         emit_state(&handle);

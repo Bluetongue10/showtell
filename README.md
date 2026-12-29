@@ -67,7 +67,7 @@ showtell models use parakeet-tdt-0.6b-v3  # use another; it downloads the first 
 | `parakeet-tdt-0.6b-v3` | Multilingual, 25 European languages | 740 MB | CC BY 4.0 |
 | `parakeet-tdt_ctc-110m` | English only | 135 MB | CC BY 4.0 |
 
-All three run on an 8 GB computer. To add a model of your own, press **Add model…** in the same dialog, or:
+All three run on an 8 GB computer, and the app holds one in memory only while it transcribes. It starts loading the model when you start a recording, so the countdown hides most of the wait, and lets it go two minutes after the live transcript and processing are done with it. Idle, the app holds about 170 MB instead of about 710 MB. To add a model of your own, press **Add model…** in the same dialog, or:
 
 ```
 showtell models add ~/models/german.gguf --label "German dictation" --language multilingual --note "German only"

@@ -140,7 +140,8 @@ pub struct ErrorInfo {
 pub struct AppState {
     pub system_audio: bool,
     pub can_reprocess: bool,
-    pub transcriber_ready: bool,
+    /// Whether the speech model is in memory. It loads when a recording starts and goes after a while unused.
+    pub transcriber: showtell_media::keeper::Status,
     pub phase: Phase,
     pub mode: Mode,
     /// The seconds left in the countdown.
@@ -261,7 +262,7 @@ impl Core {
         AppState {
             system_audio: self.settings.system_audio,
             can_reprocess: self.last_session_dir.is_some(),
-            transcriber_ready: crate::actions::engine_ready(),
+            transcriber: crate::actions::transcriber(),
             phase: self.phase,
             mode: self.rec.as_ref().map(|r| r.session.mode).unwrap_or(self.settings.mode),
             countdown: self.countdown,

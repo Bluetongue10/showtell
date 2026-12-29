@@ -2,6 +2,7 @@ pub mod capture;
 pub mod check;
 pub mod ffmpeg;
 pub mod importer;
+pub mod keeper;
 pub mod live;
 pub mod making;
 pub mod mics;

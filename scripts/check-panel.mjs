@@ -635,6 +635,17 @@ await runChecks(positionals[0] ?? join(import.meta.dirname, "../app/ui"), async 
 	const one = await started();
 	check(cd.shown === "1 s" && one.heading === "Starting" && one.time === "1", `countdown 1 s: the saved choice shows, and the panel counts from it (${cd.shown}, ${JSON.stringify(one)})`);
 
+	// The header says when the speech model loads. It is not in memory until a recording needs it.
+	const badges = [];
+	for (const t of ["unloaded", "loading", "loaded"]) {
+		await open(`index.html?phase=idle&transcriber=${t}`, SETUP);
+		badges.push(await evaluate(`(() => { const e = document.getElementById("engine"); return { text: e.innerText.replace(/\\s+/g, " ").trim(), title: e.title }; })()`));
+		if (t === "loading") await shot("transcriber-loading.png");
+	}
+	check(badges.map((b) => b.text).join(" | ") === "On device | On device · loading transcriber | On device"
+		&& badges[0].title.includes("loads when you start recording") && badges[2].title.includes("in memory until two minutes after its last use"),
+		`header: "loading transcriber" shows only while the model loads, and the tooltip says when it is in memory (${badges.map((b) => b.title).join(" | ")})`);
+
 	await viewport(960, 640);
 	for (const mode of ["walkthrough", "meeting"]) {
 		await open(`index.html?phase=idle&mode=${mode}`, SETUP);

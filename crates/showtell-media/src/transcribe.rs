@@ -64,6 +64,26 @@ impl Engine {
     }
 }
 
+impl crate::keeper::Shared for Engine {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn handles(&self) -> usize {
+        Arc::strong_count(&self.model)
+    }
+}
+
+/// Give the memory of finished sessions back to the system. A session's work buffers are tens to hundreds of MB, and
+/// glibc keeps freed ones for reuse, so they would stay resident after the session and add to the next one's.
+pub fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only returns free memory to the system and leaves every live allocation as it is.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// The language code of a transcript whose language is not known, as BCP 47 has it.
 pub const UNDETERMINED: &str = "und";
 

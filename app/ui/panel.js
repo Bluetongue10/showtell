@@ -787,12 +787,19 @@ function renderChrome() {
 	if (!setup) return;
 	const t = setup.transcriber;
 	const engine = document.getElementById("engine");
-	engine.innerHTML = `${icon("shield")}<span>On device</span>${state.transcriber_ready ? "" : `<span class="wait">· loading transcriber</span>`}`;
-	engine.title = `Recording and transcription stay on this device. Transcriber ${state.transcriber_ready ? "ready" : "loading"}: ${t.model} · ${t.backend}`;
+	engine.innerHTML = `${icon("shield")}<span>On device</span>${state.transcriber === "loading" ? `<span class="wait">· loading transcriber</span>` : ""}`;
+	engine.title = `Recording and transcription stay on this device. ${TRANSCRIBER[state.transcriber]}: ${t.model} · ${t.backend}`;
 	document.getElementById("lib-dir").textContent = setup.library_dir.replace(/^\/home\/[^/]+/, "~");
 	document.getElementById("lib-dir").title = setup.library_dir;
 	document.getElementById("lib-free").textContent = `${Math.round(setup.free_gb)} GB free`;
 }
+
+/** Where the speech model is. It loads when a recording starts and leaves memory two minutes after its last use. */
+const TRANSCRIBER = {
+	unloaded: "The transcriber loads when you start recording",
+	loading: "Transcriber loading",
+	loaded: "Transcriber in memory until two minutes after its last use",
+};
 
 const kbds = (keys) => keys.map((k) => `<span class="kbd">${esc(k)}</span>`).join("");
 const shortcut = (action) => setup?.shortcuts.find((s) => s.action === action)?.keys || [];
@@ -933,7 +940,7 @@ function render() {
 
 function apply(next) {
 	if (!setup) return;
-	const refresh = state?.transcriber_ready !== next.transcriber_ready;
+	const refresh = state?.transcriber !== next.transcriber;
 	const selectionChanged = state?.review_path !== next.review_path;
 	const cutShort = next.phase === "processing" && next.notice && next.notice !== state?.notice;
 	state = next;

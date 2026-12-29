@@ -3,6 +3,7 @@ use showtell_core::{Mode, Overlay, SourceKind};
 use showtell_media::capture::{self, tail_raw, wall_us, Backend, Capture, CaptureConfig, FfmpegCapture, Probe};
 use showtell_media::ffmpeg::rms_db;
 use showtell_media::importer::{new_id, now_stamps};
+use showtell_media::keeper::{self, Keeper};
 use showtell_media::live::{self, LiveSource};
 use showtell_media::making;
 use showtell_media::pipeline::{self, library_dir};
@@ -17,36 +18,59 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub type Shared = Arc<Mutex<Core>>;
 
-/// The loaded model, with the id it was loaded for. Choosing another model makes it stale, and the next `engine()` loads
-/// the new one. A recording that already holds the old one keeps it.
-static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
-/// One load at a time, so a switch during start-up does not read 700 MB twice.
-static LOADING: Mutex<()> = Mutex::new(());
+/// The speech model, in memory while the live pass or processing uses it and for this long after. Choosing another
+/// model makes the next `engine()` load that one, and a recording that holds the old one keeps it.
+static MODEL: Keeper<Engine> = Keeper::new(MODEL_IDLE);
+const MODEL_IDLE: Duration = Duration::from_secs(120);
 
-pub fn engine() -> Result<Engine> {
+/// The chosen model, loaded when it is not in memory. A load takes seconds and tells the panel when it starts and
+/// ends, so call this off the main thread and without the core lock.
+pub fn engine(app: &AppHandle) -> Result<Engine> {
     let models = Models::system();
     let want = models.resolve()?.id;
-    let current = || ENGINE.lock().unwrap().clone().filter(|e| e.model_id() == want);
-    if let Some(e) = current() {
-        return Ok(e);
+    let mut loaded = false;
+    let engine = MODEL.get(&want, || {
+        loaded = true;
+        emit_state(app);
+        Engine::load_from(&models)
+    });
+    if loaded {
+        emit_state(app);
     }
-    let _one_at_a_time = LOADING.lock().unwrap();
-    if let Some(e) = current() {
-        return Ok(e);
-    }
-    let e = Engine::load_from(&models)?;
-    *ENGINE.lock().unwrap() = Some(e.clone());
-    Ok(e)
+    engine
 }
 
-pub fn engine_ready() -> bool {
-    let want = Models::system().resolve().map(|r| r.id).ok();
-    ENGINE.lock().unwrap().as_ref().map(|e| e.model_id().to_string()) == want && want.is_some()
+/// Load the model now, for a recording that will need it, without holding it.
+fn load_engine_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = engine(&app) {
+            eprintln!("showtell: transcriber not ready: {e:#}");
+        }
+    });
+}
+
+pub fn transcriber() -> keeper::Status {
+    match Models::system().resolve() {
+        Ok(chosen) => MODEL.status(&chosen.id),
+        Err(_) => keeper::Status::Unloaded,
+    }
+}
+
+/// Let the model go when it has not been used for `MODEL_IDLE`.
+pub fn spawn_model_sweeper(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(5));
+        if MODEL.sweep(Instant::now()) {
+            showtell_media::transcribe::release_freed_memory();
+            emit_state(&app);
+        }
+    });
 }
 
 pub fn core(app: &AppHandle) -> Shared {
@@ -380,6 +404,8 @@ fn prepare(app: &AppHandle, c: &mut Core) -> Result<()> {
     }
     c.active_source_name = Some(cfg.source_name());
     c.source_fallback = fallback;
+    // The countdown, when there is one, hides the load.
+    load_engine_soon(app);
     ensure_capsule(app, monitor);
     if let Some(w) = win(app, "panel") {
         let _ = w.hide();
@@ -472,9 +498,11 @@ fn begin_recording(app: &AppHandle, c: &mut Core) -> Result<()> {
 }
 
 fn start_live(app: &AppHandle, rec: &mut Recording) {
-    if let Ok(engine) = engine() {
-        let app2 = app.clone();
-        rec.live = Some(live::spawn(engine, rec.live_src.clone(), move |lines| {
+    let (app1, app2) = (app.clone(), app.clone());
+    rec.live = Some(live::spawn(
+        move || engine(&app1),
+        rec.live_src.clone(),
+        move |lines| {
             let marks: Vec<Value> = {
                 let shared = core(&app2);
                 let c = shared.lock().unwrap();
@@ -493,8 +521,8 @@ fn start_live(app: &AppHandle, rec: &mut Recording) {
                     .unwrap_or_default()
             };
             let _ = app2.emit("live", json!({ "lines": lines, "marks": marks }));
-        }));
-    }
+        },
+    ));
 }
 
 fn start_segment(rec: &mut Recording) -> Result<()> {
@@ -916,7 +944,7 @@ fn spawn_processing(app: &AppHandle, c: &mut Core, session: RecordingSession) {
     let app = app.clone();
     std::thread::spawn(move || {
         let app2 = app.clone();
-        let res = pipeline::process(&engine, &session, &library_dir(), move |p| {
+        let res = pipeline::process(&|| engine(&app), &session, &library_dir(), move |p| {
             core(&app2).lock().unwrap().processing = Some(p.clone());
             emit_state(&app2);
         });
