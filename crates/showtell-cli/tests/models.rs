@@ -30,6 +30,24 @@ impl Home {
         c
     }
 
+    /// Where showtell keeps its settings and models: `~/Library/Application Support/showtell` on macOS,
+    /// the XDG folders elsewhere.
+    fn config(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.0.join("home/Library/Application Support/showtell")
+        } else {
+            self.0.join("config/showtell")
+        }
+    }
+
+    fn data(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.0.join("home/Library/Application Support/showtell")
+        } else {
+            self.0.join("data/showtell")
+        }
+    }
+
     fn run(&self, args: &[&str]) -> Out {
         finish(self.command(args))
     }
@@ -80,7 +98,7 @@ fn a_fresh_home_uses_the_english_only_default_and_lists_the_catalog() {
     assert!(first.starts_with("* parakeet-tdt-0.6b-v2") && first.contains("English only") && first.contains("730 MB") && first.contains("downloads on first use") && first.contains("(default)"), "{first}");
     assert!(o.out.contains("  parakeet-tdt-0.6b-v3") && o.out.contains("Multilingual"), "{}", o.out);
     assert!(o.out.contains("showtell models use <id>"), "{}", o.out);
-    assert!(!h.0.join("config/showtell/models.json").exists(), "looking changes nothing");
+    assert!(!h.config().join("models.json").exists(), "looking changes nothing");
 }
 
 #[test]
@@ -92,7 +110,7 @@ fn use_switches_for_every_later_process_and_says_what_it_means() {
     assert_eq!(v["selected"], "parakeet-tdt-0.6b-v3");
     assert_eq!(model(&v, "parakeet-tdt-0.6b-v3")["selected"], true);
     assert_eq!(model(&v, "parakeet-tdt-0.6b-v2")["selected"], false);
-    assert!(h.0.join("config/showtell/models.json").is_file());
+    assert!(h.config().join("models.json").is_file());
 
     let o = h.run(&["models", "use", "nope"]);
     assert_eq!(o.code, 1);
@@ -138,11 +156,11 @@ fn a_download_is_added_with_its_language_and_checksum_and_can_be_chosen_in_one_s
     assert_eq!(o.code, 0, "{}", o.err);
     let e: Value = serde_json::from_str(&o.out).unwrap();
     assert_eq!((e["id"].as_str(), e["scope"].as_str(), e["selected"].as_bool(), e["status"].as_str()), (Some("german-v1"), Some("multilingual"), Some(true), Some("download")));
-    let stored: Value = serde_json::from_slice(&std::fs::read(h.0.join("config/showtell/models.json")).unwrap()).unwrap();
+    let stored: Value = serde_json::from_slice(&std::fs::read(h.config().join("models.json")).unwrap()).unwrap();
     assert_eq!(stored["selected"], "german-v1");
     assert_eq!(stored["custom"][0]["source"], serde_json::json!({ "kind": "url", "url": "https://example.com/models/german.gguf", "sha256": sum }));
     // Where the download will go is in showtell's own folder.
-    assert!(e["path"].as_str().unwrap().ends_with("data/showtell/models/custom/german-v1.gguf"), "{e}");
+    assert_eq!(e["path"].as_str().map(PathBuf::from), Some(h.data().join("models/custom/german-v1.gguf")), "{e}");
     let o = h.run(&["models", "remove", "german-v1"]);
     assert_eq!(o.code, 0, "{}", o.err);
     assert_eq!(h.json()["selected"], "parakeet-tdt-0.6b-v2");
@@ -183,7 +201,7 @@ fn bad_additions_fail_with_the_reason_and_save_nothing() {
         assert_eq!(o.out, "", "{args:?}");
     }
     assert_eq!(ids(&h.json()).len(), 3);
-    assert!(!Path::new(&h.0.join("config/showtell/models.json")).exists());
+    assert!(!Path::new(&h.config().join("models.json")).exists());
 }
 
 #[test]
