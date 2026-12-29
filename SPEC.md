@@ -387,12 +387,15 @@ The skill file and the marked rules blocks all carry the same short text. It tel
 
 The budget is spent in this order, and an item that does not fit in what is left is skipped and the next one that does is tried:
 
-1. The timeline, which is always there. If it alone is over the budget, it is cut at a line and says so. A budget under 1,000 is a usage error.
-2. A close-up of each drawing and mark that has a place on the screen (the area `--crop` cuts), in time order. Each is cut from the video into `.cache/` once, which needs ffmpeg. Without it the close-ups are left out, and `problem` says why.
-3. The key frames that show a drawing or mark, in time order.
-4. The other key frames, in time order.
+1. The timeline, which is always there. It has the request blocks of `showtell show`. If it alone is over the budget, it is cut at a line and says so. A budget under 1,000 is a usage error.
+2. The close-up of each request (`frames/a1.crop.png`), in request order.
+3. The key frame that shows each request, in request order.
+4. The screen from just before each request was drawn (`frames/a1.before.png`), in request order. A request that is only a mark has none.
+5. The other key frames, in time order.
 
-Pictures are JPEG at quality 85 unless `format` is `png`. A busy 1920x1200 screenshot takes 5 to 10 times fewer bytes as JPEG at 1568 px than as PNG, and a plain interface takes about as many or more, measured on ten screenshots of the app (2.3 times fewer bytes together). A picture costs the same tokens in both, because that follows its size. `max_edge` is 1568 unless given, the longest side that Claude reads without scaling a picture down itself. A frame's row has no words, because the timeline has them. `left_out` names up to ten pictures that did not fit, such as `frame f03`, and `more_left_out` counts the rest, so the agent can ask for them with `get_frame` or raise the budget. A recording id with `@moment` is a usage error: the brief is the whole recording.
+The second line of a request's picture names it, such as `Request 2: the screen just before it was drawn.`, so the agent can match the picture to its block in the timeline. A recording made before request pictures were kept has no requests. Its brief has a close-up of each drawing and mark that has a place on the screen (the area `--crop` cuts) in place of steps 2 to 4, cut from the video into `.cache/` once, which needs ffmpeg. Without ffmpeg those close-ups are left out, and `problem` says why. Then come the key frames that show a drawing or mark, then the others, each in time order.
+
+Pictures are JPEG at quality 85 unless `format` is `png`. A busy 1920x1200 screenshot takes 5 to 10 times fewer bytes as JPEG at 1568 px than as PNG, and a plain interface takes about as many or more, measured on ten screenshots of the app (2.3 times fewer bytes together). A picture costs the same tokens in both, because that follows its size. `max_edge` is 1568 unless given, the longest side that Claude reads without scaling a picture down itself. A frame's row has no words, because the timeline has them. `left_out` names up to ten pictures that did not fit, such as `frame f03` or `before request 1 (frames/a1.before.png)`, and `more_left_out` counts the rest. The agent can raise the budget, ask for a key frame with `get_frame`, or read a request's picture as the resource `showtell://recordings/{id}/{file}`. A recording id with `@moment` is a usage error: the brief is the whole recording.
 
 `wait_for_recording` takes the newest recording that finished after `after`, as `showtell latest --wait --after` does, and answers with its brief. With no `after`, a recording that was ready when the call began does not count. Other recordings that finished with it are named after the brief. The server answers one request at a time, so a wait holds the connection until it ends. `timeout_ms` is 30 s unless given, and at most ten minutes. A client that gives up sooner should pass a smaller `timeout_ms`, and call again with the `after` from the answer.
 

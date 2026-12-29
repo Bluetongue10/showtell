@@ -84,7 +84,7 @@ pub fn all() -> Vec<Tool> {
         Tool::new(
             "get_brief",
             "Get the whole brief",
-            "Returns what was said, drawn and shown in a recording, in one answer that stays within budget_tokens: the timeline of words, drawings and marks, then a close-up of each drawing and the key frames as JPEG pictures, until the budget runs out. What was left out is named. Start here when the user says they recorded or showed you something. id is latest unless given.",
+            "Returns what was said, drawn and shown in a recording, in one answer that stays within budget_tokens: the timeline of words, drawings and marks with a numbered block for each drawing request, then JPEG pictures until the budget runs out. The pictures are the close-up of each request, the key frames that show one, the screen just before each was drawn, then the other key frames. What was left out is named. Start here when the user says they recorded or showed you something. id is latest unless given.",
             |lib, a: GetBrief| about(lib.resolve(a.id.as_deref().unwrap_or("latest"))?, |rec, at| get_brief(rec, at, &a)),
         ),
         Tool::new(

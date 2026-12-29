@@ -19,7 +19,7 @@ A recording holds the user's screen, their voice, a transcript and what they dre
 
 ## MCP tools
 
-The `showtell` MCP server gives the same answers, for when the command is not on PATH. **When its tools are loaded, call `get_brief` first.** One call returns the timeline of speech, drawings and marks, then JPEG close-ups of each drawing and the key frames, within a token budget (`budget_tokens`, 8000 unless given). It names what it left out, so raise the budget or call `get_frame` only for those. It replaces `latest_recording`, `get_annotations` and one `get_frame` for each mark.
+The `showtell` MCP server gives the same answers, for when the command is not on PATH. **When its tools are loaded, call `get_brief` first.** One call returns the timeline of speech, drawings and marks with a block for each drawing request, then JPEG pictures of each request (its close-up, the whole frame, and the screen just before it was drawn) and the other key frames, within a token budget (`budget_tokens`, 8000 unless given). It names what it left out, so raise the budget or call `get_frame` only for those. It replaces `latest_recording`, `get_annotations` and one `get_frame` for each mark.
 
 | To | Call |
 |---|---|

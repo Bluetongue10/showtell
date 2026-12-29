@@ -121,7 +121,7 @@ Both give an agent the `showtell` skill and the 10 MCP tools. The skill says to 
 
 | Tool | Returns |
 |---|---|
-| `get_brief` | **Start here.** The timeline of speech, drawings and marks, then JPEG close-ups of each drawing and the key frames, until `budget_tokens` (8000) runs out. It names what it left out |
+| `get_brief` | **Start here.** The timeline of speech, drawings and marks with a block for each drawing request, then JPEG pictures of each request (close-up, whole frame, the screen before it was drawn) and the other key frames, until `budget_tokens` (8000) runs out. It names what it left out |
 | `wait_for_recording` | Waits for a recording to finish, up to `timeout_ms` (30000), then returns its brief. Tell your agent to wait before you record |
 | `list_recordings`, `latest_recording`, `get_recording` | What recordings there are, and one recording's manifest and README |
 | `get_transcript`, `search_transcripts` | What was said, by speaker, source or time, and where a phrase was said |

@@ -1,17 +1,21 @@
 //! `get_brief`: what was said, drawn and shown in one answer that stays within a budget of tokens.
 //!
-//! It is the recording's timeline as `showtell show` prints it, then pictures in the order that
-//! tells an agent the most for the fewest tokens: a close-up of each drawing, then the key frames
-//! that show a drawing, then the other key frames. A picture that would pass the budget is left
-//! out and named, so that the agent can ask for it.
+//! It is the recording's timeline as `showtell show` prints it, with a block for each drawing
+//! request, then pictures in the order that tells an agent the most for the fewest tokens: the
+//! close-up of each request, the key frames that show a request, the screen from before each
+//! request was drawn, then the other key frames. A recording made before requests were kept gets a
+//! close-up cut from the video for each drawing in their place. A picture that would pass the
+//! budget is left out and named, so that the agent can ask for it.
 
 use anyhow::Result;
 use serde_json::json;
 
 use showtell_core::crop::crop_area;
+use showtell_core::keyframes::before_time;
 use showtell_core::library::{FrameRow, Recording};
 use showtell_core::picture::{scaled, size_within, Encoding};
-use showtell_core::{Annotation, BBox, Frame, Transcript};
+use showtell_core::readme::{requests, Request};
+use showtell_core::{Annotation, BBox, Frame, Manifest, Transcript};
 
 use super::tools::{picture, text, Content};
 use crate::exact_frame::crop_at;
@@ -34,32 +38,72 @@ pub struct Options {
     pub encoding: Encoding,
 }
 
-/// A picture that may go in the brief.
+/// A picture that may go in the brief. `usize` is the request's number in the timeline.
 enum Want<'a> {
+    /// The close-up the recording kept of what a request points at.
+    CloseUp(usize, &'a Request<'a>),
+    /// The screen just before a request was drawn.
+    Before(usize, &'a Request<'a>),
+    /// A close-up cut from the video, for a recording made before requests were kept.
     Crop(&'a Annotation, BBox),
-    Frame(&'a Frame),
+    /// A key frame, and the request it shows, if any.
+    Frame(&'a Frame, Option<usize>),
 }
 
 impl Want<'_> {
     fn label(&self) -> String {
         match self {
+            Want::CloseUp(n, r) => format!("close-up of request {n} ({})", r.frame.crop_file.as_deref().unwrap_or_default()),
+            Want::Before(n, r) => format!("before request {n} ({})", r.frame.before_file.as_deref().unwrap_or_default()),
             Want::Crop(a, _) => format!("crop {}", a.id()),
-            Want::Frame(f) => format!("frame {}", f.id),
+            Want::Frame(f, _) => format!("frame {}", f.id),
+        }
+    }
+
+    /// What the picture shows, after its row, when the row alone does not say.
+    fn caption(&self) -> Option<String> {
+        match self {
+            Want::CloseUp(n, _) => Some(format!("Request {n}: the close-up of what was drawn or marked.")),
+            Want::Before(n, _) => Some(format!("Request {n}: the screen just before it was drawn.")),
+            Want::Frame(_, Some(n)) => Some(format!("Request {n}: the whole frame.")),
+            Want::Crop(..) | Want::Frame(_, None) => None,
         }
     }
 
     /// What the picture costs, without making it: a crop is cut from the video, which takes a while.
     fn tokens(&self, rec: &Recording, max_edge: u32) -> Result<usize> {
-        Ok(picture_tokens(match self {
-            Want::Crop(_, [_, _, w, h]) => scaled([*w, *h].map(|side| u32::try_from(side).unwrap_or(0)), max_edge),
-            Want::Frame(f) => size_within(&rec.dir.join(&f.file), max_edge)?.0,
+        Ok(picture_tokens(match (self, self.kept()) {
+            (Want::Crop(_, [_, _, w, h]), _) => scaled([*w, *h].map(|side| u32::try_from(side).unwrap_or(0)), max_edge),
+            (_, file) => size_within(&rec.dir.join(file.unwrap_or_default()), max_edge)?.0,
         }))
     }
 
+    /// The file of a picture the recording kept, or `None` for one cut from the video.
+    fn kept(&self) -> Option<&str> {
+        match self {
+            Want::CloseUp(_, r) => r.frame.crop_file.as_deref(),
+            Want::Before(_, r) => r.frame.before_file.as_deref(),
+            Want::Frame(f, _) => Some(&f.file),
+            Want::Crop(..) => None,
+        }
+    }
+
     fn row(&self, rec: &Recording, t: &Transcript) -> Result<FrameRow> {
+        let path = rec.dir.join(self.kept().unwrap_or_default());
         Ok(match self {
+            Want::CloseUp(_, r) => FrameRow { path, clean_path: None, crop: r.frame.crop, ..rec.key_frame_row(r.frame, t) },
+            Want::Before(_, r) => FrameRow {
+                id: None,
+                t_ms: before_time(&r.drawn).unwrap_or(r.frame.t),
+                path,
+                clean_path: None,
+                reason: None,
+                crop: None,
+                annotations: vec![],
+                said: vec![],
+            },
             Want::Crop(a, _) => crop_at(rec, Some(&rec.moment(a.id())?), t, false)?,
-            Want::Frame(f) => rec.key_frame_row(f, t),
+            Want::Frame(f, _) => rec.key_frame_row(f, t),
         })
     }
 }
@@ -72,8 +116,9 @@ pub fn brief(rec: &Recording, o: &Options) -> Result<Content> {
     let timeline = fit(&show_whole(rec, false)?, o.budget - RESERVED);
     let mut used = text_tokens(&timeline);
 
+    let asked = requests(&rec.manifest, &t);
     let (mut pictures, mut shown, mut left_out, mut problem) = (vec![], 0, vec![], None);
-    for want in wants(rec) {
+    for want in wants(&rec.manifest, &asked) {
         let left = (o.budget - RESERVED).saturating_sub(used);
         match make(rec, &t, &want, o, left) {
             Ok(Some((content, cost))) => {
@@ -106,16 +151,25 @@ pub fn brief(rec: &Recording, o: &Options) -> Result<Content> {
     Ok(out)
 }
 
-/// A close-up of every drawing, then the key frames that show a drawing, then the others, each
-/// group in time order.
-fn wants(rec: &Recording) -> Vec<Want<'_>> {
-    let m = &rec.manifest;
-    let mut drawn: Vec<&Annotation> = m.annotations.iter().collect();
-    drawn.sort_by_key(|a| a.t());
+/// The close-up of every request, the key frames that show one, the screen before each, then the
+/// other key frames, each group in time order. Without requests, a close-up cut from the video for
+/// every drawing, then the key frames that show a drawing, then the others.
+fn wants<'a>(m: &'a Manifest, asked: &'a [Request<'a>]) -> Vec<Want<'a>> {
     let mut frames: Vec<&Frame> = m.frames.iter().collect();
-    frames.sort_by_key(|f| (f.annotations.is_empty(), f.t));
-    let crops = drawn.into_iter().filter_map(|a| Some(Want::Crop(a, crop_area(a, &m.video)?)));
-    crops.chain(frames.into_iter().map(Want::Frame)).collect()
+    if asked.is_empty() {
+        let mut drawn: Vec<&Annotation> = m.annotations.iter().collect();
+        drawn.sort_by_key(|a| a.t());
+        frames.sort_by_key(|f| (f.annotations.is_empty(), f.t));
+        let crops = drawn.into_iter().filter_map(|a| Some(Want::Crop(a, crop_area(a, &m.video)?)));
+        return crops.chain(frames.into_iter().map(|f| Want::Frame(f, None))).collect();
+    }
+    let numbered = || asked.iter().enumerate().map(|(i, r)| (i + 1, r));
+    frames.retain(|f| !asked.iter().any(|r| r.frame.id == f.id));
+    frames.sort_by_key(|f| f.t);
+    let close_ups = numbered().filter(|(_, r)| r.frame.crop_file.is_some()).map(|(n, r)| Want::CloseUp(n, r));
+    let shown = numbered().map(|(n, r)| Want::Frame(r.frame, Some(n)));
+    let before = numbered().filter(|(_, r)| r.frame.before_file.is_some()).map(|(n, r)| Want::Before(n, r));
+    close_ups.chain(shown).chain(before).chain(frames.into_iter().map(|f| Want::Frame(f, None))).collect()
 }
 
 /// The picture with its row, and its cost in tokens, or `None` if it does not fit in `left`.
@@ -127,7 +181,10 @@ fn make(rec: &Recording, t: &Transcript, want: &Want, o: &Options, left: usize) 
     // The timeline has the words.
     row.said.clear();
     let (size, _) = size_within(&row.path, o.max_edge)?;
-    let content = picture(&row, o.max_edge, o.encoding)?;
+    let mut content = picture(&row, o.max_edge, o.encoding)?;
+    if let (Some(caption), Some(about)) = (want.caption(), content[0]["text"].as_str()) {
+        content[0]["text"] = format!("{about}\n{caption}").into();
+    }
     let cost = content.iter().filter_map(|c| c["text"].as_str()).map(text_tokens).sum::<usize>() + picture_tokens(size);
     Ok((cost <= left).then_some((content, cost)))
 }

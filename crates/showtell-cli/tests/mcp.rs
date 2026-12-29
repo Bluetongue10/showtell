@@ -884,6 +884,88 @@ fn the_brief_without_ffmpeg_has_no_close_ups_and_says_why() {
     assert!(tokens(&brief) <= 50000);
 }
 
+/// The walkthrough as processing now makes it: each frame with drawings or a mark has a close-up
+/// cut from it, and each with drawings the screen from before, here the start frame.
+fn with_requests(lib: &Lib) {
+    let dir = lib.0.join("walkthrough.showtell");
+    let (mut m, t) = read_bundle(&dir).unwrap();
+    let video = m.video.clone();
+    let annotations = m.annotations.clone();
+    for f in m.frames.iter_mut().filter(|f| !f.annotations.is_empty()) {
+        let group: Vec<&showtell_core::Annotation> = f.annotations.iter().filter_map(|id| annotations.iter().find(|a| a.id() == id)).collect();
+        let [x, y, w, h] = showtell_core::crop::crop_union(&group, &video).unwrap();
+        let first = &f.annotations[0];
+        let crop = format!("frames/{first}.crop.png");
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i"])
+            .arg(dir.join(&f.file))
+            .args(["-vf", &format!("crop={w}:{h}:{x}:{y}")])
+            .arg(dir.join(&crop))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        (f.crop, f.crop_file) = (Some([x, y, w, h]), Some(crop));
+        if showtell_core::keyframes::before_time(&group).is_some() {
+            let before = format!("frames/{first}.before.png");
+            std::fs::copy(dir.join("frames/f01.png"), dir.join(&before)).unwrap();
+            f.before_file = Some(before);
+        }
+    }
+    write_bundle_files(&dir, &m, &t).unwrap();
+}
+
+#[test]
+fn the_brief_of_a_recording_with_requests_shows_each_request_close_up_then_whole_then_before() {
+    let lib = Lib::new();
+    with_requests(&lib);
+    let mut c = Client::current(&lib);
+    let all = c.ok("get_brief", json!({ "budget_tokens": 50000, "format": "png" }));
+    let meta = parsed(&all[0]);
+    assert_eq!((&meta["pictures"], &meta["left_out"], &meta["problem"]), (&13.into(), &json!([]), &Value::Null), "{meta}");
+    let timeline = text(&all[1]);
+    assert!(timeline.contains("## Requests") && timeline.contains("### Request 4, 0:19 (19700 ms)"), "{timeline}");
+    assert!(timeline.contains("frames/a1.crop.png") && timeline.contains("frames/a1.before.png"), "the timeline names the pictures: {timeline}");
+
+    let shown: Vec<(String, String)> = all
+        .windows(2)
+        .filter(|w| w[1]["type"] == "image")
+        .map(|w| {
+            let about = text(&w[0]);
+            let row: Value = serde_json::from_str(about.lines().next().unwrap()).unwrap();
+            let file = Path::new(row["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned();
+            (file, about.lines().nth(1).unwrap_or_default().to_owned())
+        })
+        .collect();
+    let files: Vec<&str> = shown.iter().map(|(f, _)| f.as_str()).collect();
+    assert_eq!(
+        files,
+        ["a1.crop.png", "m1.crop.png", "a2.crop.png", "a3.crop.png", "f02.png", "f03.png", "f04.png", "f05.png", "a1.before.png", "a2.before.png", "a3.before.png", "f01.png", "f06.png"],
+        "close-ups, the frames that show them, the screens before, then the rest"
+    );
+    assert_eq!(shown[0].1, "Request 1: the close-up of what was drawn or marked.");
+    assert_eq!(shown[7].1, "Request 4: the whole frame.");
+    assert_eq!(shown[10].1, "Request 4: the screen just before it was drawn.", "a mark has no before, so a3 is request 4");
+    assert_eq!(shown[11].1, "", "a frame without a request needs no caption");
+
+    // The close-up is the file the recording kept, not one cut again from the video.
+    let close_up = all.iter().position(|c| c["type"] == "image").unwrap();
+    assert_eq!(png(&all[close_up]), std::fs::read(lib.0.join("walkthrough.showtell/frames/a1.crop.png")).unwrap());
+    let rows = pictures(&all);
+    assert_eq!((&rows[0].0["id"], &rows[0].0["crop"]), (&json!("f02"), &json!([1048, 0, 232, 126])));
+    let before = &rows[8].0;
+    assert_eq!((&before["annotations"], before.get("id"), before["t_ms"].as_u64()), (&json!([]), None, Some(5200 - 250)), "250 ms before the first stroke of a1: {before}");
+    assert!(!lib.0.join("walkthrough.showtell/.cache").exists(), "nothing was cut from the video");
+
+    // In the default budget the close-ups and the frames that show a request come first, and what
+    // does not fit is named so that it can be asked for.
+    let brief = c.ok("get_brief", json!({}));
+    let meta = parsed(&brief[0]);
+    let left_out: Vec<&str> = meta["left_out"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(left_out.contains(&"before request 1 (frames/a1.before.png)") && left_out.contains(&"frame f06"), "{meta}");
+    assert!(pictures(&brief).len() >= 4 && pictures(&brief)[..4].iter().all(|(row, _)| row["path"].as_str().unwrap().ends_with(".crop.png")));
+    assert!(tokens(&brief) <= 8000, "{} tokens", tokens(&brief));
+}
+
 #[test]
 fn the_brief_is_of_the_recording_asked_for() {
     let lib = Lib::new();
